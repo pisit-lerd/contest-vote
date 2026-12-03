@@ -1,25 +1,73 @@
-/* Check-in desk: a tablet or laptop at the registration table, facing one guest at a time. Same stage as the big screen. */
-body { background: var(--stage-bg); color: var(--stage-text); min-height: 100vh; }
-.desk { min-height: 100vh; display: grid; place-items: center; padding: var(--sp-6) var(--sp-4); }
-.d-in { width: min(100%, 520px); display: grid; gap: var(--sp-4); justify-items: center; text-align: center; }
-.d-event { color: var(--stage-muted); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.d-title { font-size: var(--fs-28); line-height: 1.35; }
-.d-qr { width: min(78vw, 56vh, 360px); aspect-ratio: 1; background: #fff; padding: var(--sp-4); border-radius: var(--radius-card); }
-.d-qr svg { width: 100%; height: 100%; display: block; }
-.d-code { font-size: var(--fs-20); color: var(--stage-muted); line-height: 1.5; }
-.d-code b { color: var(--stage-bar); }
-.d-seq { display: inline-flex; gap: var(--sp-2); align-items: baseline; background: var(--stage-panel); border-radius: var(--radius-pill); padding: var(--sp-1) var(--sp-4); }
-.d-seq b { color: var(--stage-bar); font-size: var(--fs-20); font-variant-numeric: tabular-nums; }
-.d-done { display: grid; gap: var(--sp-3); justify-items: center; }
-.d-done .big { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: var(--stage-bar); color: var(--stage-bg); animation: pop var(--duration-base) var(--ease); }
-.d-done .big .icon { width: 72px; height: 72px; stroke-width: 3; }
-@keyframes pop { 0% { transform: scale(.6); } 70% { transform: scale(1.1); } 100% { transform: scale(1); } }
-.d-staff { display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: center; align-items: center; color: var(--stage-muted); font-size: var(--fs-14); border-top: 1px solid var(--stage-line); padding-top: var(--sp-3); width: 100%; }
-.d-staff .btn { background: var(--stage-panel-2); border-color: var(--stage-line); color: var(--stage-text); }
-.d-staff .btn:hover { background: var(--stage-line); }
-.banner { background: var(--stage-panel); color: var(--stage-text); border: 1px solid var(--stage-line); text-align: left; }
-.banner .icon { color: var(--stage-danger); }
+/* Check-in desk ("Cyan curtain" theme): a tablet or laptop at the registration table, facing one guest at a time.
+   QR on the left, the guest's three steps on the right, a dark bar at the bottom for the staff. */
+body { background: var(--color-surface-2); color: var(--color-text); min-height: 100vh; }
+/* the curtain valance across the top */
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: 14px; background: var(--curtain); box-shadow: 0 6px 18px rgba(var(--shadow-rgb), .35); z-index: 2; }
+.desk { min-height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.desk > .center-state { grid-row: 1 / -1; align-content: center; }
 
-/* theme: curtain valance across the top of the desk screen */
-body::before { content: ""; position: fixed; inset: 0 0 auto; height: 14px; background: var(--curtain); box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
-.d-title { font-family: var(--font-display); font-weight: 500; }
+.d-top { text-align: center; padding: calc(14px + var(--sp-6)) var(--sp-4) 0; }
+.d-event { color: var(--color-primary); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.d-title { font-family: var(--font-display); font-weight: 500; font-size: clamp(28px, 4.4vw, 48px); line-height: 1.3; }
+
+.d-main { width: min(100%, 1100px); margin: 0 auto; padding: var(--sp-6) var(--sp-6) var(--sp-8);
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(24px, 5vw, 64px); align-items: center; }
+.d-qrcol { display: grid; gap: var(--sp-3); justify-items: center; }
+.d-qr { width: min(44vh, 40vw, 440px); aspect-ratio: 1; background: #fff; padding: clamp(14px, 2.4vh, 24px); border-radius: var(--radius-card);
+  border: 1px solid var(--color-border); box-shadow: var(--shadow-float); }
+.d-qr svg { width: 100%; height: 100%; display: block; }
+.d-timer { width: 100%; display: grid; gap: var(--sp-1); justify-items: center; }
+.d-bar { width: 100%; height: 8px; border-radius: 999px; background: var(--color-border); overflow: hidden; }
+.d-bar i { display: block; height: 100%; border-radius: inherit; background: var(--color-primary); transition: width .25s linear; }
+.d-bar i.low { background: var(--color-warning); }
+.d-timer p { font-size: var(--fs-14); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+
+.d-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: clamp(16px, 3vh, 28px); }
+.d-steps li { display: flex; gap: var(--sp-4); align-items: flex-start; }
+.d-n { flex: none; width: clamp(40px, 5vh, 52px); height: clamp(40px, 5vh, 52px); border-radius: 50%; display: grid; place-items: center;
+  background: var(--color-primary); color: var(--color-primary-fg); font-family: var(--font-round); font-weight: 700; font-size: var(--fs-20); }
+.d-steps div { display: grid; gap: 2px; }
+.d-steps b { font-family: var(--font-display); font-weight: 500; font-size: clamp(22px, 2.8vw, 32px); line-height: 1.3; }
+.d-steps small { font-size: var(--fs-16); color: var(--color-text-muted); line-height: 1.5; }
+.d-pill { display: inline-block; padding: 0 .55em; border-radius: 999px; background: var(--color-primary); color: var(--color-primary-fg); }
+.d-mini { display: none; text-align: center; color: var(--color-text-muted); font-size: var(--fs-18); }
+.d-mini b { color: var(--color-primary); }
+
+/* the staff bar: dark, apart from what the guest reads */
+.d-staff { position: sticky; bottom: 0; display: flex; align-items: center; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-6) calc(var(--sp-3) + env(safe-area-inset-bottom)); background: var(--stage-bg); color: var(--stage-text); }
+.d-tag { font-size: var(--fs-12); font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--stage-panel-2); color: var(--stage-muted); }
+.d-count { font-weight: 600; }
+.d-count b { font-family: var(--font-round); font-size: var(--fs-28); color: var(--stage-gold); font-variant-numeric: tabular-nums; margin: 0 4px; }
+.d-note { color: var(--stage-muted); font-size: var(--fs-14); }
+.d-skip { margin-left: auto; background: var(--color-surface); color: var(--color-text); border-color: var(--color-surface); }
+.d-skip:hover { background: var(--color-primary-bg); }
+.d-skip:focus-visible { outline-color: var(--stage-bar); }
+
+/* claimed: covers the QR for a moment, then the next guest's QR is already there */
+.d-done { position: fixed; inset: 0; z-index: var(--z-dialog); display: grid; place-content: center; justify-items: center; gap: var(--sp-2); text-align: center;
+  background: var(--color-surface-2); }
+.d-done .big { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: var(--color-success); color: #fff;
+  animation: pop var(--duration-base) var(--ease); }
+.d-done .big .icon { width: 72px; height: 72px; stroke-width: 3; }
+.d-done h2 { font-size: clamp(28px, 4vw, 44px); margin-top: var(--sp-2); }
+.d-done p { font-size: var(--fs-20); color: var(--color-text-muted); }
+.d-done small { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+@keyframes pop { 0% { transform: scale(.6); } 70% { transform: scale(1.1); } 100% { transform: scale(1); } }
+
+/* login expired or the wrong entry method: a big message the whole table can read */
+.d-err { grid-row: 1 / -1; align-self: center; justify-self: center; width: min(100% - 32px, 560px); display: grid; gap: var(--sp-4); justify-items: center; }
+.d-err .banner { font-size: var(--fs-18); width: 100%; }
+.d-err .banner .icon { margin-top: 4px; }
+
+/* phones used in place of a tablet: one column, steps in one line, the staff bar stays at the bottom */
+@media (max-width: 700px) {
+  .d-top { padding-top: calc(14px + var(--sp-4)); }
+  .d-main { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4); gap: var(--sp-4); justify-items: center; }
+  .d-qr { width: min(78vw, 52vh, 360px); }
+  .d-qrcol { width: min(78vw, 52vh, 360px); }
+  .d-steps { display: none; }
+  .d-mini { display: block; }
+  .d-staff { padding-left: var(--sp-4); padding-right: var(--sp-4); }
+  .d-note, .d-tag { display: none; }
+}

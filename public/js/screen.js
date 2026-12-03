@@ -14,6 +14,10 @@ document.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F'
 // both corner buttons step aside in full screen, so the projector shows only the stage
 document.addEventListener('fullscreenchange', () => { fsBtn.hidden = $('#home').hidden = !!document.fullscreenElement; });
 
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// phones held upright (guests open this page from "Live Score"): the page scrolls instead of paging
+const phoneMq = matchMedia('(orientation: portrait) and (max-width: 820px)');
+
 // the stream when it delivers; otherwise the snapshot every 2 s (live bars stay close to real time)
 liveStream('/api/screen/stream', (data) => {
   noteServerTime(data.now); noteTopics(data.topics);
@@ -23,7 +27,60 @@ liveStream('/api/screen/stream', (data) => {
   if (data.cheers) { hideCheers(data.cheers.hidden); showCheers(data.cheers.items); }
 }, (ok) => { $('#conn').hidden = ok; }, { pollMs: 2000, events: { cheers: showCheers } });
 
-/* ---------- cheers: emoji rise on the right, text slides across in lanes ---------- */
+/* ---------- small pieces shared by every mode ---------- */
+
+const fmtN = (n) => Number(n || 0).toLocaleString('th-TH');
+// a guest's costume entry becomes a contestant named "name (department) · concept": show the parts apart
+function nameParts(raw) {
+  const m = /^(.+?) \(([^()]+)\) · (.+)$/.exec(String(raw || ''));
+  return m ? { name: m[1], dept: m[2], concept: m[3] } : { name: String(raw || ''), dept: '', concept: '' };
+}
+// the first letter of the name for a contestant without a photo (never the number again);
+// Thai leading vowels (เ แ โ ใ ไ) and marks are skipped so "เมฆ" shows "ม"
+function initial(raw) {
+  for (const ch of nameParts(raw).name) {
+    if (/[เ-ไ]/.test(ch)) continue;
+    if (/[\p{L}\p{N}]/u.test(ch)) return ch.toUpperCase();
+  }
+  return '?';
+}
+const pic = (c, cls = 'pic') => (c.photo
+  ? `<span class="${cls}"><img src="${esc(c.photo)}" alt=""></span>`
+  : `<span class="${cls} ini" aria-hidden="true">${esc(initial(c.name))}</span>`);
+const chip = (c) => `<span class="chip">เบอร์ ${esc(c.number)}</span>`;
+// name (+ department, muted) and the number chip; the number shows once, here
+const nameHtml = (c) => { const p = nameParts(c.name); return `<span class="nm-t">${esc(p.name)}</span>${p.dept ? ` <span class="nm-d">${esc(p.dept)}</span>` : ''} ${chip(c)}`; };
+const shortUrl = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+// the server always encodes its own vote link; ?u= only makes the image reload when that link changes
+const qrSrc = () => '/api/qr.svg?u=' + encodeURIComponent(state.voteUrl);
+const qrPanel = () => `<aside class="qr-panel"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span class="lbl">สแกนเพื่อโหวต</span><span class="url">${esc(shortUrl(state.voteUrl))}</span></aside>`;
+const SVG = {
+  tap: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 9.5a1.5 1.5 0 0 1 3 0V11"/><path d="M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L4.3 15.6a1.6 1.6 0 0 1 2.4-2.1L9 15.5"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/>',
+  pencil: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+};
+const svg = (k) => `<svg class="st-ic" viewBox="0 0 24 24" aria-hidden="true">${SVG[k]}</svg>`;
+
+// names are never cut: a name that does not fit gets smaller, and only then takes a second line
+function fitText(root = document) {
+  for (const el of root.querySelectorAll('.fit')) {
+    el.style.fontSize = ''; el.classList.remove('wrap2');
+    const base = parseFloat(getComputedStyle(el).fontSize);
+    // a little slack in height: Thai marks above and below the line count as overflow but are not cut
+    const over = () => el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + (parseFloat(el.style.fontSize) || base) * 0.3;
+    const shrink = (min) => { let size = parseFloat(el.style.fontSize) || base; while (over() && size > min) { size *= 0.93; el.style.fontSize = size.toFixed(1) + 'px'; } };
+    // one-line rows: a little smaller first, then two lines at that size, then smaller again
+    if (el.classList.contains('one')) {
+      shrink(base * 0.8);
+      if (over()) { el.classList.add('wrap2'); shrink(base * 0.5); }
+    } else shrink(base * 0.55);
+  }
+}
+document.fonts?.addEventListener?.('loadingdone', () => fitText()); // names are measured again once the fonts arrive
+let fitT = null;
+window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => fitText(), 150); });
+
+/* ---------- cheers: emoji rise on the right, text slides across in lanes inside the band above the name ---------- */
 // The same cheer can arrive twice (stream push, then inside a later snapshot): ids keep it once.
 const cheerSeen = new Set();
 const cheerGone = new Set();
@@ -59,15 +116,27 @@ function floatEmoji(v) {
   el.addEventListener('animationend', () => el.remove());
   cheerBox.append(el);
 }
+// text cheers run only inside the band at the top of the intro, so they never cover the contestant's name
+function lanes() {
+  const band = document.getElementById('band');
+  const r = band ? band.getBoundingClientRect() : null;
+  const box = r && r.height > 0 ? r : { top: innerHeight * 0.12, height: innerHeight * 0.2 };
+  const font = Math.max(16, Math.min(innerWidth * 0.018, innerHeight * 0.032));
+  const h = font * 1.45 + innerHeight * 0.006 + 6;
+  const n = Math.max(1, Math.min(CHEER_LANES, Math.floor(box.height / h)));
+  return { n, top: box.top + (box.height - n * h) / 2, h };
+}
 function pumpText() {
   while (textQueue.length && cheerBox.querySelectorAll('.ch-t').length < CHEER_MAX_TEXT) {
     const now = Date.now();
-    const lane = laneFreeAt.indexOf(Math.min(...laneFreeAt));
-    if (laneFreeAt[lane] > now) { setTimeout(pumpText, laneFreeAt[lane] - now + 20); return; }
+    const L = lanes();
+    const free = laneFreeAt.slice(0, L.n);
+    const lane = free.indexOf(Math.min(...free));
+    if (free[lane] > now) { setTimeout(pumpText, free[lane] - now + 20); return; }
     const c = textQueue.shift();
     const el = document.createElement('span');
     el.className = 'ch-t'; el.dataset.id = c.id; el.textContent = c.v; // text only, never markup
-    el.style.top = 14 + lane * 11 + 'vh';
+    el.style.top = (L.top + lane * L.h).toFixed(0) + 'px';
     el.addEventListener('animationend', () => { el.remove(); pumpText(); });
     cheerBox.append(el);
     // the next one in this lane starts once this one's tail is on screen plus a gap
@@ -76,28 +145,256 @@ function pumpText() {
   }
 }
 
-// the server always encodes its own vote link; ?u= only makes the image reload when that link changes
-const qrSrc = () => '/api/qr.svg?u=' + encodeURIComponent(state.voteUrl);
-const qrPanel = () => `<aside class="qr-panel"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span class="lbl">สแกนเพื่อโหวต</span><span class="url">${esc(state.voteUrl)}</span></aside>`;
+/* ---------- which view ---------- */
 
 function draw() {
   const s = state.screen;
   const topic = state.topics.find((t) => t.id === s.topicId) || null;
-  const newSig = JSON.stringify([state.event.name, state.voteUrl, JSON.stringify(state.entries?.topics || []), s.topicId, s.mode, s.revealStep, s.intro, topic && topic.status, topic && topic.closesAt, topic && topic.contestants, !topic && state.topics.map((t) => [t.title, t.status, t.closesAt])]);
+  const newSig = JSON.stringify([state.event.name, state.voteUrl, JSON.stringify(state.entries?.topics || []), s.topicId, s.mode, s.revealStep, s.intro, topic && topic.status, topic && topic.closesAt, topic && topic.maxVotes, topic && topic.contestants, !topic && state.topics.map((t) => [t.title, t.status, t.closesAt]), s.mode === 'reveal' && [s.podium, s.bonusLabel], s.mode === 'live' && [!!s.bonus, s.bonusLabel]]);
   if (newSig !== sig) {
     sig = newSig;
     const el = $('#stage');
-    if (s.mode === 'intro' && s.intro) el.innerHTML = intro(s.intro);
-    else if (!topic) el.innerHTML = lobby();
-    else if (s.mode === 'reveal' && topic.status === 'closed') el.innerHTML = reveal(topic, s);
-    else if (s.mode === 'live') el.innerHTML = live(topic);
-    else el.innerHTML = hidden(topic);
+    stopPager();
+    let view;
+    if (s.mode === 'intro' && s.intro) { el.innerHTML = intro(s.intro); view = 'intro'; }
+    else if (!topic) { el.innerHTML = lobby(); view = 'lobby'; }
+    else if (s.mode === 'reveal' && topic.status === 'closed') { el.innerHTML = reveal(topic, s); view = 'reveal'; }
+    else if (s.mode === 'live') { el.innerHTML = live(topic, s); view = 'live'; }
+    else { el.innerHTML = hidden(topic); view = 'hidden'; }
+    document.body.dataset.view = view;
     if (s.mode === 'reveal' && s.revealStep === 3 && lastStep !== null && lastStep !== 3) confetti();
     lastStep = s.mode === 'reveal' ? s.revealStep : 0;
     lastVoters = null;
+    fitText();
   }
   patch(topic, s);
   hype(s.mode === 'hidden' && !!topic && topic.status === 'open');
+}
+
+/* ---------- header ---------- */
+
+function header(topic, right = '') {
+  const clock = topic.status === 'open' && topic.closesAt
+    ? `<p class="s-clock"><span>ปิดโหวตใน</span><b data-deadline="${topic.closesAt}" data-done="หมดเวลา">${fmtLeft(topic.closesAt - serverNow())}</b></p>` : '';
+  return `<header class="s-hd"><div class="s-ttl"><p class="s-event">${esc(state.event.name)}</p><h1 class="s-title">${esc(topic.title)}</h1></div>
+    <div class="s-right">${right}${clock}</div></header>`;
+}
+const statusPill = (topic) => {
+  if (topic.status === 'closed') return '<span class="pill">ปิดโหวตแล้ว</span>';
+  if (topic.status !== 'open') return '<span class="pill">ยังไม่เปิดโหวต</span>';
+  return '';
+};
+
+/* ---------- lobby: a big QR and, while a topic takes costume photos, three short steps ---------- */
+
+function lobby() {
+  const open = state.topics.filter((t) => t.status === 'open');
+  const taking = (state.entries?.topics || []).length > 0;
+  return `<div class="lobby${taking ? ' has-howto' : ''}">
+    <div class="lb-qr"><img class="qr-big" src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"></div>
+    <div class="lb-txt">
+      <h1 class="lb-name">${esc(state.event.name)}</h1>
+      <p class="scan">สแกน QR เพื่อเข้าร่วม</p><p class="url">${esc(shortUrl(state.voteUrl))}</p>
+      ${open.length ? `<ul class="lb-open">${open.map((t) => `<li>${esc(t.title)}${t.closesAt ? ` · ปิดโหวตใน <b data-deadline="${t.closesAt}" data-done="หมดเวลา">${fmtLeft(t.closesAt - serverNow())}</b>` : ''}</li>`).join('')}</ul>` : ''}
+      ${taking ? entryHowTo() : ''}
+    </div></div>`;
+}
+
+// how to enter the costume contest from the landing page; shown while any topic takes guest photos
+function entryHowTo() {
+  const ts = state.entries.topics;
+  // one topic: its own wording; several: the guest picks a topic first, and each may show photos differently
+  const when = ts.length > 1 ? 'เลือกหัวข้อก่อนส่ง'
+    : !ts[0].auto ? 'ขึ้น Live Score เมื่อแอดมินอนุมัติ' : ts[0].live ? 'ขึ้น Live Score ทันที' : 'ขึ้น Live Score เมื่อเปิดโหวต';
+  const what = ts.length === 1 ? ts[0].title : ts.map((t) => t.title).join(' · ');
+  return `<section class="howto">
+    <h2>ส่งประกวดชุด <small>${esc(what)} · ${when}</small></h2>
+    <ol class="steps">
+      <li><span class="st-n">1</span>${svg('tap')}<b>กด “ส่งประกวดชุด”</b><small>ที่หน้าแรกบนมือถือ หรือที่ตู้ถ่ายรูป</small></li>
+      <li><span class="st-n">2</span>${svg('camera')}<b>ยืนเต็มกรอบ กด “กดถ่าย”</b><small>นับถอยหลัง 5 วินาที</small></li>
+      <li><span class="st-n">3</span>${svg('pencil')}<b>กรอกชื่อ · แผนก · Concept</b><small>แล้วกด “ส่งประกวด”</small></li>
+    </ol>
+  </section>`;
+}
+
+/* ---------- hidden scores: everyone's box (photo cards up to 12, name tags in 4 columns above), never a count ---------- */
+
+function hidden(topic) {
+  const cs = topic.contestants, n = cs.length;
+  const tags = n > 12;
+  const cols = tags ? (n > 40 ? 5 : 4) : n <= 4 ? n : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : 6;
+  const rows = Math.ceil(n / cols);
+  const rule = topic.status === 'open' ? `<span class="pill">เลือกได้ ${topic.maxVotes} คน · ประกาศผลตอนปิดโหวต</span>` : '';
+  return header(topic, statusPill(topic)) + `<div class="s-body"><div class="s-main">
+    <div class="h-row"><div class="counter"><span class="n" id="voters">0</span><span class="t">คนโหวตแล้ว</span></div>${rule}</div>
+    ${n ? `<div class="c-grid ${tags ? 'tags' : 'cards'}${n <= 3 ? ' few' : ''}" style="--cols:${cols};--rows:${rows}">${cs.map((c) => `<div class="c-card">
+      ${pic(c, 'c-pic')}<span class="c-txt">${chip(c)}<span class="nm fit">${esc(nameParts(c.name).name)}${nameParts(c.name).dept ? ` <span class="nm-d">${esc(nameParts(c.name).dept)}</span>` : ''}</span></span></div>`).join('')}</div>`
+      : '<p class="empty-stage">ยังไม่มีผู้เข้าประกวด</p>'}
+    </div>${qrPanel()}</div>`;
+}
+
+/* ---------- intro: one contestant at a time while they walk on stage; the admin moves next / back ----------
+   Only contestants already introduced are in the snapshot, so the dots for the rest are empty. */
+
+function intro(it) {
+  const c = it.shown[it.index];
+  const p = nameParts(c.name);
+  const dots = Array.from({ length: it.total }, (_, i) => `<li class="${i === it.index ? 'now' : i < it.index ? 'done' : 'next'}"></li>`).join('');
+  const where = `คนที่ ${it.index + 1} จาก ${it.total}`;
+  const info = (withNo) => `<div class="i-info">
+      ${withNo ? `<span class="i-lbl">เบอร์</span><span class="i-no">${esc(c.number)}</span>` : ''}
+      <h2 class="i-name fit">${esc(p.name)}</h2>
+      ${p.dept ? `<p class="i-dept">${esc(p.dept)}</p>` : ''}
+      ${p.concept ? `<p class="i-concept">“${esc(p.concept)}”</p>` : ''}
+      <div class="i-prog"><ol class="i-dots" aria-hidden="true">${dots}</ol><span>${where}</span></div>
+    </div>`;
+  return `<header class="s-hd compact"><div class="s-ttl"><p class="s-event">${esc(state.event.name)}</p><h1 class="s-title">${esc(it.title)}</h1></div>
+      <div class="s-right"><span class="pill">แนะนำผู้เข้าประกวด</span></div></header>
+    <div class="i-band" id="band" aria-hidden="true"></div>
+    <div class="intro ${c.photo ? 'has-photo' : 'no-photo'}" data-i="${it.index}">
+      ${c.photo ? `${info(true)}<img class="i-photo" src="${esc(c.photo)}" alt="">`
+        : `<div class="i-curtain"><span class="i-lbl">เบอร์</span><span class="i-no">${esc(c.number)}</span></div>${info(false)}`}
+    </div>`;
+}
+
+/* ---------- live scores: top 3 as cards, everyone else in pages of 8 rows that turn every 6 s ----------
+   The page re-sorts from the counts on every update (ties share a place; nobody is placed on 0 points).
+   counts are totals (votes + special points); s.bonus has the special points of those who have any, shown apart. */
+
+const PAGE_ROWS = 8, PAGE_MS = 6000;
+let rankSig = '', livePage = 0, pageTimer = null, liveList = [], liveMax = 1, liveBonusLabel = '';
+function stopPager() { clearInterval(pageTimer); pageTimer = null; livePage = 0; }
+
+function live(topic, s) {
+  rankSig = '';
+  const legend = s.bonus ? `<span class="legend"><span><i class="lg-v"></i>โหวต</span><span><i class="lg-b"></i>${esc(s.bonusLabel || 'คะแนนพิเศษ')}</span></span>` : '';
+  return header(topic, `${legend}<span class="pill pill-n"><b id="voters">${fmtN(s.voters)}</b> คนโหวตแล้ว</span>${statusPill(topic)}`) + `<div class="live" id="rank"></div>`;
+}
+
+function rankList(topic, counts, bonus) {
+  const list = topic.contestants.map((c) => ({ ...c, n: counts[c.id] || 0, b: bonus[c.id] || 0 }))
+    .sort((a, b) => b.n - a.n || (parseInt(a.number, 10) || 0) - (parseInt(b.number, 10) || 0) || String(a.number).localeCompare(String(b.number)));
+  list.forEach((c) => { c.place = c.n ? 1 + list.filter((o) => o.n > c.n).length : 0; });
+  return list;
+}
+const medal = (c) => `<span class="medal m${c.place > 0 && c.place <= 3 ? c.place : 0}">${c.place || '–'}</span>`;
+// votes in cyan, special points in striped gold after them
+const bar = (c) => `<span class="bar"><i class="bv" style="width:${((c.n - c.b) / liveMax) * 100}%"></i><i class="bb" style="width:${(c.b / liveMax) * 100}%"></i></span>`;
+const split = (c) => (c.b ? `<span class="split">โหวต ${fmtN(c.n - c.b)} · ${esc(liveBonusLabel)} ${fmtN(c.b)}</span>` : '');
+
+function topCard(c, i) {
+  return `<article class="t-card t${i + 1}${c.place === 1 ? ' lead' : ''}" data-id="${c.id}">
+    <div class="t-photo">${pic(c, 't-pic')}${medal(c)}</div>
+    <div class="t-name fit">${nameHtml(c)}</div>
+    <div class="t-score"><b>${fmtN(c.n)}</b>${split(c) || '<span class="split">คะแนน</span>'}</div>
+    ${bar(c)}</article>`;
+}
+function rowHtml(c) {
+  return `<li data-id="${c.id}"><span class="r-pos">${c.place || '–'}</span>${pic(c, 'r-pic')}
+    <span class="r-nm fit one">${nameHtml(c)}</span>
+    <span class="r-bar">${bar(c)}${split(c)}</span><span class="r-v">${fmtN(c.n)}</span></li>`;
+}
+
+function rankHtml(topic, s) {
+  const list = liveList;
+  if (!list.length) return '<p class="empty-stage">ยังไม่มีผู้เข้าประกวด</p>';
+  if (phoneMq.matches) {
+    // phones: the leader as a card, then everyone else in one list that scrolls (no pages)
+    return `<div class="lv-top">${topCard(list[0], 0)}</div><ol class="rows all">${list.slice(1).map(rowHtml).join('')}</ol>`;
+  }
+  const top = list.slice(0, 3), rest = list.slice(3);
+  const tops = `<div class="lv-top">${topCard(top[0], 0)}${top.length > 1 ? `<div class="t-pair">${top.slice(1).map((c, i) => topCard(c, i + 1)).join('')}</div>` : ''}</div>`;
+  if (!rest.length) {
+    return tops + `<div class="lv-list lv-qr"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><b>สแกนเพื่อโหวต</b><span>${esc(shortUrl(state.voteUrl))}</span></div>`;
+  }
+  return tops + `<div class="lv-list"><div class="pg-h"><b id="pgLabel"></b><span id="pgCount"></span></div>
+    <ol class="rows" id="rows"></ol>
+    <div class="pg-f"><div class="dots" id="dots"></div><span class="hint" id="pgHint">พลิกหน้าเองทุก 6 วินาที</span>
+      <aside class="mq"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span><b>สแกนเพื่อโหวต</b>${esc(shortUrl(state.voteUrl))}</span></aside></div></div>`;
+}
+
+// one page of rows 4–11, 12–19, …; the timer keeps running through score updates, so a page always stays 6 s
+function drawPage(animate) {
+  const ol = $('#rows');
+  if (!ol) return;
+  const rest = liveList.slice(3);
+  const pages = Math.max(1, Math.ceil(rest.length / PAGE_ROWS));
+  if (livePage >= pages) livePage = 0;
+  const from = livePage * PAGE_ROWS, part = rest.slice(from, from + PAGE_ROWS);
+  ol.innerHTML = part.map(rowHtml).join('');
+  ol.style.setProperty('--rows', PAGE_ROWS);
+  $('#pgLabel').textContent = `อันดับ ${from + 4}–${from + 3 + part.length} จาก ${liveList.length} คน`;
+  $('#pgCount').textContent = pages > 1 ? `หน้า ${livePage + 1}/${pages}` : '';
+  $('#dots').innerHTML = pages > 1 ? Array.from({ length: pages }, (_, i) => `<i class="${i === livePage ? 'on' : ''}"></i>`).join('') : '';
+  $('#pgHint').hidden = pages < 2;
+  if (animate && !reducedMotion()) { ol.classList.remove('turn'); void ol.offsetWidth; ol.classList.add('turn'); }
+  fitText(ol);
+  if (pages > 1 && !pageTimer) {
+    pageTimer = setInterval(() => { if (document.hidden) return; livePage++; drawPage(true); }, PAGE_MS);
+  } else if (pages < 2 && pageTimer) { clearInterval(pageTimer); pageTimer = null; }
+}
+
+function drawRank(topic, s) {
+  const rank = $('#rank');
+  liveBonusLabel = s.bonusLabel || 'คะแนนพิเศษ';
+  liveList = rankList(topic, s.counts, s.bonus || {});
+  liveMax = Math.max(1, liveList[0]?.n || 0);
+  rank.classList.toggle('phone', phoneMq.matches);
+  rank.innerHTML = rankHtml(topic, s);
+  drawPage(false);
+  fitText(rank);
+}
+phoneMq.addEventListener?.('change', () => { rankSig = ''; if (state) patch(state.topics.find((t) => t.id === state.screen.topicId), state.screen); });
+
+/* ---------- reveal: a real podium, 3 → 2 → 1; ties stand together on one step ---------- */
+
+function reveal(topic, s) {
+  const podium = s.podium || [];
+  const size = s.podiumSize ?? 3;
+  const label = s.bonusLabel || 'คะแนนพิเศษ';
+  const slot = (place) => {
+    const shown = podium.find((p) => p.place === place);
+    const revealedYet = place > 3 - s.revealStep;
+    let inner;
+    if (shown) {
+      const many = shown.winners.length > 1;
+      const person = (w) => `<div class="person">${pic(w, 'pd-pic')}<span class="pname fit">${nameHtml(w)}</span>
+        ${!many && w.bonus ? `<span class="psplit">โหวต ${fmtN(w.votes)} · ${esc(label)} ${fmtN(w.bonus)}</span>` : ''}</div>`;
+      inner = `${many ? `<span class="tie">เสมอ ${shown.winners.length} คน</span>` : ''}
+        <div class="ppl">${shown.winners.map(person).join('')}</div>
+        <span class="pvotes"><b>${fmtN(shown.votes)}</b> คะแนน</span>`;
+    } else if (revealedYet || place > size) {
+      inner = revealedYet ? '<span class="pd-none">ไม่มีผู้ได้อันดับนี้</span>' : '<span class="q">?</span>';
+    } else inner = '<span class="q">?</span>';
+    const cls = [`pd p${place}`, shown && shown.winners.length > 1 ? 'many' : '', shown && shown.winners.length > 3 ? 'crowd' : '',
+      !revealedYet ? 'waiting' : '', revealedYet && place === 4 - s.revealStep ? 'pop' : ''].filter(Boolean).join(' ');
+    return `<div class="${cls}"><div class="pd-top">${inner}</div><div class="pd-step"><span>${place}</span></div></div>`;
+  };
+  const drum = s.revealStep === 0 ? '<p class="drum">ผลโหวตกำลังจะประกาศ…</p>' : s.revealStep === 3 ? '<p class="drum">ขอแสดงความยินดี 🎉</p>' : '<p class="drum"></p>';
+  return header(topic, '<span class="pill">ปิดโหวตแล้ว</span>') + `<div class="reveal">${drum}<div class="podium">${slot(2)}${slot(1)}${slot(3)}</div></div>`;
+}
+
+/* ---------- live numbers ---------- */
+
+function patch(topic, s) {
+  if (!topic) return;
+  const vEl = $('#voters');
+  if (vEl && s.voters !== undefined) {
+    vEl.textContent = fmtN(s.voters);
+    if (lastVoters !== null && s.voters > lastVoters) { vEl.classList.remove('bump'); void vEl.offsetWidth; vEl.classList.add('bump'); }
+    lastVoters = s.voters;
+  }
+  const rank = $('#rank');
+  if (rank && s.mode === 'live' && s.counts) {
+    const next = JSON.stringify([s.counts, s.bonus || {}, s.bonusLabel || '', phoneMq.matches]);
+    if (next !== rankSig) {
+      const before = rankSig ? JSON.parse(rankSig)[0] : null;
+      rankSig = next;
+      drawRank(topic, s);
+      // whoever just got a vote pulses once
+      if (before) for (const el of rank.querySelectorAll('[data-id]')) if ((s.counts[el.dataset.id] || 0) > (before[el.dataset.id] || 0)) el.classList.add('got');
+    }
+  }
 }
 
 /* hidden scores while voting is open: the boxes swap places every few seconds to the Avengers theme, so the room
@@ -127,7 +424,7 @@ function hype(on) {
   hypeOn = on;
   clearInterval(shuffleT); shuffleT = null;
   if (on) {
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) shuffleT = setInterval(shuffleCards, SHUFFLE_MS);
+    if (!reducedMotion()) shuffleT = setInterval(shuffleCards, SHUFFLE_MS);
     if (!hypeEl) { hypeEl = new Audio(HYPE_SRC); hypeEl.loop = true; hypeEl.volume = 0.7; hypeEl.preload = 'auto'; }
     hypePlay();
   } else { hypeEl?.pause(); hypeState('off'); }
@@ -226,180 +523,11 @@ function clash(el, from, to, other, side) {
   ], { duration: 1100, easing: 'cubic-bezier(.3,.9,.4,1.15)' });
 }
 
-function header(topic) {
-  const sub = topic.status === 'open' ? 'เปิดโหวตอยู่' : topic.status === 'closed' ? 'ปิดโหวตแล้ว' : 'ยังไม่เปิดโหวต';
-  const rule = topic.maxVotes > 1 ? ` · เลือกได้ ${topic.maxVotes} คน` : '';
-  const clock = topic.status === 'open' && topic.closesAt
-    ? `<p class="s-clock"><span>ปิดโหวตใน</span><b data-deadline="${topic.closesAt}" data-done="หมดเวลา">${fmtLeft(topic.closesAt - serverNow())}</b></p>` : '';
-  return `<header><p class="s-event">${esc(state.event.name)}</p><div class="s-head"><h1 class="s-title">${esc(topic.title)}</h1>${clock || `<p class="s-sub">${sub}${rule}</p>`}</div></header>`;
-}
-
-function lobby() {
-  const open = state.topics.filter((t) => t.status === 'open');
-  const taking = (state.entries?.topics || []).length > 0;
-  return `<div class="lobby${taking ? ' has-howto' : ''}">
-    <img class="qr-big" src="${qrSrc()}" alt="QR สำหรับเข้าโหวต">
-    <div><h1>${esc(state.event.name)}</h1>
-      <p class="scan">สแกน QR เพื่อเข้าร่วม</p><p class="url">${esc(state.voteUrl)}</p>
-      ${open.length ? `<ul>${open.map((t) => `<li>${esc(t.title)}${t.closesAt ? ` · <b data-deadline="${t.closesAt}" data-done="หมดเวลา">${fmtLeft(t.closesAt - serverNow())}</b>` : ''}</li>`).join('')}</ul>` : ''}
-      ${taking ? entryHowTo() : ''}
-    </div></div>`;
-}
-
-// how to enter the costume contest from the landing page; shown while any topic takes guest photos
-function entryHowTo() {
-  const ts = state.entries.topics;
-  // one topic: its own wording; several: the guest picks a topic first, and each may show photos differently
-  const when = ts.length > 1 ? 'เลือกหัวข้อก่อน แล้วรูปจะขึ้นบน Live Score ตามที่แต่ละหัวข้อตั้งไว้'
-    : !ts[0].auto ? 'รูปจะขึ้นบน Live Score เมื่อแอดมินอนุมัติ' : ts[0].live ? 'รูปจะขึ้นบน Live Score ทันที' : 'รูปจะขึ้นบน Live Score เมื่อเปิดโหวต';
-  return `<section class="howto">
-    <h2>ส่งประกวดชุด <span>(${esc(ts.length === 1 ? ts[0].title : 'Best Costume')})</span></h2>
-    <p class="howto-sub">ถ่ายจากตู้หรือถ่ายจากมือถือผู้ที่สนใจประกวดได้</p>
-    <ol>
-      <li>กด “ส่งประกวดชุด” ยืนให้เต็มกรอบ แล้วกดปุ่ม “กดถ่าย” ระบบนับถอยหลัง 5 วินาที</li>
-      <li>ชอบรูปแล้วกดบันทึก จากนั้นกรอก ชื่อ / แผนก / Concept ชุด</li>
-      <li>${when}</li>
-    </ol>
-  </section>`;
-}
-
-function hidden(topic) {
-  return header(topic) + `<div class="s-body"><div class="s-main">
-    <div class="counter"><span class="n" id="voters">0</span><span class="t">คนโหวตแล้ว</span></div>
-    ${topic.contestants.length ? `<div class="c-grid${topic.contestants.length <= 3 ? ' few' : ''}" style="--cols:${gridCols(topic.contestants.length)};--n:${topic.contestants.length};--rows:${Math.ceil(topic.contestants.length / (topic.contestants.length <= 3 ? topic.contestants.length : gridCols(topic.contestants.length)))};--cap:${topic.contestants.length <= 3 ? '29vw' : `calc(92vw / ${gridCols(topic.contestants.length)})`}">${topic.contestants.map((c) => `<div class="c-card">
-      ${c.photo ? `<img class="ph" src="${esc(c.photo)}" alt="">` : `<div class="photo-ph">${esc(c.number)}</div>`}
-      <span class="nm"><span class="no">${esc(c.number)}</span> ${esc(c.name)}</span></div>`).join('')}</div>` : '<p class="empty-stage">ยังไม่มีผู้เข้าประกวด</p>'}
-    </div>${qrPanel()}</div>`;
-}
-
-// one contestant at a time while they walk on stage; the admin moves next / back
-function intro(it) {
-  const c = it.shown[it.index];
-  const strip = Array.from({ length: it.total }, (_, i) => {
-    const p = it.shown[i];
-    const cls = i === it.index ? 'now' : p ? 'done' : 'next';
-    return `<li class="${cls}">${p ? (p.photo ? `<img src="${esc(p.photo)}" alt="">` : `<span>${esc(p.number)}</span>`) : ''}</li>`;
-  }).join('');
-  return `<header class="compact"><p class="s-event">${esc(state.event.name)}</p><div class="s-head"><h1 class="s-title">${esc(it.title)}</h1>
-      <p class="s-sub nowrap">แนะนำผู้เข้าประกวด · คนที่ ${it.index + 1} จาก ${it.total}</p></div></header>
-    <div class="intro ${c.photo ? '' : 'no-photo'}" data-i="${it.index}">
-      <div class="i-info"><span class="i-lbl">หมายเลข</span><span class="i-no">${esc(c.number)}</span><span class="i-name">${esc(c.name)}</span>
-        <ol class="i-strip" aria-hidden="true">${strip}</ol></div>
-      ${c.photo ? `<img class="i-photo" src="${esc(c.photo)}" alt="">` : ''}
-    </div>`;
-}
-
-const gridCols = (n) => (n <= 5 ? 5 : n <= 12 ? 6 : n <= 21 ? 7 : 10);
-
-// live scores as a ranking: 1st large, 2nd and 3rd beside it, everyone else as a numbered list.
-// The page re-sorts from the counts on every update (ties share a place; nobody is placed on 0 points).
-// counts are totals (votes + special points); s.bonus has the special points of those who have any, shown apart.
-function live(topic) {
-  rankSig = '';
-  return header(topic) + `<div class="rank" id="rank"></div>`;
-}
-let rankSig = '';
-const fmtN = (n) => n.toLocaleString('th-TH');
-function rankHtml(topic, counts, voters, bonus = {}, bonusLabel = '') {
-  const list = topic.contestants.map((c) => ({ ...c, n: counts[c.id] || 0, b: bonus[c.id] || 0 }))
-    .sort((a, b) => b.n - a.n || (parseInt(a.number, 10) || 0) - (parseInt(b.number, 10) || 0) || String(a.number).localeCompare(String(b.number)));
-  if (!list.length) return '<p class="empty-stage">ยังไม่มีผู้เข้าประกวด</p>';
-  const max = Math.max(1, list[0].n);
-  list.forEach((c) => { c.place = c.n ? 1 + list.filter((o) => o.n > c.n).length : 0; });
-  const pic = (c) => (c.photo ? `<img src="${esc(c.photo)}" alt="">` : `<span class="rk-ph">${esc(c.number)}</span>`);
-  const badge = (c) => `<span class="rk-badge">${c.place || '–'}</span>`;
-  // "โหวต 12 · พวงมาลัย 30" under the total, only for someone who has special points
-  const split = (c) => (c.b ? `<span class="rk-split">โหวต ${fmtN(c.n - c.b)} · ${esc(bonusLabel)} ${fmtN(c.b)}</span>` : '');
-  const card = (c, i) => `<article class="rk-card rk-${i + 1}${c.place === 1 ? ' lead' : ''}" data-id="${c.id}">
-      <div class="rk-photo">${pic(c)}${badge(c)}</div>
-      <div class="rk-info"><span class="rk-name"><b>${esc(c.number)}</b> ${esc(c.name)}</span>
-        <span class="rk-votes"><span><b>${fmtN(c.n)}</b> คะแนน</span>${split(c)}</span></div>
-      <div class="rk-track"><i style="width:${(c.n / max) * 100}%"></i></div></article>`;
-  const top = list.slice(0, 3), rest = list.slice(3);
-  return `<div class="rk-first">${card(top[0], 0)}</div>
-    <div class="rk-pair">${top.slice(1).map((c, i) => card(c, i + 1)).join('')}</div>
-    <div class="rk-side">
-      <div class="rk-count"><span class="n" id="voters">${fmtN(voters || 0)}</span><span class="t">คนโหวตแล้ว</span></div>
-      ${rest.length ? `<ol class="rk-list${rest.length > 7 ? ' two' : ''}" style="--rows:${rest.length > 7 ? Math.ceil(rest.length / 2) : rest.length}">${rest.map((c) => `<li data-id="${c.id}"><span class="rk-pos">${c.place || '–'}</span>
-        <span class="rk-mini">${pic(c)}</span><span class="nm"><b>${esc(c.number)}</b> ${esc(c.name)}</span><span class="v">${fmtN(c.n)}${c.b ? `<small>+${fmtN(c.b)} ${esc(bonusLabel)}</small>` : ''}</span></li>`).join('')}</ol>` : '<div class="rk-list-empty"></div>'}
-      <aside class="rk-qr"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span><b>สแกนเพื่อโหวต</b>${esc(state.voteUrl)}</span></aside>
-    </div>`;
-}
-
-function reveal(topic, s) {
-  const podium = s.podium || [];
-  const size = s.podiumSize ?? 3;
-  const slot = (place) => {
-    const shown = podium.find((p) => p.place === place);
-    const revealedYet = place > 3 - s.revealStep;
-    let inner;
-    if (shown) {
-      // with special points, each winner shows where the total came from
-      const split = (w) => (w.bonus ? `<span class="psplit">โหวต ${w.votes} · ${esc(s.bonusLabel || 'คะแนนพิเศษ')} ${w.bonus}</span>` : '');
-      inner = `<div class="ppl">${shown.winners.map((w) => `<div class="person">${photoHtml(w, 160)}<span class="pname">${esc(w.number)} · ${esc(w.name)}</span>${split(w)}</div>`).join('')}</div>
-        <span class="pvotes">${shown.votes} คะแนน${shown.winners.length > 1 ? ' · คะแนนเท่ากัน' : ''}</span>`;
-    } else if (revealedYet || place > size) {
-      inner = revealedYet ? '<span class="q">—</span><span class="pvotes">ไม่มีผู้ได้อันดับนี้</span>' : '<span class="q">?</span>';
-    } else inner = '<span class="q">?</span>';
-    const many = shown && shown.winners.length > 1 ? 'many' : '';
-    const anim = revealedYet && place === 4 - s.revealStep ? 'pop' : '';
-    const waiting = !revealedYet ? 'waiting' : '';
-    return `<div class="place p${place} ${many} ${waiting}"><div class="slot ${anim}">${inner}</div><span class="rank">อันดับ ${place}</span></div>`;
-  };
-  const drum = s.revealStep === 0 ? '<p class="drum">ผลโหวตกำลังจะประกาศ…</p>' : s.revealStep === 3 ? `<p class="drum">ขอแสดงความยินดี</p>` : '';
-  return header(topic) + `<div class="reveal">${drum}<div class="podium">${slot(2)}${slot(1)}${slot(3)}</div></div>`;
-}
-
-function patch(topic, s) {
-  if (!topic) return;
-  const vEl = $('#voters');
-  if (vEl && s.voters !== undefined) {
-    vEl.textContent = s.voters.toLocaleString('th-TH');
-    if (lastVoters !== null && s.voters > lastVoters) { vEl.classList.remove('bump'); void vEl.offsetWidth; vEl.classList.add('bump'); }
-    lastVoters = s.voters;
-  }
-  const rank = $('#rank');
-  if (rank && s.mode === 'live' && s.counts) {
-    const next = JSON.stringify([s.counts, s.bonus || {}, s.bonusLabel || '']);
-    if (next !== rankSig) {
-      const before = rankSig ? JSON.parse(rankSig)[0] : null;
-      rankSig = next;
-      rank.innerHTML = rankHtml(topic, s.counts, s.voters, s.bonus, s.bonusLabel);
-      fitRankList();
-      lastVoters = s.voters;
-      // whoever just got a vote pulses once
-      if (before) for (const el of rank.querySelectorAll('[data-id]')) if ((s.counts[el.dataset.id] || 0) > (before[el.dataset.id] || 0)) el.classList.add('got');
-    }
-  }
-}
-
-// the ranking list on a screen that cannot scroll: rows keep a readable height; when more rows are needed than fit,
-// the lowest ones are hidden and a "+N คน" line says how many (phones scroll instead, their list is overflow:visible)
-function fitRankList() {
-  const ol = document.querySelector('.rk-list');
-  if (!ol || getComputedStyle(ol).overflowY === 'visible') return;
-  ol.querySelector('.rk-more')?.remove();
-  const items = [...ol.querySelectorAll('li')];
-  items.forEach((li) => { li.style.display = ''; });
-  if (!items.length) return;
-  const cols = ol.classList.contains('two') ? 2 : 1, need = Math.ceil(items.length / cols);
-  ol.style.setProperty('--rows', need);
-  const gap = parseFloat(getComputedStyle(ol).rowGap) || 0, rowH = items[0].getBoundingClientRect().height;
-  const fit = Math.max(1, Math.floor((ol.clientHeight + gap) / (rowH + gap)));
-  if (fit >= need) return;
-  ol.style.setProperty('--rows', fit);
-  const show = fit * cols - 1;
-  items.forEach((li, i) => { if (i >= show) li.style.display = 'none'; });
-  const more = document.createElement('li'); more.className = 'rk-more'; more.textContent = `+${items.length - show} คน`;
-  ol.append(more);
-}
-let fitT = null;
-window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(fitRankList, 150); });
-
 function confetti() {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (reducedMotion()) return;
   const box = $('#confetti');
-  const colors = ['#d4a017', '#FFD27A', '#31C1D7', '#EAF6F7', '#7AE6F0'];
+  const cs = getComputedStyle(document.body);
+  const colors = ['--stage-gold', '--stage-bar', '--stage-accent', '--stage-text', '--medal-gold-2'].map((k) => cs.getPropertyValue(k).trim()).filter(Boolean);
   box.innerHTML = Array.from({ length: 140 }, () => {
     const d = 2.5 + Math.random() * 2.5;
     return `<i style="left:${Math.random() * 100}vw;background:${colors[Math.floor(Math.random() * colors.length)]};animation-duration:${d}s;animation-delay:${Math.random() * 1.2}s"></i>`;
