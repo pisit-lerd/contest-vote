@@ -1235,6 +1235,16 @@ async function main() {
   assert.equal(st.mail.configured, false); assert.equal(st.mail.total, 17);
   assert.match((await req('POST', '/api/admin/mail/send', { which: 'failed' })).data.error, /BREVO_API_KEY/);
 
+  // favicon: every page links the BeNeat icon, and the files are served as images
+  for (const u of ['/favicon.ico', '/apple-touch-icon.png', '/img/favicon-32.png', '/img/icon-192.png']) {
+    const r = await fetch(BASE + u);
+    assert.equal(r.status, 200, u);
+    assert.match(r.headers.get('content-type') || '', /^image\//, u);
+  }
+  for (const page of ['/', '/vote', '/admin', '/screen', '/checkin', '/claim', '/print']) {
+    const html = await (await fetch(BASE + page, { redirect: 'manual' })).text();
+    if (html.startsWith('<!')) assert.ok(html.includes('href="/favicon.ico"'), `favicon on ${page}`);
+  }
   await photoPageChecks();
   await entryEditChecks();
   await topicRemarkChecks();
