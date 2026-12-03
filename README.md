@@ -137,7 +137,8 @@ The first time the admin page opens, a checklist at the top walks through steps 
 1. **Event settings**: set the event name and choose how people get in (new events start on vote codes, "รหัสโหวต").
    Then give out codes in any mix of these ways:
    - Print cards: create about 10% more codes than guests, then press "พิมพ์บัตรรหัส" (print code cards). A4 fits 21
-     cards; each card has a QR code with its code built in, so scanning gets the guest straight in.
+     cards (cut along the corner marks; print at 100%); each card has a QR code with its code built in, so scanning
+     gets the guest straight in.
      If a batch of cards is lost or taken before voting starts, delete the printed codes and print new ones: anyone
      who already joined with an old card is signed out and cannot vote. (Deleting is refused once a card has voted.)
      "ลบรหัสทั้งหมด" (delete all codes) also removes cards taken at the registration desk and sets its "cards taken"
@@ -167,18 +168,23 @@ The first time the admin page opens, a checklist at the top walks through steps 
    votes). This clears special points too (the types stay).
 4. **Big screen**: open `/screen` on the projector computer and press F for full screen. Control it from the
    "จอใหญ่" (big screen) tab on the admin page, from a phone if you like.
-   - Show the lobby (QR and event name) or a specific topic.
-   - "แนะนำตัว" (introduce) shows one contestant at a time, large photo, number and name, while they walk on
-     stage. Guests can cheer from their phones during this part. See "Contestant intro and cheers". This is the only
+   - Show the lobby (a big QR and the event name; while a topic takes costume photos, three short steps on how to
+     enter) or a specific topic.
+   - "แนะนำตัว" (introduce) shows one contestant at a time, name on the left and photo on the right (a curtain card
+     with the big number when there is no photo), with the department and concept of a guest's own entry. Text
+     cheers run only in a band at the top, so they never cover the name. Guests can cheer from their phones during this part. See "Contestant intro and cheers". This is the only
      mode that shows a topic that is not open for voting yet; the other modes need the topic open.
    - "ซ่อนคะแนน" (hide scores) shows only how many people have voted; while the topic is open the contestant boxes
      swap places at random every few seconds to a looping `public/sounds/avengers.mp3`, so the room feels the race
-     without seeing it (the order is random on the screen, never the real counts); "โชว์คะแนนสด" (show live scores) shows a live
-     ranking: 1st place large, 2nd and 3rd beside it, everyone else as a numbered list with the voter count and QR.
-     It re-sorts on every vote; ties share a place and nobody is placed on 0 votes. On short screens, list rows that don't fit
-     are summed up as "+N คน".
+     without seeing it (the order is random on the screen, never the real counts). Up to 12 contestants show as photo
+     cards; above that as name tags in 4 columns with the full name. "โชว์คะแนนสด" (show live scores) shows a live
+     ranking: the top 3 as cards, everyone else in pages of 8 rows that turn every 6 seconds ("อันดับ 4–11 จาก N คน"),
+     so everyone gets on screen. A page always stays its full 6 seconds, even while scores change; with reduced
+     motion the pages turn without sliding. It re-sorts on every vote; ties share a place and nobody is placed on 0
+     votes. Long names get smaller, then take a second line, instead of being cut. Phones scroll one full list.
    - "ประกาศผล" (announce results) works once voting is closed. Then reveal 3rd → 2nd → 1st one step at a time
-     with the host. Confetti on 1st place.
+     with the host, on a gold, silver and bronze podium; a tie stands together on one step ("เสมอ N คน"). Confetti on
+     1st place.
 5. **Results**: visible at any time, and downloadable as CSV that opens in Excel with Thai text intact.
 
 A typical evening: guests get in as they arrive (cards, email or the desk) → introduce each contestant on the big
@@ -362,10 +368,12 @@ screen from the big screen.
 - The desk shows a QR for a **one-time ticket**, never a vote code, so a photo of the desk is worth nothing on its own.
 - The guest scans it on their phone and presses **"รับบัตร"** (get card). Only then is a vote code made, and only that
   phone sees it. The desk says "รับบัตรแล้ว · เชิญคนถัดไป" (card taken, next please) and shows a new QR.
-- An unclaimed ticket expires after one minute; "เปลี่ยน QR" (new QR) replaces it at once. Of 30 phones pressing
+- An unclaimed ticket expires after one minute (a bar under the QR counts it down); "เปลี่ยน QR" (new QR) in the dark
+  staff bar at the bottom replaces it at once. The staff bar also shows how many cards were taken. Of 30 phones pressing
   "รับบัตร" on one ticket at the same moment, one gets the card.
 - The phone shows the card with **"บันทึกรูปบัตร"** (save card picture). The picture's QR opens the voter page again
-  on any phone. "เข้าร่วมกิจกรรม" (join) goes straight in, no code to type.
+  on any phone. "เข้าร่วมกิจกรรม" (join) opens the voting page (`/vote`) already signed in, no code to type; it asks
+  for name and department there. A step bar on the phone shows scan → card → picture → name and department.
 - Keep a few printed cards for guests who cannot scan. Desk codes are not counted as printed cards.
 - **Staff must watch the desk.** A new QR appears as soon as a card is taken, so someone filming the desk with a
   script could keep taking cards. Staff will see "card taken" with nobody there and the count jumping.

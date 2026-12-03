@@ -779,6 +779,26 @@ async function deadlineChecks() {
   assert.equal(ok(await req('GET', '/api/state')).topics.find((x) => x.id === t.id).closesAt, null, 'reopening drops the old deadline');
 }
 
+// the desk, claim, print and big-screen pages: no inline scripts (CSP), print styles from their own file, and the
+// desk gets only a QR picture plus the time left for its countdown bar (never the ticket or a vote code as text)
+async function deskPageChecks() {
+  for (const f of ['checkin.html', 'claim.html', 'print.html', 'screen.html']) {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+    assert.ok(!/<script>(?!<\/script>)|\son[a-z]+=/i.test(html), `${f}: no inline script (CSP)`);
+  }
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'print.html'), 'utf8'), /href="\/css\/print\.css"/, 'print page uses print.css');
+  const css = await fetch(BASE + '/css/print.css');
+  assert.equal(css.status, 200); assert.match(css.headers.get('content-type') || '', /text\/css/);
+  assert.match(await css.text(), /@page\s*{\s*size:\s*A4/, 'cards are laid out for A4');
+  const d = ok(await req('POST', '/api/admin/desk', { skip: true }));
+  assert.deepEqual(Object.keys(d).sort(), ['eventName', 'expiresIn', 'handed', 'qr'], 'desk reply: nothing but the picture, count and time left');
+  assert.ok(d.expiresIn > 50000 && d.expiresIn <= 60000, 'a new ticket lives about a minute');
+  assert.match(d.qr, /^<svg/);
+  await new Promise((r) => setTimeout(r, 400)); // the ticket reaches db.json after the save delay
+  const t = JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')).desk.ticket.t;
+  assert.ok(!JSON.stringify(d).includes(t), 'the ticket is never sent to the desk as text');
+}
+
 async function main() {
   await new Promise((r) => brevoSrv.listen(0, '127.0.0.1', r));
   brevo.port = brevoSrv.address().port;
@@ -1252,6 +1272,7 @@ async function main() {
   await bonusChecks();
   await profileChecks();
   await deadlineChecks();
+  await deskPageChecks();
   console.log('ALL PASSED');
 }
 
