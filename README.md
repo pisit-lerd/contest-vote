@@ -148,6 +148,8 @@ The first time the admin page opens, a checklist at the top walks through steps 
 
    If you choose names ("กรอกชื่อ"), paste the staff list first.
 2. **Contest topics**: create topics, set how many contestants each guest may pick, and add contestants with photos.
+   Each topic has an optional "หมายเหตุ" (remark, up to 1,000 characters) for the organisers' own notes, such as the
+   judging criteria. It shows only on the admin page (under the topic name) and is never sent to guests or the big screen.
    "ดึงจากหัวข้ออื่น" copies contestants from another topic, for example round-one finalists into the final: pick the
    topic, tick people (or "3/5/10 อันดับแรก" by that topic's votes). It is a copy: the first topic keeps everyone and
    its votes, the copies start at 0, each has its own photo file, and someone already copied cannot be copied twice.

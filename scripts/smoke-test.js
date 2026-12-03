@@ -306,6 +306,26 @@ async function photoPageChecks() {
   driveSrv.close();
 }
 
+/* ================= topic remark: the admin's own note, never public ================= */
+async function topicRemarkChecks() {
+  const note = 'เกณฑ์: ความคิดสร้างสรรค์ ' + crypto.randomBytes(4).toString('hex');
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'มีหมายเหตุ', maxVotes: 1, remark: `${note}\r\nบรรทัดสอง\u0007` }));
+  assert.equal(t.remark, `${note}\nบรรทัดสอง`, 'line breaks kept, control characters dropped');
+  ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '1', name: 'หนึ่ง' }));
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { title: 'มีหมายเหตุ (แก้ชื่อ)' }));
+  assert.equal(ok(await req('GET', '/api/admin/state')).topics.find((y) => y.id === t.id).remark, `${note}\nบรรทัดสอง`, 'kept when not sent');
+  assert.equal(ok(await req('POST', '/api/admin/topics', { title: 'ยาว', maxVotes: 1, remark: 'ก'.repeat(1500) })).remark.length, 1000, 'at most 1000');
+  // open it and put it on the big screen in every mode: the note never leaves the admin pages
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  ok(await req('PUT', '/api/admin/screen', { topicId: t.id }));
+  for (const mode of ['intro', 'hidden', 'live']) {
+    ok(await req('PUT', '/api/admin/screen', { mode }));
+    for (const u of ['/api/state', '/api/screen/state']) assert.ok(!JSON.stringify(ok(await req('GET', u))).includes(note), `remark not in ${u} (${mode})`);
+  }
+  ok(await req('PUT', '/api/admin/screen', { topicId: null }));
+  for (const y of ok(await req('GET', '/api/admin/state')).topics.filter((y) => ['มีหมายเหตุ (แก้ชื่อ)', 'ยาว'].includes(y.title))) ok(await req('DELETE', `/api/admin/topics/${y.id}`));
+}
+
 /* ================= copying contestants from another topic (round-one finalists into the final) ================= */
 async function copyContestantChecks() {
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -943,6 +963,7 @@ async function main() {
   assert.match((await req('POST', '/api/admin/mail/send', { which: 'failed' })).data.error, /BREVO_API_KEY/);
 
   await photoPageChecks();
+  await topicRemarkChecks();
   await copyContestantChecks();
   await bonusChecks();
   await deadlineChecks();
