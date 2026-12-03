@@ -1583,7 +1583,9 @@ function cleanTopicInput(b, topic) {
   if (!title) return { error: 'กรุณาตั้งชื่อหัวข้อ' };
   const maxVotes = Math.floor(Number(b.maxVotes ?? topic?.maxVotes ?? 1));
   if (!(maxVotes >= 1 && maxVotes <= 50)) return { error: 'จำนวนที่เลือกได้ต้องอยู่ระหว่าง 1–50' };
-  return { title, maxVotes };
+  // remark: the admin's own note about the topic; admin pages only, never sent to guests or the big screen
+  const remark = [...String(b.remark ?? topic?.remark ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')].slice(0, 1000).join('').trim();
+  return { title, maxVotes, remark };
 }
 
 app.post('/api/admin/topics', (req, res) => {

@@ -203,6 +203,9 @@ function tabTopics() {
         <div class="field"><label for="nt-title">ชื่อหัวข้อ</label><input id="nt-title" name="title" class="input" maxlength="120" placeholder="เช่น ชุดสวยสุด"></div>
         <div class="field"><label for="nt-max">แต่ละคนเลือกได้ (คน)</label><input id="nt-max" name="maxVotes" class="input" type="number" min="1" max="50" value="1" inputmode="numeric"></div>
       </div>
+      <div class="field"><label for="nt-remark">หมายเหตุ (ไม่บังคับ)</label>
+        <textarea id="nt-remark" name="remark" class="input" rows="2" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้"></textarea>
+        <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>
       <div class="row end"><button class="btn btn-primary">${icon('plus')}สร้างหัวข้อ</button></div>
     </form>
     ${entriesCard()}
@@ -293,7 +296,8 @@ function topicCard(t, i, n) {
   return `<section class="card topic-card">
     <div class="head">
       <div class="t"><b>${esc(t.title)}</b>
-        <span class="meta">${statusBadge(t.status)}<span>เลือกได้ ${t.maxVotes} คน</span>·<span>ผู้เข้าประกวด ${t.contestants.length}</span>·<span>โหวตแล้ว ${t.voters} คน</span></span></div>
+        <span class="meta">${statusBadge(t.status)}<span>เลือกได้ ${t.maxVotes} คน</span>·<span>ผู้เข้าประกวด ${t.contestants.length}</span>·<span>โหวตแล้ว ${t.voters} คน</span></span>
+        ${t.remark ? `<p class="t-remark" title="หมายเหตุ เห็นเฉพาะแอดมิน">${esc(t.remark)}</p>` : ''}</div>
       <div class="row">
         ${act1}
         <button class="btn btn-sm" data-act="toggle" data-id="${t.id}" aria-expanded="${open}">${icon(open ? 'chevronUp' : 'chevronDown')}${open ? 'ซ่อนรายละเอียด' : 'ผู้เข้าประกวด'}</button>
@@ -877,7 +881,7 @@ function onSubmit(e) {
   const kind = f.dataset.form;
   if (kind === 'new-topic') {
     act(btn, 'new-topic', async () => {
-      const t = await api('POST', '/api/admin/topics', { title: v.title, maxVotes: Number(v.maxVotes) });
+      const t = await api('POST', '/api/admin/topics', { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark });
       A.openTopics.add(t.id); saveOpen();
     }, 'สร้างหัวข้อแล้ว');
   } else if (kind === 'event') {
@@ -1123,10 +1127,13 @@ function topicDialog(t) {
   formDialog('แก้ไขหัวข้อ', `
     <div class="field"><label for="et-title">ชื่อหัวข้อ</label><input id="et-title" name="title" class="input" maxlength="120" value="${esc(t.title)}"></div>
     <div class="field"><label for="et-max">แต่ละคนเลือกได้ (คน)</label><input id="et-max" name="maxVotes" class="input" type="number" min="1" max="50" value="${t.maxVotes}" inputmode="numeric">
-      <p class="hint">1 = คนละ 1 โหวต · มากกว่า 1 = เลือกได้หลายคนไม่เกินจำนวนนี้</p></div>`,
+      <p class="hint">1 = คนละ 1 โหวต · มากกว่า 1 = เลือกได้หลายคนไม่เกินจำนวนนี้</p></div>
+    <div class="field"><label for="et-remark">หมายเหตุ (ไม่บังคับ)</label>
+      <textarea id="et-remark" name="remark" class="input" rows="4" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้">${esc(t.remark || '')}</textarea>
+      <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>`,
   'บันทึกหัวข้อ', async (f) => {
     const v = Object.fromEntries(new FormData(f));
-    await api('PUT', `/api/admin/topics/${t.id}`, { title: v.title, maxVotes: Number(v.maxVotes) });
+    await api('PUT', `/api/admin/topics/${t.id}`, { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark });
     toast('บันทึกหัวข้อแล้ว');
   });
 }
