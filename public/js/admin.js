@@ -221,69 +221,85 @@ function driveNote(d) {
 
 /* costume entries guests send from the photo page (/ → ส่งประกวดชุด): nothing is public until approved here */
 const ENTRY_BADGE = { pending: ['badge-draft', 'รอตรวจ'], approved: ['badge-open', 'อนุมัติแล้ว'], rejected: ['badge-closed', 'ไม่อนุมัติ'] };
+const entryThumb = (src) => (src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${photoHtml({ photo: src, number: '?' }, 72)}</a>` : photoHtml({ number: '–' }, 72));
+/* one guest entry: waiting ones get อนุมัติ/ไม่อนุมัติ; a staged change on an approved one shows old → new */
+function entryRow(e, inTopic) {
+  const [cls, label] = ENTRY_BADGE[e.status] || ['badge-closed', e.status];
+  const where = e.status === 'approved'
+    ? (inTopic ? 'อยู่ในหัวข้อนี้แล้ว · ลบได้ที่รายชื่อผู้เข้าประกวดด้านล่าง' : `อยู่ใน ${esc(A.st.topics.find((t) => t.id === e.topicId)?.title || '')}`) : '';
+  const acts = e.status === 'pending'
+    ? `<div class="row"><button class="btn btn-primary btn-sm" data-act="entry-ok" data-id="${e.id}">${icon('check')}อนุมัติ</button>
+        <button class="btn btn-danger btn-sm" data-act="entry-no" data-id="${e.id}">ไม่อนุมัติ</button></div>`
+    : `<span class="muted small">${where}</span>`;
+  // "รอแอดมินอนุมัติ": the guest replaced an approved entry; the old photo stays public until this is approved
+  const ch = e.change;
+  const change = ch ? `<div class="entry-change">
+      <p class="small"><b>แขกขอเปลี่ยนรูป</b> <span class="muted">· ตอนนี้ยังขึ้นรูปเดิมอยู่ อนุมัติแล้วรูปใหม่จะแทนที่ คะแนนเดิมยังอยู่</span></p>
+      <div class="ec-pair"><figure>${entryThumb(e.photo)}<figcaption>เดิม</figcaption></figure><span class="ec-arrow" aria-hidden="true">→</span>
+        <figure>${entryThumb(ch.photo)}<figcaption>ใหม่</figcaption></figure>
+        <div class="entry-t"><b>${esc(ch.name)}</b> <span class="muted">· ${esc(ch.dept)}</span><br><span>${esc(ch.concept)}</span></div></div>
+      <div class="row"><button class="btn btn-primary btn-sm" data-act="change-ok" data-id="${e.id}">${icon('check')}อนุมัติการเปลี่ยน</button>
+        <button class="btn btn-danger btn-sm" data-act="change-no" data-id="${e.id}">ไม่อนุมัติ</button></div></div>` : '';
+  return `<li class="entry-row${ch ? ' has-change' : ''}">
+    ${entryThumb(e.photo)}
+    <div class="entry-t"><b>${esc(e.name)}</b> <span class="muted">· ${esc(e.dept)}</span><br><span>${esc(e.concept)}</span><br>
+      <span class="badge ${cls}">${label}</span>${ch ? ' <span class="badge badge-draft">มีรูปใหม่รอตรวจ</span>' : ''}</div>
+    ${acts}
+    ${change}
+  </li>`;
+}
+/** what is waiting for the admin in a topic: new photos to approve and changes to approve */
+const topicWork = (t) => (A.st.entries || []).filter((e) => e.topicId === t.id && (e.status === 'pending' || e.change)).length;
+
+/* guest photos are set per topic (in each topic card); this card only says where they go, Google Drive, entries
+ * from before per-topic photos that still need a topic, and clearing the list after the event */
 function entriesCard() {
-  const st = A.st, es = st.entries || [], on = !!st.event.entriesOpen;
-  const pending = es.filter((e) => e.status === 'pending');
-  const topics = st.topics;
-  const auto = st.event.entriesAuto !== false;
-  const target = topics.find((t) => t.id === st.event.entriesTopicId) || null;
-  const pick = A.entryTopic || target?.id;
-  const topicOpts = topics.map((t) => `<option value="${t.id}"${t.id === pick ? ' selected' : ''}>${esc(t.title)}</option>`).join('');
-  const targetOpts = `<option value="">— เลือกหัวข้อ —</option>` + topics.map((t) => `<option value="${t.id}"${t.id === target?.id ? ' selected' : ''}>${esc(t.title)}</option>`).join('');
-  const where = !target ? '' : target.status === 'open' ? 'หน้าโหวตและ Live Score (เมื่อเลือกหัวข้อนี้ขึ้นจอใหญ่)'
-    : target.status === 'closed' ? 'หัวข้อนี้ปิดโหวตแล้ว เปิดโหวตอีกครั้งก่อนเพื่อให้แขกเห็น'
-      : 'หัวข้อนี้ยังไม่เปิดโหวต แขกจะยังไม่เห็นจนกว่าจะเปิดโหวต หรือเลือกขึ้นจอใหญ่ช่วงแนะนำตัว';
-  const row = (e) => {
-    const [cls, label] = ENTRY_BADGE[e.status] || ['badge-closed', e.status];
-    const inTopic = e.status === 'approved' ? (topics.find((t) => t.id === e.topicId)?.title || '') : '';
-    const acts = e.status === 'pending'
-      ? `<div class="row">${topics.length ? `<button class="btn btn-primary btn-sm" data-act="entry-ok" data-id="${e.id}">${icon('check')}อนุมัติ</button>` : ''}
-          <button class="btn btn-danger btn-sm" data-act="entry-no" data-id="${e.id}">ไม่อนุมัติ</button></div>`
-      : `<span class="muted small">${inTopic ? 'อยู่ใน ' + esc(inTopic) + ' (ลบได้ที่รายชื่อผู้เข้าประกวดของหัวข้อ)' : ''}</span>`;
-    const thumb = (src) => (src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${photoHtml({ photo: src, number: '?' }, 72)}</a>` : photoHtml({ number: '–' }, 72));
-    // "รอแอดมินอนุมัติ": the guest replaced an approved entry; the old photo stays public until this is approved
-    const ch = e.change;
-    const change = ch ? `<div class="entry-change">
-        <p class="small"><b>แขกขอเปลี่ยนรูป</b> <span class="muted">· ตอนนี้ยังขึ้นรูปเดิมอยู่ อนุมัติแล้วรูปใหม่จะแทนที่ คะแนนเดิมยังอยู่</span></p>
-        <div class="ec-pair"><figure>${thumb(e.photo)}<figcaption>เดิม</figcaption></figure><span class="ec-arrow" aria-hidden="true">→</span>
-          <figure>${thumb(ch.photo)}<figcaption>ใหม่</figcaption></figure>
-          <div class="entry-t"><b>${esc(ch.name)}</b> <span class="muted">· ${esc(ch.dept)}</span><br><span>${esc(ch.concept)}</span></div></div>
-        <div class="row"><button class="btn btn-primary btn-sm" data-act="change-ok" data-id="${e.id}">${icon('check')}อนุมัติการเปลี่ยน</button>
-          <button class="btn btn-danger btn-sm" data-act="change-no" data-id="${e.id}">ไม่อนุมัติ</button></div></div>` : '';
-    return `<li class="entry-row${ch ? ' has-change' : ''}">
-      ${thumb(e.photo)}
-      <div class="entry-t"><b>${esc(e.name)}</b> <span class="muted">· ${esc(e.dept)}</span><br><span>${esc(e.concept)}</span><br>
-        <span class="badge ${cls}">${label}</span>${ch ? ' <span class="badge badge-draft">มีรูปใหม่รอตรวจ</span>' : ''}</div>
-      ${acts}
-      ${change}
-    </li>`;
-  };
+  const st = A.st, es = st.entries || [];
+  const taking = st.topics.filter((t) => t.entries?.open);
+  const orphans = es.filter((e) => !st.topics.some((t) => t.id === e.topicId) && (e.status === 'pending'));
+  const topicOpts = st.topics.map((t) => `<option value="${t.id}"${t.id === A.entryTopic ? ' selected' : ''}>${esc(t.title)}</option>`).join('');
   return `<section class="card panel" id="entries">
-    <div class="row"><h2>รูปประกวดชุดจากแขก</h2><span class="spacer"></span>
-      <button class="btn btn-sm ${on ? '' : 'btn-primary'}" data-act="entries-open" data-to="${on ? '0' : '1'}">${on ? 'ปิดรับรูป' : 'เปิดรับรูป'}</button></div>
-    <p class="hint">${on
-      ? 'เปิดรับอยู่: แขกกด “ส่งประกวดชุด” ที่หน้าแรก ถ่ายรูปและกรอกชื่อ แผนก Concept'
-      : 'ปิดอยู่: ปุ่ม “ส่งประกวดชุด” ที่หน้าแรกจะบอกแขกว่ายังไม่เปิดรับ'}
+    <h2>รูปประกวดชุดจากแขก</h2>
+    <p class="hint">${taking.length
+      ? `เปิดรับรูปอยู่ ${taking.length} หัวข้อ: ${taking.map((t) => `<b>${esc(t.title)}</b>`).join(', ')} · แขกกด “ส่งประกวดชุด” ที่หน้าแรก${taking.length > 1 ? ' แล้วเลือกหัวข้อ' : ''}`
+      : 'ยังไม่มีหัวข้อไหนเปิดรับรูป · เปิดรับและเลือกว่ารูปขึ้นทันทีหรือรออนุมัติ ได้ที่ “รับรูปจากแขก” ในการ์ดของแต่ละหัวข้อด้านล่าง'}
       ${driveNote(st.drive)}</p>
     ${errBanner('entries')}
-    <div class="grid-2">
-      <div class="field"><label for="entries-topic">รูปจากแขกเข้าหัวข้อ</label>
-        ${topics.length ? `<select id="entries-topic" class="input">${targetOpts}</select>` : '<p class="hint">สร้างหัวข้อประกวดก่อน</p>'}</div>
-      <div class="field"><span class="label">เมื่อแขกส่งรูป</span>
-        <div class="row">
-          <button class="btn btn-sm ${auto ? 'btn-primary' : ''}" data-act="entries-auto" data-to="1" aria-pressed="${auto}">ขึ้นทันที</button>
-          <button class="btn btn-sm ${auto ? '' : 'btn-primary'}" data-act="entries-auto" data-to="0" aria-pressed="${!auto}">รอแอดมินอนุมัติ</button>
-        </div></div>
+    ${orphans.length ? `<div class="field"><label for="entry-topic">รูปที่ส่งมาก่อนแยกหัวข้อ (${orphans.length}) · อนุมัติเข้าหัวข้อ</label>
+      ${st.topics.length ? `<select id="entry-topic" class="input">${topicOpts}</select>` : '<p class="hint">สร้างหัวข้อประกวดก่อน จึงจะอนุมัติได้</p>'}</div>
+      <ul class="entry-list">${orphans.map((e) => entryRow(e, false)).join('')}</ul>` : ''}
+    ${es.length ? '<div class="row end"><button class="btn btn-ghost btn-sm" data-act="entries-clear">ล้างรายการรูปจากแขกทั้งหมด</button></div>' : ''}
+  </section>`;
+}
+
+/* "รับรูปจากแขก" inside one topic card: on/off, what happens to a new photo, and this topic's guest entries */
+function intakeSection(t) {
+  const en = t.entries || { open: false, mode: 'auto' }, on = !!en.open, auto = en.mode !== 'review';
+  const es = (A.st.entries || []).filter((e) => e.topicId === t.id);
+  const waiting = es.filter((e) => e.status === 'pending' || e.change);
+  const rest = es.filter((e) => !waiting.includes(e));
+  const nApproved = es.filter((e) => e.status === 'approved').length, nRejected = es.filter((e) => e.status === 'rejected').length;
+  const where = t.status === 'open' ? 'ขึ้นหน้าโหวตและ Live Score ทันที' : t.status === 'closed' ? 'หัวข้อนี้ปิดโหวตแล้ว แขกจะยังไม่เห็นจนกว่าจะเปิดโหวตอีกครั้ง'
+    : 'แขกจะเห็นเมื่อเปิดโหวตหัวข้อนี้ (หรือช่วงแนะนำตัวบนจอใหญ่)';
+  return `<section class="intake${on ? ' on' : ''}" aria-label="รับรูปจากแขก ${esc(t.title)}">
+    <div class="in-head">
+      <div class="in-title"><h3>${icon('image')}รับรูปจากแขก</h3>
+        <p class="in-state">${on ? '<span class="dot-on"></span>เปิดรับอยู่ · แขกเห็นหัวข้อนี้ในปุ่ม “ส่งประกวดชุด” ที่หน้าแรก'
+          : '<span class="dot-off"></span>ปิดอยู่ · แขกส่งรูปใหม่เข้าหัวข้อนี้ไม่ได้ (คนที่ส่งแล้วยังแก้รูปได้จนกว่าจะปิดโหวต)'}</p></div>
+      <button class="btn ${on ? '' : 'btn-primary'} in-toggle" data-act="in-open" data-id="${t.id}" data-to="${on ? '0' : '1'}" aria-pressed="${on}">${on ? 'ปิดรับรูป' : 'เปิดรับรูป'}</button>
     </div>
-    <p class="hint">${auto
-      ? (target ? `ส่งแล้วขึ้นเป็นผู้เข้าประกวดใน “${esc(target.title)}” ทันที: ${where} · รูปไม่เหมาะสมลบได้ที่รายชื่อผู้เข้าประกวดของหัวข้อ`
-        : 'เลือกหัวข้อก่อน ระหว่างนี้รูปจะมารอให้อนุมัติที่นี่')
-      : 'รูปจะมารอที่นี่ อนุมัติแล้วจึงขึ้นเป็นผู้เข้าประกวดในหัวข้อที่เลือก'}</p>
-    ${pending.length ? `<div class="field"><label for="entry-topic">อนุมัติเข้าหัวข้อ</label>
-      ${topics.length ? `<select id="entry-topic" class="input">${topicOpts}</select>` : '<p class="hint">สร้างหัวข้อประกวดก่อน จึงจะอนุมัติได้</p>'}</div>` : ''}
-    ${es.length ? `<ul class="entry-list">${es.map(row).join('')}</ul>
-      <div class="row end"><button class="btn btn-ghost btn-sm" data-act="entries-clear">ล้างรายการนี้</button></div>`
-      : '<p class="muted">ยังไม่มีรูปส่งเข้ามา</p>'}
+    <div class="in-mode">
+      <span class="label" id="in-mode-${t.id}">เมื่อแขกส่งรูป</span>
+      <div class="seg in-seg" role="group" aria-labelledby="in-mode-${t.id}">
+        <button class="btn" data-act="in-mode" data-id="${t.id}" data-mode="auto" aria-pressed="${auto}">ขึ้นทันที</button>
+        <button class="btn" data-act="in-mode" data-id="${t.id}" data-mode="review" aria-pressed="${!auto}">รอแอดมินอนุมัติ</button>
+      </div>
+      <p class="hint">${auto ? `รูปเป็นผู้เข้าประกวดในหัวข้อนี้ทันที: ${where} · รูปไม่เหมาะสมลบได้ที่รายชื่อผู้เข้าประกวด`
+        : 'รูปมารอตรวจด้านล่าง กดอนุมัติแล้วจึงเป็นผู้เข้าประกวดในหัวข้อนี้ · รูปที่แขกขอเปลี่ยนก็มารอตรวจที่นี่'}</p>
+    </div>
+    ${es.length ? `<p class="in-count"><span>รอตรวจ <b>${waiting.length}</b></span><span>อยู่ในหัวข้อ <b>${nApproved}</b></span>${nRejected ? `<span>ไม่อนุมัติ <b>${nRejected}</b></span>` : ''}</p>` : ''}
+    ${waiting.length ? `<ul class="entry-list">${waiting.map((e) => entryRow(e, true)).join('')}</ul>` : es.length ? '<p class="muted small">ไม่มีรูปรอตรวจ</p>' : '<p class="muted small">ยังไม่มีรูปจากแขกในหัวข้อนี้</p>'}
+    ${rest.length ? `<details class="in-rest"><summary>รูปที่ตรวจแล้ว (${rest.length})</summary><ul class="entry-list">${rest.map((e) => entryRow(e, true)).join('')}</ul></details>` : ''}
   </section>`;
 }
 
@@ -307,7 +323,8 @@ function topicCard(t, i, n) {
   return `<section class="card topic-card">
     <div class="head">
       <div class="t"><b>${esc(t.title)}</b>
-        <span class="meta">${statusBadge(t.status)}<span>เลือกได้ ${t.maxVotes} คน</span>·<span>ผู้เข้าประกวด ${t.contestants.length}</span>·<span>โหวตแล้ว ${t.voters} คน</span></span>
+        <span class="meta">${statusBadge(t.status)}<span>เลือกได้ ${t.maxVotes} คน</span>·<span>ผู้เข้าประกวด ${t.contestants.length}</span>·<span>โหวตแล้ว ${t.voters} คน</span>
+          ${t.entries?.open ? '<span class="badge badge-open in-badge">รับรูปอยู่</span>' : ''}${topicWork(t) ? `<span class="badge badge-draft in-badge">รูปรอตรวจ ${topicWork(t)}</span>` : ''}</span>
         ${t.remark ? `<p class="t-remark" title="หมายเหตุ เห็นเฉพาะแอดมิน">${esc(t.remark)}</p>` : ''}</div>
       <div class="row">
         ${act1}
@@ -317,6 +334,8 @@ function topicCard(t, i, n) {
     ${t.status === 'open' ? deadlineRow(t) : ''}
     ${A.errors['t-' + t.id] ? `<div style="padding:0 var(--sp-4) var(--sp-4)">${errBanner('t-' + t.id)}</div>` : ''}
     ${open ? `<div class="body">
+      ${intakeSection(t)}
+      <h3 class="c-head">ผู้เข้าประกวด (${t.contestants.length})</h3>
       ${t.contestants.length ? `<ul class="c-list">${t.contestants.map((c) => {
         const bonus = t.results.find((r) => r.id === c.id)?.bonus || 0;
         return `<li class="c-row">
@@ -836,6 +855,12 @@ function deptCard() {
   </section>`;
 }
 
+/* errors from a guest-entry button show in that entry's topic card (where the button is), else in the global card */
+function entryArea(id) {
+  const e = (A.st.entries || []).find((x) => x.id === id);
+  return e && e.topicId && A.st.topics.some((t) => t.id === e.topicId) ? 't-' + e.topicId : 'entries';
+}
+
 /* ---------- events ---------- */
 
 function bind(main) {
@@ -860,8 +885,6 @@ function bind(main) {
     if (ask && !(await confirmDialog({ ...ask, cancelLabel: 'ไม่เปลี่ยน', danger: false }))) return renderMain();
     act(r, 'mode', () => api('PUT', '/api/admin/event', { accessMode: r.value }), 'เปลี่ยนวิธีเข้าโหวตแล้ว');
   }));
-  const target = main.querySelector('#entries-topic');
-  if (target) target.addEventListener('change', () => act(target, 'entries', () => api('PUT', '/api/admin/event', { entriesTopicId: target.value || null }), 'บันทึกหัวข้อแล้ว'));
   main.querySelectorAll('input[data-dl]').forEach((i) => i.addEventListener('input', () => { (A.dlDraft ||= {})[i.dataset.dl] = i.value; }));
   const et = main.querySelector('#entry-topic');
   if (et) et.addEventListener('change', () => { A.entryTopic = et.value; });
@@ -1070,29 +1093,31 @@ async function onAct(e) {
       break;
     }
     case 'hide-setup': localStorage.setItem(SETUP_HIDDEN_KEY, '1'); renderMain(); break;
-    case 'entries-auto':
-      act(b, 'entries', () => api('PUT', '/api/admin/event', { entriesAuto: b.dataset.to === '1' }), b.dataset.to === '1' ? 'รูปจากแขกจะขึ้นทันที' : 'รูปจากแขกจะรอให้อนุมัติก่อน');
+    case 'in-open': {
+      const on = b.dataset.to === '1';
+      act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { entries: { open: on } }), on ? `เปิดรับรูปหัวข้อ “${t.title}” แล้ว` : `ปิดรับรูปหัวข้อ “${t.title}” แล้ว`);
       break;
-    case 'entries-open':
-      act(b, 'entries', () => api('PUT', '/api/admin/event', { entriesOpen: b.dataset.to === '1' }), b.dataset.to === '1' ? 'เปิดรับรูปประกวดแล้ว' : 'ปิดรับรูปประกวดแล้ว');
+    }
+    case 'in-mode':
+      act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { entries: { mode: b.dataset.mode } }), b.dataset.mode === 'auto' ? 'รูปจากแขกจะขึ้นทันที' : 'รูปจากแขกจะรอให้อนุมัติก่อน');
       break;
     case 'entry-ok': {
       const topicId = $('#entry-topic')?.value || A.st.topics[0]?.id;
       A.entryTopic = topicId;
-      act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/approve`, { topicId }), 'เพิ่มเป็นผู้เข้าประกวดแล้ว');
+      act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/approve`, { topicId }), 'เพิ่มเป็นผู้เข้าประกวดแล้ว');
       break;
     }
     case 'entry-no': {
       const ok = await confirmDialog({ title: 'ไม่อนุมัติรูปนี้?', body: 'รูปจะถูกลบ แขกจะเห็นว่า “ไม่ผ่านการตรวจ”', confirmLabel: 'ไม่อนุมัติ', cancelLabel: 'เก็บไว้' });
-      if (ok) act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/reject`), 'ไม่อนุมัติแล้ว');
+      if (ok) act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/reject`), 'ไม่อนุมัติแล้ว');
       break;
     }
     case 'change-ok':
-      act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/change/approve`), 'เปลี่ยนเป็นรูปใหม่แล้ว');
+      act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/change/approve`), 'เปลี่ยนเป็นรูปใหม่แล้ว');
       break;
     case 'change-no': {
       const ok = await confirmDialog({ title: 'ไม่อนุมัติรูปใหม่?', body: 'รูปใหม่จะถูกลบ ผู้เข้าประกวดใช้รูปเดิมต่อ แขกจะเห็นว่ารูปใหม่ไม่ผ่านการตรวจ', confirmLabel: 'ไม่อนุมัติ', cancelLabel: 'เก็บไว้' });
-      if (ok) act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/change/reject`), 'ไม่อนุมัติรูปใหม่แล้ว');
+      if (ok) act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/change/reject`), 'ไม่อนุมัติรูปใหม่แล้ว');
       break;
     }
     case 'entries-clear': {

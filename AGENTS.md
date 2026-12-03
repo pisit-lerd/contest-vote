@@ -77,21 +77,23 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **Desk tickets are one-time and never show a code.** The desk receives only a QR picture; a ticket is used up by the
   first claim (checked with 30 at once), expires after a minute, and is replaced by "เปลี่ยน QR".
 - **Topics not yet open stay private except during the intro**, and then only the contestants already introduced
-  are sent.
+  are sent. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title and whether photos go
+  live at once (`entries.topics` in the public state), never its contestants.
 - **Cheers are only accepted during the intro, from joined guests, and are never written to disk.** Fixed emoji set,
   short single-line text, no links, blocked words, per-guest and room-wide limits, no sender identity sent anywhere.
 - **Names given by the admin are fixed.** The server never accepts a name from a phone; a self-set name stays in that
   phone's storage.
 - **Booth pictures and entries go through the server.** `/api/entries` is open to every visitor (the organisers want
-  no sign-in to enter; only voting needs one): before reading the body it needs entries open, refuses cross-site
+  no sign-in to enter; only voting needs one): before reading the body it needs some topic taking photos, refuses cross-site
   requests and checks the room-wide limit, then takes at most 1 MB per photo and 1,000 entries in all. A joined guest is
   limited per voter, anyone else per the device key the page keeps in the phone's storage. `/api/booth` is open to every visitor (the organisers want every saved sheet
   in Drive; the page sends a sheet only when the guest presses "บันทึกรูป"), so before reading the body it needs Drive on, refuses cross-site requests and checks the room-wide limit;
   JPEG only, checked by content. Drive uploads use a service account (`GDRIVE_KEY_FILE`, `GDRIVE_FOLDER_ID`) signed with
   node's `crypto` (no Google library); the key and folder are never sent to a page, and the key file stays out of git
   and the image (`.gitignore`, `.dockerignore`). Guest entries
-  follow the admin's choice: "ขึ้นทันที" adds them to the chosen topic at once (the organisers want them on Live
-  Score straight away); "รอแอดมินอนุมัติ", or no topic picked, keeps them private until approved. A guest may replace
+  are set per topic (`topic.entries = { open, mode }`): the guest picks a topic taking photos, one entry per guest per
+  topic; "ขึ้นทันที" (`auto`) adds it to that topic at once (the organisers want them on Live Score straight away);
+  "รอแอดมินอนุมัติ" (`review`) keeps it private until approved. A guest may replace
   their own entry (`PUT /api/entries/:id`) until its topic closes voting, even with entries closed: the gate checks
   same-site, the owner (voter or device key) and the room's and guest's limits before reading the body, then the same
   1 MB, content and department checks apply. In "รอแอดมินอนุมัติ" mode a change to an approved entry is kept on the entry

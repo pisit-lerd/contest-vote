@@ -83,7 +83,7 @@ const qrPanel = () => `<aside class="qr-panel"><img src="${qrSrc()}" alt="QR ส
 function draw() {
   const s = state.screen;
   const topic = state.topics.find((t) => t.id === s.topicId) || null;
-  const newSig = JSON.stringify([state.event.name, state.voteUrl, !!state.entries?.open, !!state.entries?.auto, !!state.entries?.live, s.topicId, s.mode, s.revealStep, s.intro, topic && topic.status, topic && topic.closesAt, topic && topic.contestants, !topic && state.topics.map((t) => [t.title, t.status, t.closesAt])]);
+  const newSig = JSON.stringify([state.event.name, state.voteUrl, JSON.stringify(state.entries?.topics || []), s.topicId, s.mode, s.revealStep, s.intro, topic && topic.status, topic && topic.closesAt, topic && topic.contestants, !topic && state.topics.map((t) => [t.title, t.status, t.closesAt])]);
   if (newSig !== sig) {
     sig = newSig;
     const el = $('#stage');
@@ -236,24 +236,29 @@ function header(topic) {
 
 function lobby() {
   const open = state.topics.filter((t) => t.status === 'open');
-  return `<div class="lobby${state.entries?.open ? ' has-howto' : ''}">
+  const taking = (state.entries?.topics || []).length > 0;
+  return `<div class="lobby${taking ? ' has-howto' : ''}">
     <img class="qr-big" src="${qrSrc()}" alt="QR สำหรับเข้าโหวต">
     <div><h1>${esc(state.event.name)}</h1>
       <p class="scan">สแกน QR เพื่อเข้าร่วม</p><p class="url">${esc(state.voteUrl)}</p>
       ${open.length ? `<ul>${open.map((t) => `<li>${esc(t.title)}${t.closesAt ? ` · <b data-deadline="${t.closesAt}" data-done="หมดเวลา">${fmtLeft(t.closesAt - serverNow())}</b>` : ''}</li>`).join('')}</ul>` : ''}
-      ${state.entries?.open ? entryHowTo() : ''}
+      ${taking ? entryHowTo() : ''}
     </div></div>`;
 }
 
-// how to enter the costume contest from the landing page; shown while the admin has entries open
+// how to enter the costume contest from the landing page; shown while any topic takes guest photos
 function entryHowTo() {
+  const ts = state.entries.topics;
+  // one topic: its own wording; several: the guest picks a topic first, and each may show photos differently
+  const when = ts.length > 1 ? 'เลือกหัวข้อก่อน แล้วรูปจะขึ้นบน Live Score ตามที่แต่ละหัวข้อตั้งไว้'
+    : !ts[0].auto ? 'รูปจะขึ้นบน Live Score เมื่อแอดมินอนุมัติ' : ts[0].live ? 'รูปจะขึ้นบน Live Score ทันที' : 'รูปจะขึ้นบน Live Score เมื่อเปิดโหวต';
   return `<section class="howto">
-    <h2>ส่งประกวดชุด <span>(Best Costume)</span></h2>
+    <h2>ส่งประกวดชุด <span>(${esc(ts.length === 1 ? ts[0].title : 'Best Costume')})</span></h2>
     <p class="howto-sub">ถ่ายจากตู้หรือถ่ายจากมือถือผู้ที่สนใจประกวดได้</p>
     <ol>
       <li>กด “ส่งประกวดชุด” ยืนให้เต็มกรอบ แล้วกดปุ่ม “กดถ่าย” ระบบนับถอยหลัง 5 วินาที</li>
       <li>ชอบรูปแล้วกดบันทึก จากนั้นกรอก ชื่อ / แผนก / Concept ชุด</li>
-      <li>${!state.entries.auto ? 'รูปจะขึ้นบน Live Score เมื่อแอดมินอนุมัติ' : state.entries.live ? 'รูปจะขึ้นบน Live Score ทันที' : 'รูปจะขึ้นบน Live Score เมื่อเปิดโหวต'}</li>
+      <li>${when}</li>
     </ol>
   </section>`;
 }
