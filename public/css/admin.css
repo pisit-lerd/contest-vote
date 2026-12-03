@@ -226,3 +226,27 @@ dialog.dlg-copy .dlg-actions { position: sticky; bottom: 0; margin: 0 calc(-1 * 
 .ec-pair figure { margin: 0; display: grid; justify-items: center; gap: 2px; }
 .ec-pair figcaption { font-size: var(--fs-14); color: var(--color-text-muted); }
 .ec-arrow { font-size: var(--fs-20); color: var(--color-text-muted); }
+/* "รับรูปจากแขก" inside a topic card: its own white panel so the switch, mode and waiting photos read as one task */
+.intake { display: grid; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
+.intake.on { border-color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
+.in-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.in-title { display: grid; gap: var(--sp-1); min-width: 0; flex: 1 1 260px; }
+.in-title h3 { display: flex; align-items: center; gap: var(--sp-2); margin: 0; font-size: var(--fs-16); }
+.in-title h3 .icon { width: 20px; height: 20px; }
+.in-state { margin: 0; font-size: var(--fs-14); color: var(--color-text-muted); display: flex; gap: var(--sp-2); align-items: baseline; }
+.dot-on, .dot-off { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--color-text-muted); transform: translateY(1px); }
+.dot-on { background: var(--color-success); box-shadow: 0 0 0 3px var(--color-success-bg); }
+.in-toggle { min-height: 44px; padding-inline: var(--sp-6); }
+.in-mode { display: grid; gap: var(--sp-2); }
+.in-mode .hint { margin: 0; }
+.in-seg .btn { min-height: 44px; flex: 1 1 140px; }
+.in-count { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0; font-size: var(--fs-14); color: var(--color-text-muted); }
+.in-count b { color: var(--color-text); }
+.in-rest summary { cursor: pointer; font-size: var(--fs-14); color: var(--color-text-muted); padding: var(--sp-1) 0; }
+.in-rest .entry-list { margin-top: var(--sp-2); }
+.in-badge { margin-left: var(--sp-1); }
+.c-head { margin: var(--sp-2) 0 0; font-size: var(--fs-16); }
+@media (max-width: 480px) {
+  .intake { padding: var(--sp-3); }
+  .in-toggle { flex: 1 1 100%; }
+}

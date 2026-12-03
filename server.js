@@ -71,9 +71,9 @@ const TRUST_PROXY = parseTrustProxy(process.env.TRUST_PROXY);
 
 function emptyDb() {
   return {
-    // entriesAuto: guest costume entries join entriesTopicId straight away (no approval step)
-    // departments: the choices for "แผนก" on the costume entry form (empty = guests type it)
-    event: { name: 'งานเลี้ยงปีใหม่', accessMode: 'code', publicUrl: '', entriesOpen: false, entriesAuto: true, entriesTopicId: null, departments: [] },
+    // departments: the choices for "แผนก" on the costume entry form (empty = guests type it).
+    // Whether a topic takes costume photos from guests is set per topic (topic.entries), not here.
+    event: { name: 'งานเลี้ยงปีใหม่', accessMode: 'code', publicUrl: '', departments: [] },
     screen: { topicId: null, mode: 'hidden', revealStep: 0, introIndex: 0 }, // mode: hidden | intro | live | reveal
     topics: [],
     voters: {},   // id -> { id, kind, key, label, createdAt }   (name mode: key = "r:<rosterId>")
@@ -90,8 +90,8 @@ function emptyDb() {
     // Each entry keeps the type's name and points as they were, so changing a type never rewrites past entries.
     bonusTypes: [], // [{ id, name, points }]
     bonus: {},      // topicId -> [{ id, contestantId, typeId, name, points, qty, total, at }]
-    // costume entries sent by guests from the photo page; the admin approves each into a topic
-    entries: [],  // [{ id, voterId, name, dept, concept, photo, status: pending|approved|rejected, createdAt, topicId?, contestantId? }]
+    // costume entries sent by guests from the photo page, each into the topic the guest picked
+    entries: [],  // [{ id, voterId, device, topicId, name, dept, concept, photo, status: pending|approved|rejected, createdAt, contestantId? }]
     adminSessions: {}, // sha256(token) -> { createdAt, expiresAt }
     secret: crypto.randomBytes(32).toString('hex'), // signs QR links on code cards
     adminPwFp: null,
@@ -107,6 +107,13 @@ if (fs.existsSync(DB_FILE)) {
 if (!Array.isArray(db.event.departments)) db.event.departments = []; // db.json from before the department list
 if (!Array.isArray(db.bonusTypes)) db.bonusTypes = []; // db.json from before special points
 if (!db.bonus || typeof db.bonus !== 'object' || Array.isArray(db.bonus)) db.bonus = {};
+// guest photos used to be one global setting (open + auto + target topic); they are now per topic: topic.entries
+if (['entriesOpen', 'entriesAuto', 'entriesTopicId'].some((k) => k in db.event)) {
+  const t = db.event.entriesTopicId && db.topics.find((x) => x.id === db.event.entriesTopicId);
+  if (t && !t.entries) t.entries = { open: !!db.event.entriesOpen, mode: db.event.entriesAuto === false ? 'review' : 'auto' };
+  delete db.event.entriesOpen; delete db.event.entriesAuto; delete db.event.entriesTopicId;
+}
+for (const t of db.topics) if (!t.entries || typeof t.entries !== 'object') t.entries = { open: false, mode: 'auto' };
 const DEPT_MAX = 100;
 
 let saveTimer = null;
@@ -876,7 +883,8 @@ function voterState() {
     voteUrl: voteUrl(),
     booth: { drive: !!GDRIVE },
     // live: the auto topic is open, so a new entry shows at once (otherwise it waits for voting to open)
-    entries: { open: !!db.event.entriesOpen, auto: !!entriesAutoTopic(), live: entriesAutoTopic()?.status === 'open', departments: db.event.departments },
+    // topics taking guest photos: only id and title (and how a new photo shows) — never a draft's contestants
+    entries: { topics: entryTopics().map((t) => ({ id: t.id, title: t.title, auto: t.entries.mode !== 'review', live: t.status === 'open' })), departments: db.event.departments },
     topics: db.topics
       .filter((t) => t.status !== 'draft')
       .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, contestants: t.contestants.map(pub) })),
@@ -1126,10 +1134,10 @@ app.use((req, res, next) => {
   (big ? jsonBig : jsonSmall)(req, res, next);
 });
 /* costume entries are open to every visitor, joined or not (the organisers want no sign-in to enter; only voting
- * needs one). Before reading the photo: entries must be open, the request must come from our own page, and the
+ * needs one). Before reading the photo: some topic must be taking photos, the request must come from our own page, and the
  * whole room must be under its limit. */
 function entryGate(req, res, next) {
-  if (!db.event.entriesOpen) return fail(res, 409, 'ตอนนี้ยังไม่เปิดรับสมัครประกวดชุด');
+  if (!entryTopics().length) return fail(res, 409, 'ตอนนี้ยังไม่เปิดรับสมัครประกวดชุด');
   const site = req.get('sec-fetch-site');
   if (site && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'ส่งประกวดได้จากหน้าถ่ายรูปของงานเท่านั้น');
   const wait = guestLimits.entryAll.wait('*');
@@ -1430,17 +1438,16 @@ app.post('/api/booth', async (req, res) => {
   } finally { driveBusy--; }
 });
 
-/** the topic guest entries join at once, or null when they wait for the admin (manual mode, or no topic picked) */
-function entriesAutoTopic() {
-  if (db.event.entriesAuto === false || !db.event.entriesTopicId) return null;
-  return findTopic(db.event.entriesTopicId) || null;
-}
+/** topics taking costume photos from guests now (each topic has its own switch and mode) */
+const entryTopics = () => db.topics.filter((t) => t.entries?.open);
+/** "auto" = a guest's photo joins the topic at once ("ขึ้นทันที"); "review" = it waits for the admin */
+const entryModeOf = (t) => (t?.entries?.mode === 'review' ? 'review' : 'auto');
 /** an approved entry is visible to guests only once its topic is open for voting */
 const entryLive = (e) => e.status === 'approved' && findTopic(e.topicId)?.status === 'open';
 const contestantName = (e) => `${e.name} (${e.dept}) · ${e.concept}`.slice(0, 120);
 /** the contestant an approved entry became, while it still exists */
 const entryContestant = (e) => findTopic(e.topicId)?.contestants.find((c) => c.id === e.contestantId) || null;
-/** an entry that still counts as the guest's one entry: waiting, or a contestant that still exists */
+/** an entry that still counts as the guest's one entry in its topic: waiting, or a contestant that still exists */
 const entryActive = (e) => e.status === 'pending' || (e.status === 'approved' && !!entryContestant(e));
 /** how a guest's edit applies, or null when the entry can no longer change:
  *  replace = still waiting for the admin, swapped in place · now = live contestant updated at once ("ขึ้นทันที") ·
@@ -1448,7 +1455,7 @@ const entryActive = (e) => e.status === 'pending' || (e.status === 'approved' &&
 function entryEditMode(e) {
   if (e.status === 'pending') return 'replace';
   if (e.status !== 'approved' || findTopic(e.topicId)?.status === 'closed' || !entryContestant(e)) return null;
-  return db.event.entriesAuto === false ? 'review' : 'now';
+  return entryModeOf(findTopic(e.topicId)) === 'review' ? 'review' : 'now';
 }
 /** puts a guest's new photo and text on an approved entry and its contestant (votes and special points stay) */
 function applyEntryChange(e, ch) {
@@ -1488,7 +1495,7 @@ function entryOwner(req, e) {
 }
 /** what the owner's own page sees (only ever sent to the owner); a staged change stays out of it */
 const entryForGuest = (e) => ({
-  id: e.id, name: e.name, dept: e.dept, concept: e.concept, photo: (e.status === 'approved' && entryContestant(e)?.photo) || e.photo || null,
+  id: e.id, topicId: e.topicId || null, topic: findTopic(e.topicId)?.title || null, name: e.name, dept: e.dept, concept: e.concept, photo: (e.status === 'approved' && entryContestant(e)?.photo) || e.photo || null,
   status: e.status, live: entryLive(e), active: entryActive(e), edit: entryEditMode(e), changePending: !!e.change, changeRejected: !!e.changeRejected,
   // the owner's own waiting text, so editing again starts from it (the staged photo stays out)
   change: e.change ? { name: e.change.name, dept: e.change.dept, concept: e.change.concept } : null,
@@ -1508,10 +1515,15 @@ app.post('/api/entries', (req, res) => {
   const name = oneLine(b.name, 24), dept = oneLine(b.dept, 24), concept = oneLine(b.concept, 32);
   if (!name || !dept || !concept) return fail(res, 400, 'กรุณากรอกชื่อ แผนก และ Concept ให้ครบ');
   if (db.event.departments.length && !db.event.departments.includes(dept)) return fail(res, 400, 'กรุณาเลือกแผนกจากรายการ');
-  const mine = entriesOf(v, device);
-  // one entry per guest: while one is waiting or in a topic, changes go through editing it (PUT /api/entries/:id)
-  if (mine.some(entryActive)) return fail(res, 409, 'ส่งประกวดได้คนละ 1 รูป ถ้าจะเปลี่ยนรูปให้กด “แก้ไข / เปลี่ยนรูป” ที่รูปที่ส่งไปแล้ว');
-  if (mine.length >= ENTRY_TOTAL_PER_VOTER) return fail(res, 409, `ส่งประกวดได้ไม่เกิน ${ENTRY_TOTAL_PER_VOTER} ครั้งต่อคน`);
+  // the topic the guest picked; an old page that sends none still works while exactly one topic takes photos
+  const open = entryTopics();
+  const topic = b.topicId ? findTopic(String(b.topicId)) : open.length === 1 ? open[0] : null;
+  if (!topic) return fail(res, 400, 'เลือกหัวข้อที่จะส่งประกวด');
+  if (!topic.entries?.open) return fail(res, 409, `หัวข้อ “${topic.title}” ไม่ได้เปิดรับรูปแล้ว`);
+  const mine = entriesOf(v, device).filter((e) => e.topicId === topic.id);
+  // one entry per guest per topic: while it is waiting or a contestant, changes go through editing it (PUT /api/entries/:id)
+  if (mine.some(entryActive)) return fail(res, 409, `ส่งหัวข้อ “${topic.title}” ได้คนละ 1 รูป ถ้าจะเปลี่ยนรูปให้กด “แก้ไข / เปลี่ยนรูป” ที่รูปที่ส่งไปแล้ว`);
+  if (mine.length >= ENTRY_TOTAL_PER_VOTER) return fail(res, 409, `ส่งหัวข้อนี้ได้ไม่เกิน ${ENTRY_TOTAL_PER_VOTER} ครั้งต่อคน`);
   if (db.entries.filter((e) => e.status === 'pending').length >= ENTRY_PENDING_MAX) return fail(res, 409, 'มีรูปรอตรวจเยอะมาก รอแอดมินสักครู่แล้วลองใหม่');
   if (db.entries.length >= ENTRY_MAX) return fail(res, 409, 'รับรูปประกวดครบจำนวนแล้ว');
   const wait = Math.max(guestLimits.entry.wait(who), guestLimits.entryAll.wait('*'));
@@ -1519,10 +1531,9 @@ app.post('/api/entries', (req, res) => {
   guestLimits.entry.take(who); guestLimits.entryAll.take('*');
   const p = savePhoto(b.photo, 1024 * 1024);
   if (p.error) return fail(res, 400, p.error);
-  const e = { id: newId('e'), voterId: v ? v.id : null, device: v ? null : device, name, dept, concept, photo: p.url, status: 'pending', createdAt: new Date().toISOString() };
+  const e = { id: newId('e'), voterId: v ? v.id : null, device: v ? null : device, topicId: topic.id, name, dept, concept, photo: p.url, status: 'pending', createdAt: new Date().toISOString() };
   db.entries.push(e);
-  const auto = entriesAutoTopic();
-  if (auto) entryToContestant(e, auto); // "ขึ้นทันที": straight onto the voting page and Live Score
+  if (entryModeOf(topic) === 'auto') entryToContestant(e, topic); // "ขึ้นทันที": straight onto the voting page and Live Score
   changed();
   // a copy for the same Drive folder as the booth pictures; a Drive hiccup never blocks the entry
   if (GDRIVE) {
@@ -1609,18 +1620,11 @@ app.put('/api/admin/event', (req, res) => {
     if (u && !/^https?:\/\/[^\s]+$/i.test(u)) return fail(res, 400, 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://');
     db.event.publicUrl = u;
   }
-  if (b.entriesOpen !== undefined) db.event.entriesOpen = b.entriesOpen === true;
-  if (b.entriesAuto !== undefined) db.event.entriesAuto = b.entriesAuto === true;
   if (b.departments !== undefined) {
     if (!Array.isArray(b.departments)) return fail(res, 400, 'รายชื่อแผนกไม่ถูกต้อง');
     const list = [...new Set(b.departments.map((d) => oneLine(d, 24)).filter(Boolean))];
     if (list.length > DEPT_MAX) return fail(res, 400, `ใส่แผนกได้ไม่เกิน ${DEPT_MAX} แผนก`);
     db.event.departments = list;
-  }
-  if (b.entriesTopicId !== undefined) {
-    const id = b.entriesTopicId === null || b.entriesTopicId === '' ? null : String(b.entriesTopicId);
-    if (id && !findTopic(id)) return fail(res, 400, 'ไม่พบหัวข้อนี้');
-    db.event.entriesTopicId = id;
   }
   if (b.accessMode !== undefined && b.accessMode !== db.event.accessMode) {
     if (!ACCESS_MODES.includes(b.accessMode)) return fail(res, 400, 'รูปแบบการเข้าโหวตไม่ถูกต้อง');
@@ -1673,7 +1677,7 @@ function cleanTopicInput(b, topic) {
 app.post('/api/admin/topics', (req, res) => {
   const v = cleanTopicInput(req.body || {});
   if (v.error) return fail(res, 400, v.error);
-  const topic = { id: newId('t'), ...v, status: 'draft', contestants: [] };
+  const topic = { id: newId('t'), ...v, status: 'draft', contestants: [], entries: { open: false, mode: 'auto' } };
   db.topics.push(topic);
   changed();
   res.json(topic);
@@ -1689,7 +1693,17 @@ app.put('/api/admin/topics/:id', (req, res) => {
     const over = Object.values(db.ballots[topic.id] || {}).some((p) => p.length > v.maxVotes);
     if (over) return fail(res, 409, `มีคนเลือกไว้เกิน ${v.maxVotes} คนแล้ว ลดจำนวนไม่ได้`);
   }
+  // guest photos for this topic: { open, mode: auto ("ขึ้นทันที") | review ("รอแอดมินอนุมัติ") }
+  const ent = b.entries;
+  if (ent !== undefined) {
+    if (!ent || typeof ent !== 'object') return fail(res, 400, 'ตั้งค่ารับรูปไม่ถูกต้อง');
+    if (ent.mode !== undefined && !['auto', 'review'].includes(ent.mode)) return fail(res, 400, 'รูปแบบการรับรูปไม่ถูกต้อง');
+  }
   Object.assign(topic, v);
+  if (ent) {
+    if (ent.open !== undefined) topic.entries.open = ent.open === true;
+    if (ent.mode !== undefined) topic.entries.mode = ent.mode;
+  }
   if (b.status !== undefined) {
     if (!['draft', 'open', 'closed'].includes(b.status)) return fail(res, 400, 'สถานะไม่ถูกต้อง');
     if (b.status === 'open' && topic.contestants.length === 0) return fail(res, 400, 'เพิ่มผู้เข้าประกวดก่อนเปิดโหวต');
@@ -1733,6 +1747,12 @@ app.delete('/api/admin/topics/:id', (req, res) => {
   db.topics = db.topics.filter((t) => t !== topic);
   delete db.ballots[topic.id];
   delete db.bonus[topic.id];
+  // its guest entries go too: waiting photos and staged changes are deleted (approved photos went with the contestants)
+  for (const e of db.entries) if (e.topicId === topic.id) {
+    if (e.status === 'pending') removePhoto(e.photo);
+    if (e.change) removePhoto(e.change.photo);
+  }
+  db.entries = db.entries.filter((e) => e.topicId !== topic.id);
   dropOrphanChanges();
   if (db.screen.topicId === topic.id) db.screen = { topicId: null, mode: 'hidden', revealStep: 0, introIndex: 0 };
   changed();
@@ -2168,7 +2188,8 @@ function pendingEntry(res, id) {
 app.post('/api/admin/entries/:id/approve', (req, res) => {
   const e = pendingEntry(res, req.params.id);
   if (!e) return;
-  const topic = findTopic(String(req.body?.topicId || ''));
+  // the topic the guest sent it to; an old entry from before per-topic photos needs the admin to pick one
+  const topic = findTopic(String(e.topicId || req.body?.topicId || ''));
   if (!topic) return fail(res, 400, 'เลือกหัวข้อที่จะเพิ่มผู้เข้าประกวด');
   entryToContestant(e, topic);
   changed();

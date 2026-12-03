@@ -268,34 +268,44 @@ or "บันทึกรูป" (save) when Drive is set up.
 - Because no sign-in is needed, anyone who can open the page can send pictures into the folder, up to the room's
   limit. Check the folder after the event.
 
-**Costume entries ("ส่งประกวดชุด").** Closed until the admin presses "เปิดรับรูป" in the "รูปประกวดชุดจากแขก" card on
-the topics tab. Then any guest, joined or not (only voting needs a sign-in), takes one picture in the IG frame (or picks one from the phone's photo library with
-"เลือกรูปจากคลังภาพ"; the frame crops it to fit), types name, picks a department and types the concept (they
-appear on the frame), and sends it. The departments come from "แผนกสำหรับส่งประกวดชุด" on the admin's settings tab
-(add several at once, separated by commas or new lines; up to 100). The server refuses a department not on that list;
-with no departments set, guests type their own. In the same card the admin picks the topic guest entries join
-("รูปจากแขกเข้าหัวข้อ") and what happens when one arrives:
-- "ขึ้นทันที" (the default once a topic is picked): the entry becomes the next contestant in that topic straight
-  away, so it is on the voting page and, when that topic is on the big screen, on Live Score. The topic must be open
-  (or on the screen's intro) for guests to see it. Remove an unsuitable one from the topic's contestant list.
-- "รอแอดมินอนุมัติ": the entry waits in the card; "อนุมัติ" adds it as the next number in the chosen topic,
+**Costume entries ("ส่งประกวดชุด").** Set per topic. Open a topic's card on the topics tab: its "รับรูปจากแขก"
+section has "เปิดรับรูป" / "ปิดรับรูป" and what happens when a photo arrives:
+- "ขึ้นทันที" (the default): the entry becomes the next contestant in that topic straight away, so it is on the voting
+  page and, when that topic is on the big screen, on Live Score. The topic must be open for voting (or on the screen's
+  intro) for guests to see it. Remove an unsuitable one from the topic's contestant list.
+- "รอแอดมินอนุมัติ": the entry waits in that section; "อนุมัติ" adds it as the next number in the topic,
   "ไม่อนุมัติ" deletes the picture.
+
+Several topics can take photos at the same time. A collapsed topic card shows "รับรูปอยู่" and "รูปรอตรวจ N", so
+waiting work is visible without opening it. The "รูปประกวดชุดจากแขก" card above the topics only lists which topics
+take photos, the Google Drive status, entries sent before photos were per topic (approve those into a topic picked
+there), and "ล้างรายการรูปจากแขกทั้งหมด". Any guest, joined or not (only voting needs a sign-in), presses
+"ส่งประกวดชุด"; with more than one topic taking photos they pick the topic first (a draft topic taking photos shows
+guests only its title). They take one picture in the IG frame (or pick one from the phone's photo library with
+"เลือกรูปจากคลังภาพ"; the frame crops it to fit), type name, pick a department and type the concept (they appear on
+the frame), and send it. The departments come from "แผนกสำหรับส่งประกวดชุด" on the admin's settings tab (add several
+at once, separated by commas or new lines; up to 100). The server refuses a department not on that list; with no
+departments set, guests type their own. Deleting a topic deletes its guest entries too. An old `db.json` from before
+per-topic photos moves the old global setting onto the topic it pointed at; other topics start closed.
 
 **Editing an entry.** Under "รูปที่คุณส่งแล้ว" on the contest screen, each of the guest's own entries has
 "แก้ไข / เปลี่ยนรูป" while it can still change: a waiting entry at any time, an approved one until its topic closes
 voting (this works even after "ปิดรับรูป"). The guest takes or picks a new photo and checks name, department and
-concept (filled in from before). What happens follows the admin's choice: a waiting entry is replaced in place;
+concept (filled in from before). What happens follows that topic's setting: a waiting entry is replaced in place;
 "ขึ้นทันที" puts the new photo and name on the contestant at once; "รอแอดมินอนุมัติ" keeps the old photo on show and
-lists the change in the card with old and new pictures, "อนุมัติการเปลี่ยน" or "ไม่อนุมัติ" (the guest then sees
+lists the change in the topic's "รับรูปจากแขก" section with old and new pictures, "อนุมัติการเปลี่ยน" or "ไม่อนุมัติ" (the guest then sees
 that the new photo was not accepted). Votes and special points stay with the contestant either way, and replaced
 pictures are deleted. Only the phone (or joined guest) that sent an entry can edit it, 3 edits then 1 every 2
 minutes; an edit is not a new entry.
 
 Contestants made from entries are named `name (department) · concept`. The guest sees the status on the photo page
-("รอเปิดโหวต" while the topic is not open yet). While entries are open, the big screen's lobby (the QR page) shows a short
-"ส่งประกวดชุด (Best Costume)" how-to under the event name. Each guest has one entry: while it is waiting or in a topic, the photo page hides the new-entry buttons and the server refuses a second one, so a guest changes their picture with "แก้ไข / เปลี่ยนรูป" (see below). A rejected entry, or one whose contestant the admin removed, frees the slot (up to 5 tries in all). This is counted per joined voter or, for a guest who has not joined, per phone (a random key kept in the phone's storage, so clearing it starts again). The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
+("รอเปิดโหวต" while the topic is not open yet). While any topic takes photos, the big screen's lobby (the QR page)
+shows a short "ส่งประกวดชุด" how-to under the event name. Each guest has one entry per topic: while it is waiting or a
+contestant, the photo page hides that topic from new entries and the server refuses a second one, so a guest changes
+their picture with "แก้ไข / เปลี่ยนรูป" (see below); they may still enter other topics. A rejected entry, or one whose
+contestant the admin removed, frees the slot (up to 5 tries per topic). This is counted per joined voter or, for a guest who has not joined, per phone (a random key kept in the phone's storage, so clearing it starts again). The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
 Drive is set up also go to Drive when they are JPEG. Names and departments are personal data in `db.json`,
-like the rest; "ล้างรายการนี้" clears the list after the event (approved contestants stay).
+like the rest; "ล้างรายการรูปจากแขกทั้งหมด" clears the list after the event (approved contestants stay).
 
 ### Saving booth pictures to Google Drive
 

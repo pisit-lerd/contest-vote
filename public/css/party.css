@@ -1479,9 +1479,31 @@ body.host-open .booth-hero .gear-btn{background:#FFF8F0;color:#A8461B;border-col
 .me-big .me-st.st-approved.is-live{background:#E7F6EC;color:#1E7B45}
 .me-big .me-st.st-pending{background:#FFF3DC;color:#9A5B00}
 .me-big .me-edit{grid-column:2;justify-self:start;padding:12px 22px;font-size:16px;margin-top:2px}
+/* several topics take photos: pick one first */
+.tp-pick{display:grid;gap:12px;padding:18px;border-radius:var(--r);background:#fff;box-shadow:var(--shadow)}
+.tp-title{margin:0;font-size:clamp(20px,2.4vw,24px);color:var(--fg)}
+.tp-sub{margin:-4px 0 0;font-size:15px;color:var(--muted)}
+.tp-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.tp-card{width:100%;display:grid;gap:4px;text-align:left;min-height:64px;padding:14px 18px;border:2px solid var(--line);border-radius:16px;background:#fff;color:var(--fg);cursor:pointer;font:inherit}
+.tp-card b{font-size:18px;line-height:1.35;overflow-wrap:anywhere}
+.tp-card span{font-size:14px;color:var(--muted)}
+.tp-card:hover,.tp-card:focus-visible{border-color:var(--cyan);outline:none;box-shadow:0 0 0 3px rgba(178,74,26,.15)}
+.tp-card.is-taken{cursor:default;opacity:.6}
+/* which topic the next photo goes to */
+.tp-target{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;padding:12px 16px;border-radius:16px;background:#fff;box-shadow:var(--shadow)}
+.tp-t{display:grid;gap:2px;min-width:0}
+.tp-k{font-size:13px;color:var(--muted);font-weight:600}
+.tp-t b{font-size:18px;color:var(--fg);overflow-wrap:anywhere}
+.tp-change{min-height:44px;padding:10px 18px;font-size:15px}
+#contestMine{display:grid;gap:14px;margin-top:18px}
+.mx-intro{display:grid;gap:2px}
+.mx-intro h3{margin:0;font-size:clamp(20px,2.4vw,24px);color:var(--fg)}
+.mx-intro span{font-size:14px;color:var(--muted)}
+.mx-kicker{font-size:13px;font-weight:700;color:var(--muted)}
+.en-topic{font-size:15px;font-weight:700;color:var(--fg)}
 /* the guest's one entry */
 .my-entry{display:grid;gap:14px;padding:18px;border-radius:var(--r);background:#fff;box-shadow:var(--shadow)}
-.mx-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.mx-head{display:grid;gap:2px}
 .mx-title{margin:0;font-size:clamp(20px,2.4vw,24px);color:var(--fg)}
 .mx-rule{font-size:14px;color:var(--muted)}
 .mx-card{display:grid;grid-template-columns:minmax(200px,320px) minmax(0,1fr);gap:20px;align-items:start}
