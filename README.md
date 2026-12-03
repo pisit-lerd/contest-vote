@@ -210,8 +210,9 @@ screen while guests cheer → performances (outside this app) → open voting �
   lists name · department · how they joined (card, desk, email) · time, with counts per department, a search box and a
   CSV download. Nothing there says how anyone voted, and names never reach the big screen or other guests. Typed names
   cannot be verified. They are personal data in `db.json`; "ล้างผลโหวตทั้งหมด" (or deleting the codes) removes them.
-- Topics come in three groups: waiting for your vote, voted, closed. Contestant photos open full size. After saving,
-  the chosen numbers are shown large.
+- Topics come in three groups: waiting for your vote, voted, closed. The picking screen shows each contestant's photo
+  (or the first letter of the name when there is none); tap the photo to view it large ("แตะรูปเพื่อดูรูปใหญ่"; Esc or
+  the phone's back button closes it). After saving, the chosen numbers are shown large.
 
 ## Voting deadline and countdown
 
@@ -378,9 +379,12 @@ contestant; the main button reads "ถัดไป: 3 Name" (next: …), so the 
 At the last contestant a "เปิดโหวต" (open voting) button appears; opening voting moves the big screen on to the vote
 counter and QR. Only contestants already introduced are sent to the big screen, so nobody can read ahead in the data.
 
-While the intro is on, guests get a **"เชียร์ขึ้นจอ"** (cheer on screen) button: six emoji (👏 ❤️ 😂 🔥 😮 🎉) that
-rise on the right of the big screen, and short messages (up to 60 characters) that slide across it. Leaving the intro
-clears the screen and the button disappears.
+While the intro is on, guests get a **cheer bar docked at the bottom of `/vote`**: six emoji (👏 ❤️ 😂 🔥 😮 🎉) that
+rise on the right of the big screen, and a message button for short messages (up to 60 characters) that slide across
+it. The bar steps aside while a guest is picking contestants (the picking bar owns the bottom of the screen then) and
+comes back on the other views. In code mode a guest who has not yet given a name and department is asked for them
+first (the server refuses cheers until then); the bar appears as soon as they are saved. Leaving the intro clears the
+screen and the bar disappears.
 
 - Messages show at once with no sender name. On the "เชียร์จากมือถือ" (cheers from phones) card the admin can turn
   emoji or messages off, "ล้างจอ" (clear screen), hide one message, or block its sender (the sender is not told; their
