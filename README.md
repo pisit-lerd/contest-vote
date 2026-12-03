@@ -132,7 +132,11 @@ Gmail/SMTP sending against local stand-in mail servers: `node scripts/mail-test.
 
 ## On the day
 
-The first time the admin page opens, a checklist at the top walks through steps 1–3 and ticks them off by itself.
+The first time the admin page opens, a one-line checklist at the top ("3/4 · ต่อไป: …" with a "ไป" button) walks
+through the four steps, ticks them off by itself and goes away when all are done (the rehearsal step counts as done
+after "ล้างผลโหวตทั้งหมด" on that device). The settings tab is grouped "ก่อนงาน" / "ระหว่างงาน"; each row shows its
+current value and a badge (พร้อม, ต้องตั้ง, ล็อก, ไม่สำเร็จ N) and opens in place. A strip under the event name says
+what the big screen shows now and jumps to its controls; on phones the tabs sit in a bar at the bottom.
 
 1. **Event settings**: set the event name and choose how people get in (new events start on vote codes, "รหัสโหวต").
    Then give out codes in any mix of these ways:
@@ -141,7 +145,7 @@ The first time the admin page opens, a checklist at the top walks through steps 
      gets the guest straight in.
      If a batch of cards is lost or taken before voting starts, delete the printed codes and print new ones: anyone
      who already joined with an old card is signed out and cannot vote. (Deleting is refused once a card has voted.)
-     "ลบรหัสทั้งหมด" (delete all codes) also removes cards taken at the registration desk and sets its "cards taken"
+     "ลบรหัสโหวตทั้งหมด" (delete all codes, in "โซนอันตราย"; type "ลบรหัส" to confirm) also removes cards taken at the registration desk and sets its "cards taken"
      count back to 0; emailed codes stay.
      One card can be signed in on up to 10 phones at a time; joining on an 11th signs out the oldest.
    - Email codes. See "Email vote codes".
@@ -164,8 +168,9 @@ The first time the admin page opens, a checklist at the top walks through steps 
    and on the podium; "ซ่อนคะแนน" hides special points like votes. The results tab and CSV have separate columns for
    votes, special points and total. Each entry keeps the type's name and points from when it was added, so deleting or
    changing a type later does not change points already given. Copied contestants start with no special points.
-3. **Rehearse**: vote from real phones, then go to "ตั้งค่างาน" (event settings) → "ล้างผลโหวตทั้งหมด" (clear all
-   votes). This clears special points too (the types stay).
+3. **Rehearse**: vote from real phones, then go to "ตั้งค่างาน" (event settings) → the red "โซนอันตราย" at the bottom →
+   "ล้างผลโหวตทั้งหมด" (clear all votes). The confirm lists what will go, offers the results and participants CSV
+   first, and needs the word "ล้างผล" typed. This clears special points too (the types stay).
 4. **Big screen**: open `/screen` on the projector computer and press F for full screen. Control it from the
    "จอใหญ่" (big screen) tab on the admin page, from a phone if you like.
    - Show the lobby (a big QR and the event name; while a topic takes costume photos, three short steps on how to
@@ -285,17 +290,17 @@ or "บันทึกรูป" (save) when Drive is set up.
   limit. Check the folder after the event.
 
 **Costume entries ("ส่งประกวดชุด").** Set per topic. Open a topic's card on the topics tab: its "รับรูปจากแขก"
-section has "เปิดรับรูป" / "ปิดรับรูป" and what happens when a photo arrives:
+section has an on/off switch and what happens when a photo arrives:
 - "ขึ้นทันที" (the default): the entry becomes the next contestant in that topic straight away, so it is on the voting
   page and, when that topic is on the big screen, on Live Score. The topic must be open for voting (or on the screen's
-  intro) for guests to see it. Remove an unsuitable one from the topic's contestant list.
+  intro) for guests to see it. Remove an unsuitable one with the ⋯ menu on its row in the contestant list.
 - "รอแอดมินอนุมัติ": the entry waits in that section; "อนุมัติ" adds it as the next number in the topic,
   "ไม่อนุมัติ" deletes the picture.
 
-Several topics can take photos at the same time. A collapsed topic card shows "รับรูปอยู่" and "รูปรอตรวจ N", so
-waiting work is visible without opening it. The "รูปประกวดชุดจากแขก" card above the topics only lists which topics
-take photos, the Google Drive status, entries sent before photos were per topic (approve those into a topic picked
-there), and "ล้างรายการรูปจากแขกทั้งหมด". Any guest, joined or not (only voting needs a sign-in), presses
+Several topics can take photos at the same time. A collapsed topic card shows "รับรูปอยู่ · รอตรวจ N", and the
+topics tab carries the number of photos waiting, so waiting work is visible without opening it. Entries sent before
+photos were per topic appear in a card above the topics (approve those into a topic picked there); the Google Drive
+status is a row in the settings tab, and "ล้างรายการรูปจากแขก" is in its "โซนอันตราย". Any guest, joined or not (only voting needs a sign-in), presses
 "ส่งประกวดชุด"; with more than one topic taking photos they pick the topic first (a draft topic taking photos shows
 guests only its title). They take one picture in the IG frame (or pick one from the phone's photo library with
 "เลือกรูปจากคลังภาพ"; the frame crops it to fit), type name, pick a department and type the concept (they appear on
@@ -309,8 +314,9 @@ per-topic photos moves the old global setting onto the topic it pointed at; othe
 voting (this works even after "ปิดรับรูป"). The guest takes or picks a new photo and checks name, department and
 concept (filled in from before). What happens follows that topic's setting: a waiting entry is replaced in place;
 "ขึ้นทันที" puts the new photo and name on the contestant at once; "รอแอดมินอนุมัติ" keeps the old photo on show and
-lists the change in the topic's "รับรูปจากแขก" section with old and new pictures, "อนุมัติการเปลี่ยน" or "ไม่อนุมัติ" (the guest then sees
-that the new photo was not accepted). Votes and special points stay with the contestant either way, and replaced
+lists the change in the topic's "รับรูปจากแขก" section with old and new pictures, "ใช้รูปใหม่" or "ไม่อนุมัติ" (the guest then sees
+that the new photo was not accepted). Once the topic closes voting the server refuses "ใช้รูปใหม่" too, like the
+guest's edit; reject it, or reopen voting first. Votes and special points stay with the contestant either way, and replaced
 pictures are deleted. Only the phone (or joined guest) that sent an entry can edit it, 3 edits then 1 every 2
 minutes; an edit is not a new entry.
 
@@ -321,7 +327,7 @@ contestant, the photo page hides that topic from new entries and the server refu
 their picture with "แก้ไข / เปลี่ยนรูป" (see below); they may still enter other topics. A rejected entry, or one whose
 contestant the admin removed, frees the slot (up to 5 tries per topic). This is counted per joined voter or, for a guest who has not joined, per phone (a random key kept in the phone's storage, so clearing it starts again). The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
 Drive is set up also go to Drive when they are JPEG. Names and departments are personal data in `db.json`,
-like the rest; "ล้างรายการรูปจากแขกทั้งหมด" clears the list after the event (approved contestants stay).
+like the rest; "ล้างรายการรูปจากแขก" in "โซนอันตราย" clears the list after the event (approved contestants stay).
 
 ### Saving booth pictures to Google Drive
 
