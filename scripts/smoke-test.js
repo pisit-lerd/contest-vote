@@ -198,6 +198,7 @@ async function photoPageChecks() {
 
   // costume entries: closed until the admin opens them, then each waits for approval
   const entry = (b, h = H) => req('POST', '/api/entries', { name: 'มายด์', dept: 'CS', concept: 'เจ้าหญิงไม้กวาด', photo: png, ...b }, h);
+  const dev = () => ({ 'X-Entry-Device': crypto.randomBytes(16).toString('hex') }); // another guest's phone
   assert.equal((await entry({})).status, 409, 'entries closed by default');
   ok(await req('PUT', '/api/admin/event', { entriesOpen: true }));
   assert.equal(ok(await req('GET', '/api/state')).entries.open, true);
@@ -207,12 +208,14 @@ async function photoPageChecks() {
   assert.equal((await entry({ photo: 'data:image/png;base64,' + Buffer.from('<html><script>alert(1)</script></html>').toString('base64') })).status, 400, 'fake image refused');
   const e1 = ok(await entry({ name: 'มายด์\n<b>x</b>' })).entry;
   assert.equal(e1.name, 'มายด์ <b>x</b>', 'one line only');
-  const e2 = ok(await entry({ name: 'บอส' })).entry;
-  assert.equal((await entry({ name: 'สาม' })).status, 409, 'at most 2 waiting per guest');
+  // one entry per guest: a second one is refused while the first is waiting (changes go through editing it)
+  assert.equal((await entry({ name: 'สอง' })).status, 409, 'one entry per guest');
+  const G2 = dev();
+  const e2 = ok(await entry({ name: 'บอส' }, G2)).entry;
   pub = ok(await req('GET', '/api/state'));
   assert.ok(!JSON.stringify(pub).includes('มายด์'), 'waiting entries are not public');
   let me = ok(await req('GET', '/api/me', undefined, H));
-  assert.deepEqual(me.entries.map((e) => e.status), ['pending', 'pending']);
+  assert.deepEqual(me.entries.map((e) => [e.status, e.active]), [['pending', true]]);
 
   // admin-only decisions
   const adminCookie = cookie; cookie = '';
@@ -233,7 +236,10 @@ async function photoPageChecks() {
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(!fs.existsSync(path.join(DATA, 'uploads', path.basename(e2photo))), 'rejected photo deleted');
   me = ok(await req('GET', '/api/me', undefined, H));
-  assert.deepEqual(me.entries.map((e) => e.status).sort(), ['approved', 'rejected']);
+  assert.deepEqual(me.entries.map((e) => [e.status, e.active]), [['approved', true]]);
+  assert.equal((await entry({ name: 'อีกรูป' })).status, 409, 'still one entry once it is a contestant');
+  assert.deepEqual(ok(await req('GET', '/api/entries/mine', undefined, G2)).entries.map((e) => [e.status, e.active]), [['rejected', false]]);
+  ok(await entry({ name: 'บอสรอบสอง' }, G2)); // a rejected entry frees the guest's one slot
   ok(await req('DELETE', '/api/admin/entries'));
   assert.equal(ok(await req('GET', '/api/admin/state')).entries.length, 0);
   assert.ok(fs.existsSync(path.join(DATA, 'uploads', path.basename(added.photo))), 'approved photo stays with its contestant');
@@ -244,13 +250,12 @@ async function photoPageChecks() {
   assert.equal((await entry({ photo: 'data:image/jpeg;base64,' + Buffer.alloc(1100 * 1024, 1).toString('base64') }, D)).status, 400, 'over 1 MB refused');
   const a1 = ok(await entry({ name: 'แขก' }, D)).entry;
   assert.equal(a1.status, 'pending');
-  ok(await entry({ name: 'แขกสอง' }, D));
-  assert.equal((await entry({ name: 'แขกสาม' }, D)).status, 409, 'at most 2 waiting per phone too');
-  assert.deepEqual(ok(await req('GET', '/api/entries/mine', undefined, D)).entries.map((e) => e.name), ['แขก', 'แขกสอง']);
+  assert.equal((await entry({ name: 'แขกสอง' }, D)).status, 409, 'one entry per phone too');
+  assert.deepEqual(ok(await req('GET', '/api/entries/mine', undefined, D)).entries.map((e) => e.name), ['แขก']);
   assert.deepEqual(ok(await req('GET', '/api/entries/mine')).entries, [], 'nothing without a key');
   st = ok(await req('GET', '/api/admin/state'));
   assert.ok(st.entries.some((e) => e.id === a1.id) && !st.entries.some((e) => 'device' in e), 'admin sees it, without the device key');
-  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('แขกสอง'), 'waiting entry stays private');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('แขก'), 'waiting entry stays private');
   ok(await req('DELETE', '/api/admin/entries'));
 
   // departments: the admin sets the list, guests must pick from it; an empty list lets them type
@@ -281,19 +286,20 @@ async function photoPageChecks() {
   // back to "รอแอดมินอนุมัติ": the next entry waits again
   ok(await req('PUT', '/api/admin/event', { entriesAuto: false }));
   assert.equal(ok(await req('GET', '/api/state')).entries.auto, false);
-  assert.equal(ok(await entry({ name: 'ดาว' }, H2)).entry.status, 'pending');
+  assert.equal(ok(await entry({ name: 'ดาว' }, dev())).entry.status, 'pending');
   assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('ดาว'), 'waiting entry stays private');
   // a target topic that is not open yet: the entry joins it but waits for voting to open ("รอเปิดโหวต")
   const later = ok(await req('POST', '/api/admin/topics', { title: 'Best Costume รอบหน้า', maxVotes: 1 }));
   ok(await req('PUT', '/api/admin/event', { entriesAuto: true, entriesTopicId: later.id }));
   pub = ok(await req('GET', '/api/state'));
   assert.equal(pub.entries.auto, true); assert.equal(pub.entries.live, false);
-  const early = ok(await entry({ name: 'เมฆ' }, H2)).entry;
+  const G3 = dev();
+  const early = ok(await entry({ name: 'เมฆ' }, G3)).entry;
   assert.equal(early.status, 'approved'); assert.equal(early.live, false);
   assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('เมฆ'), 'not public before the topic opens');
-  assert.equal(ok(await req('GET', '/api/me', undefined, H2)).entries.find((e) => e.name === 'เมฆ').live, false);
+  assert.equal(ok(await req('GET', '/api/entries/mine', undefined, G3)).entries.find((e) => e.name === 'เมฆ').live, false);
   ok(await req('PUT', `/api/admin/topics/${later.id}`, { status: 'open' }));
-  assert.equal(ok(await req('GET', '/api/me', undefined, H2)).entries.find((e) => e.name === 'เมฆ').live, true, 'live once voting opens');
+  assert.equal(ok(await req('GET', '/api/entries/mine', undefined, G3)).entries.find((e) => e.name === 'เมฆ').live, true, 'live once voting opens');
   // a JPEG costume photo also goes to Drive, into the contest folder
   const code3 = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
   const H3 = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: code3 })).token };
@@ -303,7 +309,121 @@ async function photoPageChecks() {
   const sentContest = drive.sent[drive.sent.length - 1];
   assert.match(sentContest.meta.name, /^contest-ฝน-CS-/);
   assert.deepEqual(sentContest.meta.parents, [drive.folders.find((f) => f.name === 'contest').id], 'costume pictures go into the contest folder');
+  // the admin removing a guest's contestant frees their one slot
+  assert.equal((await entry({ name: 'ฟ้าอีกรูป' }, H2)).status, 409, 'H2 still has ฟ้า in the contest');
+  ok(await req('DELETE', `/api/admin/topics/${topic.id}/contestants/${shown.id}`));
+  assert.equal(ok(await req('GET', '/api/me', undefined, H2)).entries.find((e) => e.name === 'ฟ้า').active, false);
+  ok(await entry({ name: 'ฟ้าอีกรูป' }, H2));
   driveSrv.close();
+}
+
+/* ================= guests replace their own costume entry ================= */
+async function entryEditChecks() {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const dev = () => ({ 'X-Entry-Device': crypto.randomBytes(16).toString('hex') });
+  const body = (b = {}) => ({ name: 'แก้', dept: 'CS', concept: 'ชุดใหม่', photo: png, ...b });
+  const post = (h, b) => req('POST', '/api/entries', body(b), h);
+  const put = (id, h, b) => req('PUT', `/api/entries/${id}`, body(b), h);
+  const mine = async (h) => ok(await req('GET', '/api/entries/mine', undefined, h)).entries;
+  const adminEntry = async (id) => ok(await req('GET', '/api/admin/state')).entries.find((e) => e.id === id);
+  const gone = async (url) => { await new Promise((r) => setTimeout(r, 120)); return !fs.existsSync(path.join(DATA, 'uploads', path.basename(url))); };
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'แก้รูปได้', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'ตั้งต้น' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+
+  // a waiting entry ("รอแอดมินอนุมัติ"): replaced in place, old file deleted, only by its owner
+  ok(await req('PUT', '/api/admin/event', { entriesOpen: true, entriesAuto: false, entriesTopicId: null, departments: [] }));
+  const D1 = dev();
+  const p1 = ok(await post(D1, { name: 'รอตรวจ' })).entry;
+  const p1photo = (await adminEntry(p1.id)).photo;
+  assert.equal((await put(p1.id, dev())).status, 404, 'another phone cannot edit');
+  assert.equal((await put(p1.id, {})).status, 404, 'no key, no edit');
+  assert.equal((await put('nope', D1)).status, 404);
+  assert.equal((await put(p1.id, { ...D1, 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'other sites cannot edit');
+  ok(await req('PUT', '/api/admin/event', { departments: ['IT'] }));
+  assert.equal((await put(p1.id, D1, { dept: 'CS' })).status, 400, 'department must be on the list');
+  ok(await req('PUT', '/api/admin/event', { departments: [] }));
+  assert.equal((await put(p1.id, D1, { photo: 'data:image/jpeg;base64,' + Buffer.alloc(1100 * 1024, 1).toString('base64') })).status, 400, 'over 1 MB refused');
+  let r = ok(await put(p1.id, D1, { name: 'แก้แล้ว' }));
+  assert.equal(r.outcome, 'replace'); assert.equal(r.entry.status, 'pending'); assert.equal(r.entry.name, 'แก้แล้ว');
+  assert.ok(await gone(p1photo), 'old waiting photo deleted');
+  assert.equal((await mine(D1)).length, 1, 'an edit is not a new entry');
+  ok(await req('PUT', '/api/admin/event', { entriesOpen: false }));
+  ok(await put(p1.id, D1, { name: 'ปิดรับแล้วก็แก้ได้' }));
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('ปิดรับแล้วก็แก้ได้'), 'a waiting entry stays private');
+
+  // "ขึ้นทันที": an approved entry and its contestant change at once; votes stay
+  ok(await req('PUT', '/api/admin/event', { entriesOpen: true, entriesAuto: true, entriesTopicId: T.id }));
+  const D3 = dev(), D4 = dev();
+  const a3 = ok(await post(D3, { name: 'สด' })).entry;
+  const a4 = ok(await post(D4, { name: 'รอเปลี่ยน' })).entry;
+  assert.equal(a3.status, 'approved');
+  let st = ok(await req('GET', '/api/admin/state'));
+  const c3 = (await adminEntry(a3.id)).contestantId;
+  const old3 = st.topics.find((t) => t.id === T.id).contestants.find((c) => c.id === c3).photo;
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+  const HV = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
+  ok(await req('POST', '/api/vote', { topicId: T.id, picks: [c3] }, HV));
+  r = ok(await put(a3.id, D3, { name: 'สดใหม่', concept: 'คอนเซปต์ใหม่' }));
+  assert.equal(r.outcome, 'now');
+  st = ok(await req('GET', '/api/admin/state'));
+  const t3 = st.topics.find((t) => t.id === T.id);
+  const now3 = t3.contestants.find((c) => c.id === c3);
+  assert.equal(now3.name, 'สดใหม่ (CS) · คอนเซปต์ใหม่');
+  assert.notEqual(now3.photo, old3);
+  assert.equal(t3.results.find((x) => x.id === c3).votes, 1, 'votes stay with the contestant');
+  assert.ok(await gone(old3), 'old live photo deleted');
+  assert.ok(JSON.stringify(ok(await req('GET', '/api/state'))).includes('สดใหม่'), 'the new name is public at once');
+
+  // "รอแอดมินอนุมัติ": the change waits; nothing public moves until the admin approves
+  ok(await req('PUT', '/api/admin/event', { entriesAuto: false }));
+  const c4 = (await adminEntry(a4.id)).contestantId;
+  const contestant4 = async () => ok(await req('GET', '/api/state')).topics.find((t) => t.id === T.id).contestants.find((c) => c.id === c4);
+  const old4 = (await contestant4()).photo;
+  r = ok(await put(a4.id, D4, { name: 'ขอเปลี่ยนหนึ่ง' }));
+  assert.equal(r.outcome, 'review');
+  const staged1 = (await adminEntry(a4.id)).change.photo;
+  r = ok(await put(a4.id, D4, { name: 'ขอเปลี่ยนสอง' }));
+  assert.ok(await gone(staged1), 'a newer change replaces the older one');
+  for (const u of ['/api/state', '/api/screen/state']) assert.ok(!JSON.stringify(ok(await req('GET', u))).includes('ขอเปลี่ยน'), `staged change private (${u})`);
+  assert.equal((await contestant4()).photo, old4, 'old photo still shown');
+  assert.equal((await mine(D4))[0].changePending, true);
+  const staged2 = (await adminEntry(a4.id)).change.photo;
+  ok(await req('POST', `/api/admin/entries/${a4.id}/change/reject`));
+  assert.ok(await gone(staged2), 'rejected change deleted');
+  assert.equal((await contestant4()).photo, old4);
+  let m4 = (await mine(D4))[0];
+  assert.equal(m4.changePending, false); assert.equal(m4.changeRejected, true, 'the guest sees it was not accepted');
+  assert.equal((await req('POST', `/api/admin/entries/${a4.id}/change/approve`)).status, 409, 'nothing to approve');
+  ok(await put(a4.id, D4, { name: 'ขอเปลี่ยนสาม' }));
+  assert.equal((await mine(D4))[0].changeRejected, false, 'a new edit clears the old refusal');
+  ok(await req('POST', `/api/admin/entries/${a4.id}/change/approve`));
+  const after4 = await contestant4();
+  assert.equal(after4.name, 'ขอเปลี่ยนสาม (CS) · ชุดใหม่');
+  assert.ok(await gone(old4), 'approved change: old photo deleted');
+  assert.equal((await mine(D4))[0].changePending, false);
+
+  // a rejected entry and a closed topic cannot change
+  const D7 = dev();
+  const p7 = ok(await post(D7)).entry;
+  ok(await req('POST', `/api/admin/entries/${p7.id}/reject`));
+  assert.equal((await put(p7.id, D7)).status, 409, 'rejected entry cannot be edited');
+  assert.equal((await mine(D7))[0].edit, null);
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
+  assert.equal((await put(a3.id, D3)).status, 409, 'closed topic: no more changes');
+  assert.equal((await mine(D3))[0].edit, null);
+
+  // per-guest limit: 3, then wait
+  console.log("entry edits: owner, staged, approve/reject, closed, limits checked");
+  const D5 = dev();
+  const p5 = ok(await post(D5)).entry;
+  for (let i = 0; i < 3; i++) ok(await put(p5.id, D5, { name: 'ครั้งที่ ' + i }));
+  assert.equal((await put(p5.id, D5)).status, 429, 'edits are rate limited');
+
+  ok(await req('DELETE', '/api/admin/entries'));
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  ok(await req('PUT', '/api/admin/event', { entriesOpen: false, entriesAuto: true, entriesTopicId: null }));
 }
 
 /* ================= topic remark: the admin's own note, never public ================= */
@@ -963,6 +1083,7 @@ async function main() {
   assert.match((await req('POST', '/api/admin/mail/send', { which: 'failed' })).data.error, /BREVO_API_KEY/);
 
   await photoPageChecks();
+  await entryEditChecks();
   await topicRemarkChecks();
   await copyContestantChecks();
   await bonusChecks();

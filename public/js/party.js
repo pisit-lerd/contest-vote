@@ -11,6 +11,7 @@ const P = {
   pub: null, token: localStorage.getItem(TOKEN_KEY), me: null, mine: [],
   screen: 'home', mode: 'booth', frame: 'beneat', n: 3, shape: 'strip',
   cName: '', cDept: '', cConcept: '', contestShot: null, contestFrom: 'camera', submitting: false,
+  editId: null, // the guest's own entry being replaced, or null for a new entry
 };
 const authHeaders = () => (P.token ? { 'X-Voter-Token': P.token } : {});
 /* costume entries need no sign-in: a random key kept on this phone ties its entries together (limits, status) */
@@ -132,6 +133,9 @@ function goScreen(name, push = true) {
   P.screen = name;
   if (name === 'booth' || name === 'contest') P.mode = name;
   if (name === 'cform') P.mode = 'contest';
+  if (name === 'home' && P.editId) endEdit();
+  // the list of one's own entries changes when the admin approves or a topic closes: refresh it on the way in
+  if (name === 'contest') loadMine().then(() => { if (P.screen === 'contest') renderContestSetup(); });
   for (const [id, key] of SCREENS) $(id).hidden = key !== name;
   document.body.classList.toggle('on-home', name === 'home');
   document.body.classList.toggle('studio-screen', name !== 'home');
@@ -163,33 +167,119 @@ function renderBoothSetup() {
   drawAll();
 }
 
-/* contest needs only entries open (admin); no sign-in (only voting needs one) */
+/* contest needs only entries open (admin); no sign-in (only voting needs one). Editing one's own entry works even
+ * after entries close, until that topic closes voting (the server checks) */
 function contestBlock() {
   if (!P.pub) return { title: 'กำลังเชื่อมต่อ…', text: '' };
+  if (P.editId) return null;
+  // one entry per guest: with one waiting or in a topic, the only way to change it is "แก้ไข / เปลี่ยนรูป"
+  const mine = P.mine.find((e) => e.active);
+  if (mine) {
+    return mine.edit
+      ? { title: 'ส่งประกวดได้คนละ 1 รูป', text: 'ถ้าจะเปลี่ยนรูปหรือแก้ชื่อ แผนก Concept กด “แก้ไข / เปลี่ยนรูป” ที่รูปด้านล่าง รูปใหม่จะแทนรูปเดิม' }
+      : { title: 'ส่งประกวดได้คนละ 1 รูป', text: 'รูปของคุณอยู่ในการประกวดแล้ว หัวข้อนี้ปิดโหวตแล้วจึงแก้ไขไม่ได้' };
+  }
   if (!P.pub.entries.open) return { title: 'ยังไม่เปิดรับสมัครประกวดชุด', text: 'แอดมินจะเปิดให้ส่งรูปเมื่อถึงเวลา ระหว่างนี้ไปถ่ายรูปสนุกๆ ได้เลย' };
   return null;
 }
 const ENTRY_STATUS = { pending: 'รอแอดมินตรวจ', approved: 'ขึ้นให้โหวตแล้ว', rejected: 'ไม่ผ่านการตรวจ' };
 const entryStatus = (e) => (e.status === 'approved' && !e.live ? 'เข้าประกวดแล้ว · รอเปิดโหวต' : ENTRY_STATUS[e.status] || e.status);
+const editing = () => (P.editId ? P.mine.find((e) => e.id === P.editId) || null : null);
+// what happens to the edit, from the server's answer for this entry
+const EDIT_NOTE = {
+  replace: 'รูปใหม่จะแทนรูปเดิมที่รอแอดมินตรวจ',
+  now: 'รูปใหม่จะขึ้นแทนรูปเดิมทันที คะแนนที่ได้แล้วยังอยู่ครบ',
+  review: 'รูปเดิมยังขึ้นอยู่ รูปใหม่จะแทนที่เมื่อแอดมินอนุมัติ คะแนนที่ได้แล้วยังอยู่ครบ',
+};
+function startEdit(e) {
+  const t = e.change || e; // a change still waiting for the admin is the guest's latest text
+  Object.assign(P, { editId: e.id, cName: t.name || '', cDept: t.dept || '', cConcept: t.concept || '', contestShot: null });
+  renderContestSetup(); window.scrollTo(0, 0);
+}
+function endEdit() { Object.assign(P, { editId: null, cName: '', cDept: '', cConcept: '', contestShot: null }); }
+function el(tag, cls, text) { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }
 function renderContestSetup() {
-  const block = contestBlock(), msg = $('#contestMsg');
+  const block = contestBlock(), msg = $('#contestMsg'), ed = editing();
+  if (P.editId && !ed) endEdit(); // the entry is gone from the list
   $('#contestForm').hidden = !!block;
+  $('#startContest').lastChild.textContent = ed ? 'ถ่ายรูปใหม่' : 'เริ่มถ่ายประกวด';
   msg.textContent = '';
   const parts = [];
-  if (block) {
-    const d = document.createElement('div'); d.className = 'note';
-    const st = document.createElement('strong'); st.textContent = block.title; d.append(st, document.createTextNode(block.text));
+  if (ed) {
+    // a clear "you are editing" banner: which entry (thumbnail + name), what to do next, what happens, a way out
+    const d = el('div', 'note edit-note');
+    d.setAttribute('role', 'status');
+    const th = ed.photo ? Object.assign(el('img', 'en-th'), { src: ed.photo, alt: 'รูปเดิม' }) : el('span', 'en-th en-ph', '✎');
+    const tx = el('div', 'en-t');
+    tx.append(el('span', 'en-kicker', '✎ โหมดแก้ไขรูปประกวด'), el('strong', 'en-name', `${ed.name} · ${ed.concept}`),
+      el('span', 'en-how', 'ถ่ายหรือเลือกรูปใหม่ด้วยปุ่มด้านล่าง แล้วแก้ชื่อ แผนก Concept ได้ในขั้นถัดไป'));
+    if (EDIT_NOTE[ed.edit]) tx.append(el('span', 'en-mode', EDIT_NOTE[ed.edit]));
+    const cancel = el('button', 'btn en-cancel', '✕ ยกเลิกการแก้ไข'); cancel.type = 'button';
+    cancel.addEventListener('click', () => { endEdit(); renderContestSetup(); });
+    d.append(th, tx, cancel); parts.push(d);
+  } else if (block && !P.mine.some((e) => e.active)) {
+    const d = el('div', 'note');
+    d.append(el('strong', '', block.title), document.createTextNode(block.text));
     parts.push(d);
   }
-  const mine = P.mine;
-  if (mine.length) {
-    const d = document.createElement('div'); d.className = 'note';
-    const st = document.createElement('strong'); st.textContent = 'รูปที่คุณส่งแล้ว'; d.append(st);
-    for (const e of mine) { const r = document.createElement('div'); r.textContent = `${e.name} · ${e.concept} — ${entryStatus(e)}`; d.append(r); }
-    parts.push(d);
+  if (!ed) {
+    const active = P.mine.find((e) => e.active), past = P.mine.filter((e) => e !== active);
+    if (active) parts.push(myEntryCard(active));
+    if (past.length) parts.push(pastEntries(past, !active));
   }
   msg.append(...parts); msg.hidden = !parts.length;
   drawAll();
+}
+/* the guest's one entry: the whole framed picture, a plain-language status, the details, and editing as the main action */
+function entryState(e) {
+  if (e.status === 'pending') return ['wait', 'รอแอดมินตรวจ', 'ผ่านแล้วรูปจะขึ้นให้เพื่อนๆ โหวต'];
+  if (e.live) return ['live', 'ขึ้นให้โหวตแล้ว', 'เพื่อนๆ โหวตให้คุณได้แล้วตอนนี้ ขอให้โชคดี 🍀'];
+  if (e.edit) return ['soon', 'เข้าประกวดแล้ว', 'รูปจะขึ้นให้โหวตเมื่อแอดมินเปิดโหวต'];
+  return ['done', 'ปิดโหวตแล้ว', 'รอฟังประกาศผลได้เลย'];
+}
+function myEntryCard(e) {
+  const box = el('section', 'my-entry');
+  const head = el('div', 'mx-head');
+  head.append(el('h3', 'mx-title', 'รูปประกวดของคุณ'), el('span', 'mx-rule', 'ส่งได้คนละ 1 รูป'));
+  const card = el('div', 'mx-card');
+  const fig = el('figure', 'mx-photo');
+  fig.append(e.photo ? Object.assign(el('img'), { src: e.photo, alt: `รูปประกวดของ ${e.name}` }) : el('span', 'mx-ph', 'ไม่มีรูป'));
+  const body = el('div', 'mx-body');
+  const [kind, title, sub] = entryState(e);
+  const st = el('div', `mx-status mx-${kind}`);
+  st.setAttribute('role', 'status');
+  const stt = el('span', 'mx-st');
+  stt.append(el('b', '', title), el('span', '', sub));
+  st.append(el('span', 'mx-dot'), stt);
+  const dl = el('dl', 'mx-info');
+  for (const [k, v] of [['ชื่อ', e.name], ['แผนก', e.dept], ['Concept', e.concept]]) if (v) dl.append(el('dt', '', k), el('dd', '', v));
+  body.append(st, dl);
+  if (e.changePending) body.append(el('p', 'mx-alert', '⏳ มีรูปใหม่รอแอดมินตรวจ ระหว่างนี้รูปเดิมยังขึ้นอยู่'));
+  else if (e.changeRejected) body.append(el('p', 'mx-alert no', 'รูปใหม่ไม่ผ่านการตรวจ ยังใช้รูปเดิมอยู่ แก้ไขใหม่ได้'));
+  if (e.edit) {
+    const b = el('button', 'btn primary mx-edit', '✎ แก้ไข / เปลี่ยนรูป'); b.type = 'button';
+    b.addEventListener('click', () => startEdit(e));
+    body.append(b, el('p', 'mx-hint', 'เปลี่ยนรูปหรือแก้ชื่อ แผนก Concept ได้จนกว่าจะปิดโหวต รูปใหม่จะแทนรูปเดิม'));
+  } else body.append(el('p', 'mx-hint', 'หัวข้อนี้ปิดโหวตแล้ว จึงแก้ไขไม่ได้'));
+  card.append(fig, body);
+  box.append(head, card);
+  return box;
+}
+/* earlier tries (not accepted, or removed by the admin): small rows, folded away when a current entry is shown */
+function pastEntries(list, open) {
+  const d = el('details', 'mx-past');
+  d.open = open;
+  d.append(el('summary', '', `รูปที่ส่งก่อนหน้า (${list.length})`));
+  const ul = el('ul', 'me-list');
+  for (const e of list) {
+    const li = el('li', 'me-row');
+    const th = e.photo ? Object.assign(el('img', 'me-th'), { src: e.photo, alt: '' }) : el('span', 'me-th me-ph', '–');
+    const tx = el('span', 'me-t');
+    tx.append(el('b', '', `${e.name} · ${e.concept}`), el('span', 'me-st', e.status === 'rejected' ? 'ไม่ผ่านการตรวจ' : 'แอดมินนำออกจากการประกวดแล้ว'));
+    li.append(th, tx); ul.append(li);
+  }
+  d.append(ul);
+  return d;
 }
 /* "แผนก": a dropdown of the admin's departments; with none set, the guest types it */
 function renderDeptChoice() {
@@ -210,11 +300,12 @@ function renderContestForm() {
   const fr = $('#formRetake');
   fr.querySelector('b').textContent = P.contestFrom === 'gallery' ? 'เลือกรูปอื่น' : 'ถ่ายใหม่';
   fr.querySelector('small').textContent = P.contestFrom === 'gallery' ? 'เปิดคลังภาพอีกครั้ง' : 'เปิดกล้อง กดถ่ายเมื่อพร้อม แล้วนับถอยหลัง 5 วินาที';
-  $('#formNote').textContent = !autoEntries() ? 'รูปจะไปรอให้แอดมินตรวจก่อน ผ่านแล้วจึงขึ้นให้โหวต'
+  $('#formNote').textContent = P.editId ? EDIT_NOTE[editing()?.edit] || '' : !autoEntries() ? 'รูปจะไปรอให้แอดมินตรวจก่อน ผ่านแล้วจึงขึ้นให้โหวต'
     : liveEntries() ? 'กดส่งแล้วรูปจะขึ้นหน้าโหวตและ Live Score ทันที' : 'กดส่งแล้วรูปจะเก็บไว้ในหัวข้อประกวด และขึ้น Live Score เมื่อเปิดโหวต';
   renderDeptChoice();
   for (const [id, k] of [['#fName', 'cName'], ['#fDept', 'cDept'], ['#fConcept', 'cConcept']]) { const el = $(id); if (el.value !== P[k]) el.value = P[k]; }
   $('#submitContest').disabled = !(P.cName.trim() && P.cDept.trim() && P.cConcept.trim()) || P.submitting;
+  if (!P.submitting) $('#submitContest').textContent = P.editId ? 'บันทึกการแก้ไข' : 'ส่งประกวด';
   drawAll();
 }
 
@@ -400,7 +491,9 @@ async function finishShoot() {
 // last step follows the admin's choice: entries join the contest at once, or wait for approval
 const autoEntries = () => !!P.pub?.entries.auto;
 const liveEntries = () => autoEntries() && !!P.pub?.entries.live; // the topic is open: a new entry shows at once
-const flowContest = () => [P.contestFrom === 'gallery' ? 'เลือกรูป' : 'ถ่ายรูป', 'ตรวจรูป', 'กรอกข้อมูล', !autoEntries() ? 'รอแอดมินตรวจ' : liveEntries() ? 'ขึ้น Live Score' : 'รอเปิดโหวต'];
+const EDIT_LAST = { replace: 'รอแอดมินตรวจ', now: 'ขึ้นแทนรูปเดิม', review: 'รอแอดมินอนุมัติ' };
+const flowContest = () => [P.contestFrom === 'gallery' ? 'เลือกรูป' : 'ถ่ายรูป', 'ตรวจรูป', P.editId ? 'แก้ข้อมูล' : 'กรอกข้อมูล',
+  P.editId ? EDIT_LAST[editing()?.edit] || 'บันทึก' : !autoEntries() ? 'รอแอดมินตรวจ' : liveEntries() ? 'ขึ้น Live Score' : 'รอเปิดโหวต'];
 const flowBooth = () => ['เลือกกรอบ', 'ถ่ายรูป', P.pub?.booth.drive ? 'บันทึกไป Google Drive' : 'บันทึกรูป'];
 function renderFlow(el, steps, cur) {
   el.innerHTML = steps.map((s, i) => `<li class="${i < cur ? 'done' : i === cur ? 'cur' : ''}"><span class="fn">${i < cur ? '✓' : i + 1}</span><span class="ft"></span></li>`).join('');
@@ -535,15 +628,15 @@ function reviewContest(shot, from) {
   const gallery = from === 'gallery';
   const c = F.compose(0.6, F.CONTEST_FRAME, [P.contestShot], '', 1, 'strip');
   showResult({
-    src: c.toDataURL('image/jpeg', 0.88), kicker: 'ส่งประกวดชุด', title: 'ชอบรูปนี้ไหม?',
-    text: !autoEntries() ? 'ถ้าชอบ กดใช้รูปนี้แล้วกรอกข้อมูล รูปจะไปรอแอดมินตรวจก่อนขึ้นให้โหวต'
+    src: c.toDataURL('image/jpeg', 0.88), kicker: P.editId ? 'แก้ไขรูปประกวด' : 'ส่งประกวดชุด', title: 'ชอบรูปนี้ไหม?',
+    text: P.editId ? `ถ้าชอบ กดใช้รูปนี้แล้วตรวจข้อมูลอีกครั้ง · ${EDIT_NOTE[editing()?.edit] || ''}` : !autoEntries() ? 'ถ้าชอบ กดใช้รูปนี้แล้วกรอกข้อมูล รูปจะไปรอแอดมินตรวจก่อนขึ้นให้โหวต'
       : liveEntries() ? 'ถ้าชอบ กดใช้รูปนี้แล้วกรอกข้อมูล รูปจะขึ้น Live Score ทันที' : 'ถ้าชอบ กดใช้รูปนี้แล้วกรอกข้อมูล รูปจะเก็บไว้รอเปิดโหวต',
     flow: flowContest(), step: 1,
     actions: [
-      { label: 'ใช้รูปนี้', sub: 'ถัดไป: กรอกชื่อ แผนก และ Concept', icon: 'save', kind: 'main', fn: () => goScreen('cform') },
+      { label: 'ใช้รูปนี้', sub: P.editId ? 'ถัดไป: ตรวจชื่อ แผนก และ Concept' : 'ถัดไป: กรอกชื่อ แผนก และ Concept', icon: 'save', kind: 'main', fn: () => goScreen('cform') },
       gallery ? { label: 'เลือกรูปอื่น', sub: 'เปิดคลังภาพอีกครั้ง', icon: 'retake', fn: pickContestPhoto }
         : { label: 'ถ่ายใหม่', sub: 'ถ่ายรูปประกวดอีกครั้ง', icon: 'retake', fn: () => { goScreen('contest'); startShoot(); } },
-      { label: 'กลับหน้าแรก', sub: 'ยกเลิกรูปนี้', icon: 'home', kind: 'ghost', fn: goHome },
+      { label: 'กลับหน้าแรก', sub: P.editId ? 'ยกเลิกการแก้ไข' : 'ยกเลิกรูปนี้', icon: 'home', kind: 'ghost', fn: goHome },
     ],
   });
 }
@@ -554,6 +647,7 @@ async function submitContest() {
   P.submitting = true; renderContestForm(); $('#submitContest').textContent = 'กำลังส่ง…';
   const shot = P.contestShot;
   const photo = F.smallDataURL(F.compose(720 / 1080, F.CONTEST_FRAME, [shot], contestCaption(), 1, 'strip'));
+  if (P.editId) return submitEdit(name, dept, concept, photo, shot);
   try {
     const r = await api('POST', '/api/entries', { name, dept, concept, photo }, entryHeaders());
     const added = r.entry && r.entry.status === 'approved', live = added && r.entry.live;
@@ -571,7 +665,30 @@ async function submitContest() {
   } catch (e) {
     say(e.message || 'ส่งไม่สำเร็จ ลองอีกครั้ง');
   } finally {
-    P.submitting = false; $('#submitContest').textContent = 'ส่งประกวด';
+    P.submitting = false;
+    if (P.screen === 'cform') renderContestForm();
+  }
+}
+/* the guest's own entry, replaced: what happens next is the server's call (outcome) */
+async function submitEdit(name, dept, concept, photo, shot) {
+  try {
+    const r = await api('PUT', `/api/entries/${encodeURIComponent(P.editId)}`, { name, dept, concept, photo }, entryHeaders());
+    const doneSrc = F.compose(0.6, F.CONTEST_FRAME, [shot], contestCaption(), 1, 'strip').toDataURL('image/jpeg', 0.88);
+    const flow = flowContest();
+    endEdit();
+    loadMe();
+    const text = r.outcome === 'now' ? (r.entry?.live ? `รูปใหม่ของ ${name} ขึ้นแทนรูปเดิมแล้ว คะแนนเดิมยังอยู่ครบ 🍀` : `รูปใหม่ของ ${name} แทนรูปเดิมแล้ว จะขึ้น Live Score เมื่อเปิดโหวต 🍀`)
+      : r.outcome === 'review' ? `รูปใหม่ของ ${name} ไปรอแอดมินตรวจแล้ว ระหว่างนี้รูปเดิมยังขึ้นอยู่ คะแนนเดิมยังอยู่ครบ`
+        : `แก้รูปที่รอแอดมินตรวจแล้ว ผ่านแล้วจะขึ้นให้โหวต 🍀`;
+    showResult({
+      src: doneSrc, kicker: 'แก้ไขรูปประกวด', title: 'บันทึกการแก้ไขแล้ว!', text, flow, step: 4,
+      actions: [{ label: 'กลับหน้าแรก', sub: 'ถ่ายรูปต่อหรือไปโหวต', icon: 'home', kind: 'main', fn: goHome }],
+    });
+  } catch (e) {
+    say(e.message || 'บันทึกไม่สำเร็จ ลองอีกครั้ง');
+    if (e.status === 404 || e.status === 409) { await loadMine(); } // closed meanwhile, or no longer this guest's
+  } finally {
+    P.submitting = false;
     if (P.screen === 'cform') renderContestForm();
   }
 }

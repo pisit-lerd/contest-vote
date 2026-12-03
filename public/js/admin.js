@@ -240,18 +240,29 @@ function entriesCard() {
       ? `<div class="row">${topics.length ? `<button class="btn btn-primary btn-sm" data-act="entry-ok" data-id="${e.id}">${icon('check')}อนุมัติ</button>` : ''}
           <button class="btn btn-danger btn-sm" data-act="entry-no" data-id="${e.id}">ไม่อนุมัติ</button></div>`
       : `<span class="muted small">${inTopic ? 'อยู่ใน ' + esc(inTopic) + ' (ลบได้ที่รายชื่อผู้เข้าประกวดของหัวข้อ)' : ''}</span>`;
-    return `<li class="entry-row">
-      ${e.photo ? `<a href="${esc(e.photo)}" target="_blank" rel="noopener">${photoHtml({ photo: e.photo, number: '?' }, 72)}</a>` : photoHtml({ number: '–' }, 72)}
+    const thumb = (src) => (src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${photoHtml({ photo: src, number: '?' }, 72)}</a>` : photoHtml({ number: '–' }, 72));
+    // "รอแอดมินอนุมัติ": the guest replaced an approved entry; the old photo stays public until this is approved
+    const ch = e.change;
+    const change = ch ? `<div class="entry-change">
+        <p class="small"><b>แขกขอเปลี่ยนรูป</b> <span class="muted">· ตอนนี้ยังขึ้นรูปเดิมอยู่ อนุมัติแล้วรูปใหม่จะแทนที่ คะแนนเดิมยังอยู่</span></p>
+        <div class="ec-pair"><figure>${thumb(e.photo)}<figcaption>เดิม</figcaption></figure><span class="ec-arrow" aria-hidden="true">→</span>
+          <figure>${thumb(ch.photo)}<figcaption>ใหม่</figcaption></figure>
+          <div class="entry-t"><b>${esc(ch.name)}</b> <span class="muted">· ${esc(ch.dept)}</span><br><span>${esc(ch.concept)}</span></div></div>
+        <div class="row"><button class="btn btn-primary btn-sm" data-act="change-ok" data-id="${e.id}">${icon('check')}อนุมัติการเปลี่ยน</button>
+          <button class="btn btn-danger btn-sm" data-act="change-no" data-id="${e.id}">ไม่อนุมัติ</button></div></div>` : '';
+    return `<li class="entry-row${ch ? ' has-change' : ''}">
+      ${thumb(e.photo)}
       <div class="entry-t"><b>${esc(e.name)}</b> <span class="muted">· ${esc(e.dept)}</span><br><span>${esc(e.concept)}</span><br>
-        <span class="badge ${cls}">${label}</span></div>
+        <span class="badge ${cls}">${label}</span>${ch ? ' <span class="badge badge-draft">มีรูปใหม่รอตรวจ</span>' : ''}</div>
       ${acts}
+      ${change}
     </li>`;
   };
   return `<section class="card panel" id="entries">
     <div class="row"><h2>รูปประกวดชุดจากแขก</h2><span class="spacer"></span>
       <button class="btn btn-sm ${on ? '' : 'btn-primary'}" data-act="entries-open" data-to="${on ? '0' : '1'}">${on ? 'ปิดรับรูป' : 'เปิดรับรูป'}</button></div>
     <p class="hint">${on
-      ? 'เปิดรับอยู่: แขกที่ลงชื่อแล้วกด “ส่งประกวดชุด” ที่หน้าแรก ถ่ายรูปและกรอกชื่อ แผนก Concept'
+      ? 'เปิดรับอยู่: แขกกด “ส่งประกวดชุด” ที่หน้าแรก ถ่ายรูปและกรอกชื่อ แผนก Concept'
       : 'ปิดอยู่: ปุ่ม “ส่งประกวดชุด” ที่หน้าแรกจะบอกแขกว่ายังไม่เปิดรับ'}
       ${driveNote(st.drive)}</p>
     ${errBanner('entries')}
@@ -1074,6 +1085,14 @@ async function onAct(e) {
     case 'entry-no': {
       const ok = await confirmDialog({ title: 'ไม่อนุมัติรูปนี้?', body: 'รูปจะถูกลบ แขกจะเห็นว่า “ไม่ผ่านการตรวจ”', confirmLabel: 'ไม่อนุมัติ', cancelLabel: 'เก็บไว้' });
       if (ok) act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/reject`), 'ไม่อนุมัติแล้ว');
+      break;
+    }
+    case 'change-ok':
+      act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/change/approve`), 'เปลี่ยนเป็นรูปใหม่แล้ว');
+      break;
+    case 'change-no': {
+      const ok = await confirmDialog({ title: 'ไม่อนุมัติรูปใหม่?', body: 'รูปใหม่จะถูกลบ ผู้เข้าประกวดใช้รูปเดิมต่อ แขกจะเห็นว่ารูปใหม่ไม่ผ่านการตรวจ', confirmLabel: 'ไม่อนุมัติ', cancelLabel: 'เก็บไว้' });
+      if (ok) act(b, 'entries', () => api('POST', `/api/admin/entries/${id}/change/reject`), 'ไม่อนุมัติรูปใหม่แล้ว');
       break;
     }
     case 'entries-clear': {
