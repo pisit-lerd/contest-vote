@@ -302,11 +302,15 @@ function topicCard(t, i, n) {
     ${t.status === 'open' ? deadlineRow(t) : ''}
     ${A.errors['t-' + t.id] ? `<div style="padding:0 var(--sp-4) var(--sp-4)">${errBanner('t-' + t.id)}</div>` : ''}
     ${open ? `<div class="body">
-      ${t.contestants.length ? `<ul class="c-list">${t.contestants.map((c) => `<li class="c-row">
-        ${photoHtml(c, 48)}<span class="nm"><span class="no">${esc(c.number)}</span>${esc(c.name)}</span>
+      ${t.contestants.length ? `<ul class="c-list">${t.contestants.map((c) => {
+        const bonus = t.results.find((r) => r.id === c.id)?.bonus || 0;
+        return `<li class="c-row">
+        ${photoHtml(c, 48)}<span class="nm"><span class="no">${esc(c.number)}</span>${esc(c.name)}${bonus ? ` <span class="bonus-chip" title="คะแนนพิเศษ">+${bonus.toLocaleString('th-TH')}</span>` : ''}</span>
+        <button class="btn btn-sm bonus-btn" data-act="bonus-c" data-id="${t.id}" data-cid="${c.id}" aria-label="คะแนนพิเศษ ${esc(c.name)}">${icon('gift')}<span class="hide-sm">คะแนนพิเศษ</span></button>
         <button class="btn btn-ghost btn-sm icon-btn" data-act="edit-c" data-id="${t.id}" data-cid="${c.id}" aria-label="แก้ไข ${esc(c.name)}">${icon('pencil')}</button>
         <button class="btn btn-ghost btn-sm icon-btn" data-act="del-c" data-id="${t.id}" data-cid="${c.id}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>
-      </li>`).join('')}</ul>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต</p>'}
+      </li>`;
+      }).join('')}</ul>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต</p>'}
       <div class="topic-acts">
         <div class="c-acts">
           <button class="btn btn-primary btn-sm" data-act="add-c" data-id="${t.id}">${icon('plus')}เพิ่มผู้เข้าประกวด</button>
@@ -412,9 +416,9 @@ function introControls(t, s) {
 function revealControls(t, s) {
   const step = s.revealStep;
   const labels = ['เปิดอันดับ 3', 'เปิดอันดับ 2', 'เปิดอันดับ 1'];
-  const top = t.results.filter((r) => r.votes > 0);
-  const levels = [...new Set(top.map((r) => r.votes))].slice(0, 3);
-  const preview = levels.map((v, i) => `<li><b>อันดับ ${i + 1}</b> · ${top.filter((r) => r.votes === v).map((r) => esc(r.number + ' ' + r.name)).join(', ')} (${v} คะแนน)</li>`).join('');
+  const top = t.results.filter((r) => r.total > 0);
+  const levels = [...new Set(top.map((r) => r.total))].slice(0, 3);
+  const preview = levels.map((v, i) => `<li><b>อันดับ ${i + 1}</b> · ${top.filter((r) => r.total === v).map((r) => esc(r.number + ' ' + r.name)).join(', ')} (${v} คะแนน)</li>`).join('');
   return `<div class="banner banner-info">${icon('trophy')}<span>${step === 0 ? 'จอขึ้น “ผลโหวตกำลังจะประกาศ…” กดปุ่มด้านล่างทีละขั้นเพื่อเปิดอันดับ' : step === 3 ? 'เปิดครบทั้ง 3 อันดับแล้ว' : `เปิดถึงอันดับ ${4 - step} แล้ว`}</span></div>
     <div class="row">
       ${step < 3 ? `<button class="btn btn-primary" data-act="step" data-step="${step + 1}">${labels[step]}</button>` : ''}
@@ -435,13 +439,16 @@ function tabResults() {
     ${A.st.event.accessMode === 'open' ? `<div class="banner banner-warning">${icon('alert')}<span>${OPEN_WARNING}</span></div>` : ''}</div>`;
   if (!ts.length) return head + `<div class="card center-state">${icon('chart')}<p class="muted">ยังไม่มีหัวข้อประกวด สร้างได้ที่แท็บ “หัวข้อประกวด”</p></div>`;
   return head + ts.map((t) => {
-    const max = Math.max(1, ...t.results.map((r) => r.votes));
+    const max = Math.max(1, ...t.results.map((r) => r.total));
+    const anyBonus = t.results.some((r) => r.bonus > 0);
+    const n = (v) => v.toLocaleString('th-TH');
     return `<section class="card panel">
       <div class="row"><h3 class="spacer">${esc(t.title)}</h3>${statusBadge(t.status)}<span class="small muted">โหวตแล้ว ${t.voters} คน</span></div>
-      ${t.results.length ? `<table class="results"><thead><tr><th class="num">อันดับ</th><th>ผู้เข้าประกวด</th><th class="num">คะแนน</th><th style="width:30%"><span class="sr">สัดส่วน</span></th></tr></thead><tbody>
-        ${t.results.map((r) => `<tr><td class="num">${r.votes ? r.rank : '–'}</td><td><b>${esc(r.number)}</b> ${esc(r.name)}</td><td class="num">${r.votes.toLocaleString('th-TH')}</td>
-          <td><div class="rbar"><span style="width:${(r.votes / max) * 100}%"></span></div></td></tr>`).join('')}
-      </tbody></table>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด</p>'}
+      ${t.results.length ? `<table class="results"><thead><tr><th class="num">อันดับ</th><th>ผู้เข้าประกวด</th>${anyBonus ? '<th class="num hide-sm">โหวต</th><th class="num hide-sm">พิเศษ</th><th class="num">รวม</th>' : '<th class="num">คะแนน</th>'}<th style="width:30%"><span class="sr">สัดส่วน</span></th></tr></thead><tbody>
+        ${t.results.map((r) => `<tr><td class="num">${r.total ? r.rank : '–'}</td><td><b>${esc(r.number)}</b> ${esc(r.name)}${anyBonus && r.bonus ? `<span class="small muted only-sm"> · โหวต ${n(r.votes)} + พิเศษ ${n(r.bonus)}</span>` : ''}</td>
+          ${anyBonus ? `<td class="num hide-sm">${n(r.votes)}</td><td class="num hide-sm">${r.bonus ? '+' + n(r.bonus) : '–'}</td>` : ''}<td class="num"><b>${n(r.total)}</b></td>
+          <td><div class="rbar"><span style="width:${(r.total / max) * 100}%"></span></div></td></tr>`).join('')}
+      </tbody></table>${anyBonus ? '<p class="hint">อันดับคิดจากคะแนนรวม = คะแนนโหวต + คะแนนพิเศษ</p>' : ''}` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด</p>'}
     </section>`;
   }).join('');
 }
@@ -508,6 +515,8 @@ function tabSettings() {
     </form>
 
     ${deptCard()}
+
+    ${bonusTypesCard()}
 
     <section class="card panel" id="mode-box">
       <h2>วิธีเข้าโหวต</h2>
@@ -689,6 +698,110 @@ function mailTestDialog() {
   });
 }
 
+/* special points (e.g. garlands): the types and how many points one unit is worth */
+function bonusTypesCard() {
+  const ts = A.st.bonusTypes || [];
+  return `<section class="card panel" id="bonus-box">
+    <h2>คะแนนพิเศษ (เช่น พวงมาลัย)</h2>
+    ${errBanner('bonus-types')}
+    <p class="hint">ตั้งประเภทกับคะแนนต่อ 1 หน่วยไว้ก่อน แล้วไปใส่ให้ผู้เข้าประกวดที่ปุ่ม “คะแนนพิเศษ” ในแท็บหัวข้อประกวด · คะแนนพิเศษรวมกับคะแนนโหวตเพื่อจัดอันดับ และขึ้นจอแยกให้เห็น (โหมดซ่อนคะแนนจะซ่อนด้วย)</p>
+    ${ts.length ? `<ul class="bt-list">${ts.map((x) => `<li><span class="bt-nm">${esc(x.name)}</span><span class="bt-pt">${x.points.toLocaleString('th-TH')} คะแนน / หน่วย</span>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-act="bt-del" data-bid="${x.id}" aria-label="ลบประเภท ${esc(x.name)}">${icon('trash')}</button></li>`).join('')}</ul>`
+      : '<p class="small muted">ยังไม่มีประเภท</p>'}
+    <form class="bt-add" data-form="bt-add" novalidate>
+      <div class="field"><label for="bt-name">ชื่อประเภท</label><input id="bt-name" name="name" class="input" maxlength="40" placeholder="เช่น พวงมาลัยเล็ก"></div>
+      <div class="field"><label for="bt-pts">คะแนนต่อหน่วย</label><input id="bt-pts" name="points" class="input" type="number" inputmode="numeric" min="1" max="1000" step="1" placeholder="เช่น 5"></div>
+      <button class="btn btn-primary">${icon('plus')}เพิ่มประเภท</button>
+    </form>
+    <p class="hint">ลบหรือเปลี่ยนประเภททีหลัง คะแนนที่ใส่ไปแล้วยังอยู่ตามเดิม</p>
+  </section>`;
+}
+
+/* add special points to one contestant: a quantity per type, all added at once, with that contestant's history below */
+function bonusDialog(topicId, cid) {
+  const types = A.st.bonusTypes || [];
+  const t0 = A.st.topics.find((x) => x.id === topicId), c0 = t0?.contestants.find((x) => x.id === cid);
+  if (!c0) return;
+  const fmt = (n) => n.toLocaleString('th-TH');
+  const hist = () => {
+    const t = A.st.topics.find((x) => x.id === topicId);
+    const list = (t?.bonus || []).filter((b) => b.contestantId === cid).slice().reverse();
+    const sum = list.reduce((n, b) => n + b.total, 0);
+    return list.length ? `<div class="bd-sum"><span>คะแนนพิเศษที่มีแล้ว</span><b>+${fmt(sum)}</b></div>
+      <ul class="bd-hist">${list.map((b) => `<li><span class="bd-h"><b>${esc(b.name)}</b> × ${b.qty} <span class="muted">(${b.points}/หน่วย)</span></span>
+        <span class="bd-t">+${fmt(b.total)}</span>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-bdel="${b.id}" aria-label="ลบรายการ ${esc(b.name)} × ${b.qty}">${icon('trash')}</button></li>`).join('')}</ul>`
+      : '<p class="small muted">ยังไม่มีคะแนนพิเศษ</p>';
+  };
+  const noTypes = !types.length;
+  formDialog(`คะแนนพิเศษ · ${c0.number} ${c0.name}`, noTypes
+    ? `<div class="banner banner-info">${icon('alert')}<span>ยังไม่ได้ตั้งประเภทคะแนนพิเศษ ไปตั้งที่แท็บ “ตั้งค่างาน” ก่อน เช่น พวงมาลัยเล็ก = 1 คะแนน</span></div>
+       <button type="button" class="btn" data-go-settings>${icon('users')}ไปที่ตั้งค่างาน</button>
+       <div id="bd-hist">${hist()}</div>`
+    : `<p class="small muted">ใส่จำนวนของแต่ละประเภท (ประเภทที่เป็น 0 จะไม่ถูกเพิ่ม) แล้วกดเพิ่มครั้งเดียว</p>
+      <ul class="bd-types">${types.map((x) => `<li class="bd-type">
+        <label class="bd-name" for="bd-q-${x.id}"><b>${esc(x.name)}</b><span class="small muted">${fmt(x.points)} คะแนน/หน่วย</span></label>
+        <div class="bd-qty">
+          <button type="button" class="btn icon-btn" data-step="-1" aria-label="ลด ${esc(x.name)}">−</button>
+          <input id="bd-q-${x.id}" class="input" type="number" inputmode="numeric" min="0" max="999" step="1" value="0" data-type="${x.id}" data-pts="${x.points}">
+          <button type="button" class="btn icon-btn" data-step="1" aria-label="เพิ่ม ${esc(x.name)}">${icon('plus')}</button>
+        </div>
+        <span class="bd-sub" aria-live="polite"></span></li>`).join('')}</ul>
+      <div class="bd-add"><span>รวมที่จะเพิ่ม</span><b data-grand>+0</b></div>
+      <div id="bd-hist">${hist()}</div>`,
+  noTypes ? 'ปิด' : 'เพิ่มคะแนน', async (f) => {
+    if (noTypes) return;
+    const items = [...f.querySelectorAll('[data-type]')].map((i) => ({ typeId: i.dataset.type, qty: Math.floor(Number(i.value) || 0) })).filter((i) => i.qty > 0);
+    if (!items.length) throw new Error('ใส่จำนวนอย่างน้อย 1 ประเภท');
+    const sum = items.reduce((n, i) => n + i.qty * (types.find((x) => x.id === i.typeId)?.points || 0), 0);
+    A.st = await api('POST', `/api/admin/topics/${topicId}/contestants/${cid}/bonus`, { items });
+    renderMain();
+    toast(`เพิ่มคะแนนพิเศษ +${fmt(sum)} ให้ ${c0.name} แล้ว`);
+  }, (dlg) => {
+    dlg.classList.add('dlg-wide', 'dlg-copy');
+    const box = dlg.querySelector('#bd-hist'), go = dlg.querySelector('.dlg-actions .btn-primary');
+    dlg.querySelector('[data-go-settings]')?.addEventListener('click', () => {
+      dlg.close(); A.tab = 'settings'; history.replaceState(null, '', '#tab=settings');
+      document.querySelectorAll('.tab').forEach((x) => x.setAttribute('aria-selected', x.dataset.tab === A.tab));
+      renderMain(); document.getElementById('bonus-box')?.scrollIntoView({ block: 'center' });
+    });
+    const inputs = [...dlg.querySelectorAll('[data-type]')];
+    const clamp = (v) => Math.min(999, Math.max(0, Math.floor(Number(v)) || 0));
+    const upd = () => {
+      if (noTypes) return;
+      let grand = 0;
+      for (const i of inputs) {
+        const sub = clamp(i.value) * Number(i.dataset.pts);
+        grand += sub;
+        const row = i.closest('.bd-type');
+        row.querySelector('.bd-sub').textContent = sub ? `+${fmt(sub)}` : '';
+        row.classList.toggle('on', sub > 0);
+      }
+      dlg.querySelector('[data-grand]').textContent = `+${fmt(grand)}`;
+      go.textContent = grand ? `เพิ่ม +${fmt(grand)} คะแนน` : 'เพิ่มคะแนน';
+      go.disabled = !grand;
+    };
+    dlg.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+      const i = b.closest('.bd-qty').querySelector('input');
+      i.value = String(clamp(Number(i.value) + Number(b.dataset.step))); upd();
+    }));
+    inputs.forEach((i) => {
+      i.addEventListener('input', upd);
+      i.addEventListener('focus', () => i.select());
+      i.addEventListener('blur', () => { i.value = String(clamp(i.value)); upd(); });
+    });
+    upd();
+    inputs[0]?.focus();
+    box.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-bdel]');
+      if (!b) return;
+      b.disabled = true;
+      try { A.st = await api('DELETE', `/api/admin/topics/${topicId}/bonus/${b.dataset.bdel}`); renderMain(); box.innerHTML = hist(); toast('ลบรายการแล้ว'); }
+      catch (er) { b.disabled = false; toast(er.message || 'ลบไม่สำเร็จ'); }
+    });
+  });
+}
+
 /* departments guests pick from on the costume entry form ("ส่งประกวดชุด"); none = guests type their own */
 function deptCard() {
   const ds = A.st.event.departments || [];
@@ -769,6 +882,9 @@ function onSubmit(e) {
     }, 'สร้างหัวข้อแล้ว');
   } else if (kind === 'event') {
     act(btn, 'event', () => api('PUT', '/api/admin/event', { name: v.name, publicUrl: v.publicUrl }), 'บันทึกข้อมูลงานแล้ว');
+  } else if (kind === 'bt-add') {
+    const types = [...(A.st.bonusTypes || []), { name: v.name, points: Number(v.points) }];
+    act(btn, 'bonus-types', () => api('PUT', '/api/admin/bonus-types', { types }), 'เพิ่มประเภทแล้ว');
   } else if (kind === 'dept-add') {
     const add = String(v.text || '').split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
     if (!add.length) return;
@@ -800,6 +916,11 @@ async function onAct(e) {
   const t = id && findT(id);
   const area = A.tab === 'screen' ? 'screen' : 't-' + id;
   switch (a) {
+    case 'bt-del': {
+      const types = (A.st.bonusTypes || []).filter((x) => x.id !== b.dataset.bid);
+      act(b, 'bonus-types', () => api('PUT', '/api/admin/bonus-types', { types }), 'ลบประเภทแล้ว');
+      break;
+    }
     case 'dept-del': {
       const ds = [...(A.st.event.departments || [])];
       ds.splice(Number(b.dataset.i), 1);
@@ -826,6 +947,7 @@ async function onAct(e) {
       act(b, area, () => api('POST', `/api/admin/topics/${id}/move`, { dir: b.dataset.dir })); break;
     case 'edit-t': topicDialog(t); break;
     case 'add-c': contestantDialog(t, null); break;
+    case 'bonus-c': bonusDialog(t.id, cid); break;
     case 'copy-c': copyContestantsDialog(t); break;
     case 'edit-c': contestantDialog(t, t.contestants.find((c) => c.id === cid)); break;
     case 'del-t': {
@@ -839,10 +961,11 @@ async function onAct(e) {
     }
     case 'del-c': {
       const c = t.contestants.find((x) => x.id === cid);
-      const votes = t.results.find((r) => r.id === cid)?.votes || 0;
+      const row = t.results.find((r) => r.id === cid);
+      const pts = row ? row.total : 0;
       const ok = await confirmDialog({
         title: `ลบ “${c.number} ${c.name}”?`,
-        body: votes ? `คะแนนที่ได้ไปแล้ว ${votes} คะแนนจะหายไปด้วย` : 'ยังไม่มีใครโหวตคนนี้',
+        body: pts ? `คะแนนที่ได้ไปแล้ว ${pts} คะแนน${row.bonus ? ` (รวมคะแนนพิเศษ ${row.bonus})` : ''} จะหายไปด้วย` : 'ยังไม่มีใครโหวตคนนี้',
         confirmLabel: 'ลบผู้เข้าประกวด', cancelLabel: 'เก็บไว้',
       });
       if (ok) act(b, area, () => api('DELETE', `/api/admin/topics/${id}/contestants/${cid}`), 'ลบผู้เข้าประกวดแล้ว');
@@ -957,7 +1080,7 @@ async function onAct(e) {
     case 'reset': {
       const ok = await confirmDialog({
         title: 'ล้างผลโหวตทั้งหมด?',
-        body: `โหวต ${A.st.ballotCount.toLocaleString('th-TH')} รายการจากทุกหัวข้อจะหายไป ย้อนกลับไม่ได้`,
+        body: `โหวต ${A.st.ballotCount.toLocaleString('th-TH')} รายการจากทุกหัวข้อ และคะแนนพิเศษทั้งหมด จะหายไป ย้อนกลับไม่ได้`,
         confirmLabel: 'ล้างผลโหวต', cancelLabel: 'เก็บไว้', typeToConfirm: 'ล้างผล',
       });
       if (ok) act(b, 'reset', () => api('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }), 'ล้างผลโหวตแล้ว');
@@ -1020,7 +1143,7 @@ function copyContestantsDialog(t) {
   const pick = sources.find((x) => x.status === 'closed') || sources[0];
   const STATUS_TEXT = { draft: 'ยังไม่เปิดโหวต', open: 'เปิดโหวตอยู่', closed: 'ปิดโหวตแล้ว' };
   const listHtml = (src) => {
-    const voted = src.voters > 0;
+    const voted = src.voters > 0 || src.results.some((r) => r.bonus > 0);
     const tops = [3, 5, 10].filter((n) => n < src.results.length);
     return `<div class="copy-tools">
         <span class="small muted">${voted ? `เรียงตามคะแนน · ${STATUS_TEXT[src.status] || ''} · โหวตแล้ว ${src.voters} คน` : 'ยังไม่มีคนโหวต · เรียงตามหมายเลข'}</span>
@@ -1031,7 +1154,7 @@ function copyContestantsDialog(t) {
           <button type="button" class="btn btn-ghost btn-sm" data-top="0">ล้างที่เลือก</button></div></div>
       <ul class="copy-list">${src.results.map((c) => {
         const has = already.has(c.id);
-        const sub = has ? 'มีในหัวข้อนี้แล้ว' : voted ? `อันดับ ${c.rank} · ${c.votes} คะแนน` : '';
+        const sub = has ? 'มีในหัวข้อนี้แล้ว' : voted || c.total ? `อันดับ ${c.rank} · ${c.total} คะแนน${c.bonus ? ` (พิเศษ ${c.bonus})` : ''}` : '';
         return `<li><label class="copy-row${has ? ' is-done' : ''}">
           <input type="checkbox" name="cid" value="${c.id}" data-rank="${voted ? c.rank : 0}" ${has ? 'disabled' : ''}>
           ${c.photo ? photoHtml(c, 44) : `<span class="copy-ph" aria-hidden="true">${icon('users')}</span>`}

@@ -52,7 +52,8 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **The server enforces every rule.** Picks per topic, closed topics, the entry method and change-of-mind are checked
   in `server.js`, never only in the browser.
 - **Hidden scores stay hidden.** In "hide scores" mode, nothing a voter or the big screen receives (`/api/state`,
-  `/api/screen/state`, `/api/stream`, `/api/screen/stream`) may contain vote counts.
+  `/api/screen/state`, `/api/stream`, `/api/screen/stream`) may contain vote counts or special points (bonus).
+  Special points reach the big screen only in live mode and on the revealed podium, like votes.
 - **Admin routes need the admin session.** Everything under `/api/admin` goes through `requireAdmin`, and state-changing
   requests the browser marks as cross-site are refused.
 - **Everyone at the venue shares one IP.** Do not add per-IP lockouts that can stop real guests. Code mode lets a

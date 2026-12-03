@@ -86,6 +86,10 @@ function emptyDb() {
     mail: { recipients: [], lastError: '' }, // email delivery of codes, see "email" below
     roster: [],   // name mode allow-list: [{ id, code, name }]
     ballots: {},  // topicId -> { voterId: [contestantId] }
+    // special points the admin adds by hand (e.g. garlands bought for a contestant); they count toward the ranking.
+    // Each entry keeps the type's name and points as they were, so changing a type never rewrites past entries.
+    bonusTypes: [], // [{ id, name, points }]
+    bonus: {},      // topicId -> [{ id, contestantId, typeId, name, points, qty, total, at }]
     // costume entries sent by guests from the photo page; the admin approves each into a topic
     entries: [],  // [{ id, voterId, name, dept, concept, photo, status: pending|approved|rejected, createdAt, topicId?, contestantId? }]
     adminSessions: {}, // sha256(token) -> { createdAt, expiresAt }
@@ -101,6 +105,8 @@ if (fs.existsSync(DB_FILE)) {
   catch (e) { console.error('อ่าน db.json ไม่ได้:', e.message); process.exit(1); }
 }
 if (!Array.isArray(db.event.departments)) db.event.departments = []; // db.json from before the department list
+if (!Array.isArray(db.bonusTypes)) db.bonusTypes = []; // db.json from before special points
+if (!db.bonus || typeof db.bonus !== 'object' || Array.isArray(db.bonus)) db.bonus = {};
 const DEPT_MAX = 100;
 
 let saveTimer = null;
@@ -823,22 +829,41 @@ function nameGuessFailed(ip) {
 
 /* ---------------- results ---------------- */
 
+/** special points per contestant in a topic */
+function bonusOf(topic) {
+  const out = {};
+  for (const b of db.bonus[topic.id] || []) out[b.contestantId] = (out[b.contestantId] || 0) + b.total;
+  return out;
+}
+/** what the big screen calls the special points: the type's name when the topic only has one kind, else a general word */
+function bonusLabel(topic) {
+  const names = new Set((db.bonus[topic.id] || []).map((b) => b.name));
+  return names.size === 1 ? [...names][0] : 'คะแนนพิเศษ';
+}
+// rows carry votes, special points (bonus) and total = votes + bonus; the ranking goes by total
 function tally(topic) {
   const counts = Object.fromEntries(topic.contestants.map((c) => [c.id, 0]));
   const ballots = db.ballots[topic.id] || {};
   for (const picks of Object.values(ballots)) for (const cid of picks) if (cid in counts) counts[cid]++;
-  const rows = topic.contestants.map((c) => ({ ...c, votes: counts[c.id] }));
+  const bonus = bonusOf(topic);
+  const rows = topic.contestants.map((c) => {
+    const b = bonus[c.id] || 0;
+    return { ...c, votes: counts[c.id], bonus: b, total: counts[c.id] + b };
+  });
   // competition ranking (1,1,3) for tables/CSV
-  const sorted = [...rows].sort((a, b) => b.votes - a.votes || a.number.localeCompare(b.number, 'th', { numeric: true }));
-  sorted.forEach((r, i) => { r.rank = i > 0 && r.votes === sorted[i - 1].votes ? sorted[i - 1].rank : i + 1; });
+  const sorted = [...rows].sort((a, b) => b.total - a.total || a.number.localeCompare(b.number, 'th', { numeric: true }));
+  sorted.forEach((r, i) => { r.rank = i > 0 && r.total === sorted[i - 1].total ? sorted[i - 1].rank : i + 1; });
   return { voters: Object.keys(ballots).length, rows, sorted };
 }
 
-// Podium: top 3 distinct vote levels (> 0 votes). Ties share a place.
+// Podium: top 3 distinct totals (> 0). Ties share a place. Each winner carries its votes / special points split.
 function podium(topic) {
   const { sorted } = tally(topic);
-  const levels = [...new Set(sorted.filter((r) => r.votes > 0).map((r) => r.votes))].slice(0, 3);
-  return levels.map((v, i) => ({ place: i + 1, votes: v, winners: sorted.filter((r) => r.votes === v).map(pub) }));
+  const levels = [...new Set(sorted.filter((r) => r.total > 0).map((r) => r.total))].slice(0, 3);
+  return levels.map((v, i) => ({
+    place: i + 1, votes: v,
+    winners: sorted.filter((r) => r.total === v).map((r) => ({ ...pub(r), votes: r.votes, bonus: r.bonus })),
+  }));
 }
 const pub = (c) => ({ id: c.id, number: c.number, name: c.name, photo: c.photo || null });
 
@@ -874,12 +899,18 @@ function screenState() {
   if (topic) {
     const t = tally(topic);
     screen.voters = t.voters;
-    if (s.mode === 'live') screen.counts = Object.fromEntries(t.rows.map((r) => [r.id, r.votes]));
+    if (s.mode === 'live') {
+      // counts are totals (votes + special points); bonus lists only contestants that have special points
+      screen.counts = Object.fromEntries(t.rows.map((r) => [r.id, r.total]));
+      const withBonus = t.rows.filter((r) => r.bonus > 0);
+      if (withBonus.length) { screen.bonus = Object.fromEntries(withBonus.map((r) => [r.id, r.bonus])); screen.bonusLabel = bonusLabel(topic); }
+    }
     if (s.mode === 'reveal' && topic.status === 'closed') {
       const p = podium(topic);
       // send only places already revealed (step 1 → 3rd place, step 3 → all)
       screen.podiumSize = p.length;
       screen.podium = p.filter((x) => x.place > 3 - s.revealStep);
+      if ((db.bonus[topic.id] || []).length) screen.bonusLabel = bonusLabel(topic);
     }
   }
   return { ...voterState(), screen, cheers: cheerFeed() };
@@ -890,6 +921,7 @@ function adminState() {
   const unlistedWithVotes = [...unlisted].filter((id) => Object.values(db.ballots).some((b) => b[id])).length;
   return {
     event: db.event,
+    bonusTypes: db.bonusTypes,
     lanUrl: lanUrl(),
     voteUrl: voteUrl(),
     httpsPort: httpsReady ? HTTPS_PORT : null,
@@ -900,7 +932,7 @@ function adminState() {
     },
     topics: db.topics.map((t) => {
       const r = tally(t);
-      return { ...t, voters: r.voters, results: r.sorted };
+      return { ...t, voters: r.voters, results: r.sorted, bonus: db.bonus[t.id] || [] };
     }),
     // printed-card codes only; emailed codes are counted under mail
     codes: { total: Object.keys(db.codes).filter(isCardCode).length, used: [...usedCodes()].filter(isCardCode).length },
@@ -1616,6 +1648,7 @@ app.delete('/api/admin/topics/:id', (req, res) => {
   for (const c of topic.contestants) removePhoto(c.photo);
   db.topics = db.topics.filter((t) => t !== topic);
   delete db.ballots[topic.id];
+  delete db.bonus[topic.id];
   if (db.screen.topicId === topic.id) db.screen = { topicId: null, mode: 'hidden', revealStep: 0, introIndex: 0 };
   changed();
   res.json({ ok: true });
@@ -1669,6 +1702,58 @@ app.post('/api/admin/topics/:id/contestants', (req, res) => {
   topic.contestants.sort((a, b) => a.number.localeCompare(b.number, 'th', { numeric: true }));
   changed();
   res.json(c);
+});
+
+/* special points added by hand (e.g. garlands bought for a contestant). The admin sets the types once (name and
+ * points per unit), then adds "type × quantity" to a contestant. They count toward the ranking like votes. */
+const BONUS_TYPES_MAX = 50;
+app.put('/api/admin/bonus-types', (req, res) => {
+  const list = (req.body || {}).types;
+  if (!Array.isArray(list)) return fail(res, 400, 'รายการประเภทคะแนนพิเศษไม่ถูกต้อง');
+  if (list.length > BONUS_TYPES_MAX) return fail(res, 400, `ตั้งประเภทได้ไม่เกิน ${BONUS_TYPES_MAX} แบบ`);
+  const out = [], names = new Set();
+  for (const t of list) {
+    const name = oneLine(t && t.name, 40);
+    const points = Number(t && t.points);
+    if (!name) return fail(res, 400, 'กรุณาใส่ชื่อประเภท');
+    if (!Number.isInteger(points) || points < 1 || points > 1000) return fail(res, 400, `"${name}": คะแนนต่อหน่วยต้องเป็นจำนวนเต็ม 1–1000`);
+    if (names.has(name)) return fail(res, 400, `มีประเภท "${name}" อยู่แล้ว`);
+    names.add(name);
+    const old = db.bonusTypes.find((x) => x.id === (t && t.id));
+    out.push({ id: old ? old.id : newId('b'), name, points });
+  }
+  db.bonusTypes = out;
+  changed();
+  res.json(adminState());
+});
+app.post('/api/admin/topics/:id/contestants/:cid/bonus', (req, res) => {
+  const topic = findTopic(req.params.id);
+  const c = topic && topic.contestants.find((x) => x.id === req.params.cid);
+  if (!c) return fail(res, 404, 'ไม่พบผู้เข้าประกวดนี้');
+  // several types at once ({ items: [{ typeId, qty }] }) or one ({ typeId, qty }); all are checked before any is saved
+  const b = req.body || {};
+  const items = Array.isArray(b.items) ? b.items : [b];
+  if (!items.length) return fail(res, 400, 'ใส่จำนวนอย่างน้อย 1 ประเภท');
+  if (items.length > 50) return fail(res, 400, 'รายการเยอะเกินไป');
+  const add = [];
+  for (const it of items) {
+    const type = db.bonusTypes.find((x) => x.id === String(it?.typeId || ''));
+    if (!type) return fail(res, 400, 'เลือกประเภทคะแนนพิเศษ');
+    const qty = Number(it.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 999) return fail(res, 400, 'จำนวนต้องเป็นจำนวนเต็ม 1–999');
+    add.push({ id: newId('x'), contestantId: c.id, typeId: type.id, name: type.name, points: type.points, qty, total: type.points * qty, at: new Date().toISOString() });
+  }
+  (db.bonus[topic.id] ||= []).push(...add);
+  changed();
+  res.json(adminState());
+});
+app.delete('/api/admin/topics/:id/bonus/:bid', (req, res) => {
+  const list = db.bonus[req.params.id] || [];
+  const i = list.findIndex((x) => x.id === req.params.bid);
+  if (i < 0) return fail(res, 404, 'ไม่พบรายการนี้');
+  list.splice(i, 1);
+  changed();
+  res.json(adminState());
 });
 
 /* copy contestants from another topic (e.g. round-one finalists into the final). A copy, not a move: the source
@@ -1736,6 +1821,7 @@ app.delete('/api/admin/topics/:id/contestants/:cid', (req, res) => {
   if (!c) return fail(res, 404, 'ไม่พบผู้เข้าประกวดนี้');
   topic.contestants = topic.contestants.filter((x) => x !== c);
   removePhoto(c.photo);
+  if (db.bonus[topic.id]) db.bonus[topic.id] = db.bonus[topic.id].filter((b) => b.contestantId !== c.id);
   const ballots = db.ballots[topic.id] || {};
   for (const [vid, picks] of Object.entries(ballots)) {
     const left = picks.filter((id) => id !== c.id);
@@ -2021,6 +2107,7 @@ app.delete('/api/admin/entries', (req, res) => {
 app.post('/api/admin/reset-votes', (req, res) => {
   if ((req.body || {}).confirm !== 'ล้างผล') return fail(res, 400, 'พิมพ์คำว่า "ล้างผล" เพื่อยืนยัน');
   db.ballots = {};
+  db.bonus = {}; // special points are part of the results: a rehearsal's garlands go too
   db.voters = {};
   db.sessions = {}; sessionIdx = null;
   db.screen.mode = 'hidden'; db.screen.revealStep = 0;
@@ -2032,11 +2119,11 @@ app.post('/api/admin/reset-votes', (req, res) => {
 app.get('/api/admin/results.csv', (req, res) => {
   // leading = + - @ would run as a formula in Excel
   const esc = (v) => `"${String(v ?? '').replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""')}"`;
-  const lines = [['หัวข้อ', 'สถานะ', 'อันดับ', 'หมายเลข', 'ชื่อ', 'คะแนน', 'จำนวนคนโหวตในหัวข้อ'].map(esc).join(',')];
+  const lines = [['หัวข้อ', 'สถานะ', 'อันดับ', 'หมายเลข', 'ชื่อ', 'คะแนนโหวต', 'คะแนนพิเศษ', 'รวม', 'จำนวนคนโหวตในหัวข้อ'].map(esc).join(',')];
   const statusTh = { draft: 'ยังไม่เปิด', open: 'เปิดโหวต', closed: 'ปิดโหวตแล้ว' };
   for (const t of db.topics) {
     const r = tally(t);
-    for (const row of r.sorted) lines.push([t.title, statusTh[t.status], row.rank, row.number, row.name, row.votes, r.voters].map(esc).join(','));
+    for (const row of r.sorted) lines.push([t.title, statusTh[t.status], row.rank, row.number, row.name, row.votes, row.bonus, row.total, r.voters].map(esc).join(','));
   }
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   res.set('Content-Type', 'text/csv; charset=utf-8');

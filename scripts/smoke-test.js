@@ -344,6 +344,137 @@ async function copyContestantChecks() {
   for (const t of [r1, fin]) ok(await req('DELETE', `/api/admin/topics/${t.id}`));
 }
 
+/* ================= special points (e.g. garlands) added by the admin, counted toward the ranking ================= */
+async function bonusChecks() {
+  const sc = async (u) => JSON.parse(await (await fetch(BASE + u)).text());
+  const firstData = async (u) => {
+    const c = new AbortController();
+    const r = await fetch(BASE + u, { signal: c.signal });
+    const rd = r.body.getReader(); let txt = '';
+    while (!txt.includes('\n\n')) { const { value: v, done } = await rd.read(); if (done) break; txt += new TextDecoder().decode(v); }
+    c.abort();
+    return txt.split('data: ')[1].split('\n')[0];
+  };
+  // types: admin only, validated
+  const putTypes = (types) => req('PUT', '/api/admin/bonus-types', { types });
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await putTypes([{ name: 'x', points: 1 }])).status, 401, 'types: admin only');
+  cookie = adminCookie;
+  assert.equal((await req('PUT', '/api/admin/bonus-types', { types: 'x' })).status, 400);
+  assert.equal((await putTypes([{ name: '', points: 1 }])).status, 400, 'name needed');
+  assert.equal((await putTypes([{ name: 'a', points: 0 }])).status, 400, 'points ≥ 1');
+  assert.equal((await putTypes([{ name: 'a', points: 1001 }])).status, 400, 'points ≤ 1000');
+  assert.equal((await putTypes([{ name: 'a', points: 1.5 }])).status, 400, 'whole points');
+  assert.equal((await putTypes([{ name: 'a', points: 1 }, { name: 'a', points: 2 }])).status, 400, 'no repeated names');
+  assert.equal((await putTypes(Array.from({ length: 51 }, (_, i) => ({ name: 't' + i, points: 1 })))).status, 400, 'at most 50');
+  let st = ok(await putTypes([{ name: 'พวงมาลัยเล็ก\n', points: 1 }, { name: 'พวงมาลัยใหญ่', points: 5 }]));
+  const [small, big] = st.bonusTypes;
+  assert.equal(small.name, 'พวงมาลัยเล็ก', 'one line');
+  // ids survive an edit of the list
+  st = ok(await putTypes([...st.bonusTypes, { name: 'ชั่วคราว', points: 2 }]));
+  assert.equal(st.bonusTypes[0].id, small.id);
+  const temp = st.bonusTypes[2];
+
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'ขวัญใจแขก', maxVotes: 1 }));
+  const A = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '1', name: 'เอ' }));
+  const B = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '2', name: 'บี' }));
+  const add = (cid, b) => req('POST', `/api/admin/topics/${t.id}/contestants/${cid}/bonus`, b);
+  cookie = '';
+  assert.equal((await add(A.id, { typeId: small.id, qty: 1 })).status, 401, 'bonus: admin only');
+  cookie = adminCookie;
+  assert.equal((await add('nope', { typeId: small.id, qty: 1 })).status, 404, 'unknown contestant');
+  assert.equal((await add(A.id, { typeId: 'nope', qty: 1 })).status, 400, 'unknown type');
+  for (const qty of [0, 1000, 1.5, 'x']) assert.equal((await add(A.id, { typeId: small.id, qty })).status, 400, `bad qty ${qty}`);
+  // a draft topic stays private, special points included
+  ok(await add(A.id, { typeId: small.id, qty: 1 }));
+  const viaTemp = ok(await add(A.id, { typeId: temp.id, qty: 3 })).topics.find((x) => x.id === t.id).bonus.at(-1);
+  assert.equal(viaTemp.total, 6);
+  assert.ok(!JSON.stringify(await sc('/api/state')).includes('พวงมาลัย'), 'draft topic: nothing public');
+  // removing a type keeps what was already given (name and points are copied into each entry)
+  st = ok(await putTypes([small, big]));
+  let row = st.topics.find((x) => x.id === t.id).results.find((r) => r.id === A.id);
+  assert.equal(row.bonus, 7, 'entries outlive their type');
+  ok(await req('DELETE', `/api/admin/topics/${t.id}/bonus/${viaTemp.id}`));
+  assert.equal((await req('DELETE', `/api/admin/topics/${t.id}/bonus/${viaTemp.id}`)).status, 404);
+  ok(await add(B.id, { typeId: big.id, qty: 1 }));
+  // several types in one go: all checked first, nothing saved when one item is bad
+  const countB = () => st.topics.find((x) => x.id === t.id).bonus.filter((e) => e.contestantId === B.id).length;
+  st = ok(await req('GET', '/api/admin/state'));
+  const before = countB();
+  assert.equal((await add(B.id, { items: [] })).status, 400, 'empty list refused');
+  assert.equal((await add(B.id, { items: [{ typeId: small.id, qty: 2 }, { typeId: big.id, qty: 0 }] })).status, 400, 'one bad item refuses all');
+  st = ok(await req('GET', '/api/admin/state'));
+  assert.equal(countB(), before, 'nothing saved from a refused batch');
+  st = ok(await add(B.id, { items: [{ typeId: small.id, qty: 2 }, { typeId: big.id, qty: 1 }] }));
+  assert.equal(countB(), before + 2, 'one entry per type');
+  const extra = st.topics.find((x) => x.id === t.id).bonus.slice(-2);
+  assert.deepEqual(extra.map((e) => e.total), [2, 5]);
+  for (const e of extra) ok(await req('DELETE', `/api/admin/topics/${t.id}/bonus/${e.id}`));
+
+  // two guests vote for เอ: 2 votes + 1 bonus = 3; บี has 0 votes + 5 bonus = 5 and leads
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  const unused = ok(await req('GET', '/api/admin/codes')).codes.filter((c) => !c.used).map((c) => c.code);
+  for (const code of unused.slice(0, 2)) {
+    const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
+    ok(await req('POST', '/api/vote', { topicId: t.id, picks: [A.id] }, H));
+  }
+  st = ok(await req('GET', '/api/admin/state'));
+  const res = st.topics.find((x) => x.id === t.id).results;
+  assert.deepEqual(res.map((r) => [r.name, r.votes, r.bonus, r.total, r.rank]), [['บี', 0, 5, 5, 1], ['เอ', 2, 1, 3, 2]], 'ranked by votes + special points');
+
+  // big screen live: totals in counts, the split apart, with a general label for two kinds
+  ok(await req('PUT', '/api/admin/screen', { topicId: t.id, mode: 'live' }));
+  let s = (await sc('/api/screen/state')).screen;
+  assert.deepEqual(s.counts, { [A.id]: 3, [B.id]: 5 });
+  assert.deepEqual(s.bonus, { [A.id]: 1, [B.id]: 5 });
+  assert.equal(s.bonusLabel, 'คะแนนพิเศษ');
+  // hidden mode: no votes and no special points anywhere a guest or the big screen can read
+  ok(await req('PUT', '/api/admin/screen', { mode: 'hidden' }));
+  for (const u of ['/api/screen/state', '/api/state']) {
+    const txt = JSON.stringify(await sc(u));
+    assert.ok(!/"(counts|bonus|bonusLabel|votes|total)"/.test(txt) && !txt.includes('พวงมาลัย'), `hidden mode: ${u} has no scores`);
+  }
+  for (const u of ['/api/screen/stream', '/api/stream']) {
+    const txt = await firstData(u);
+    assert.ok(!/"(counts|bonus|bonusLabel|votes|total)"/.test(txt) && !txt.includes('พวงมาลัย'), `hidden mode: ${u} has no scores`);
+  }
+  // reveal: the podium goes by total and each winner carries the split
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'closed' }));
+  ok(await req('PUT', '/api/admin/screen', { mode: 'reveal' }));
+  ok(await req('PUT', '/api/admin/screen', { revealStep: 3 }));
+  s = (await sc('/api/screen/state')).screen;
+  const first = s.podium.find((p) => p.place === 1);
+  assert.equal(first.votes, 5);
+  assert.deepEqual(first.winners.map((w) => [w.name, w.votes, w.bonus]), [['บี', 0, 5]]);
+  assert.equal(s.podium.find((p) => p.place === 2).winners[0].name, 'เอ');
+  assert.equal(s.bonusLabel, 'คะแนนพิเศษ');
+  ok(await req('PUT', '/api/admin/screen', { topicId: null }));
+
+  // CSV: votes, special points and total in their own columns
+  const csv = (await (await fetch(BASE + '/api/admin/results.csv', { headers: { cookie } })).text()).slice(1).split('\r\n');
+  assert.ok(csv[0].includes('"คะแนนโหวต","คะแนนพิเศษ","รวม"'));
+  assert.ok(csv.some((l) => l.includes('"ขวัญใจแขก"') && l.includes('"บี","0","5","5"')), 'CSV row has the split');
+
+  // a copy starts with no special points; deleting a contestant or a topic drops its special points
+  const t2 = ok(await req('POST', '/api/admin/topics', { title: 'รอบชิงขวัญใจ', maxVotes: 1 }));
+  st = ok(await req('POST', `/api/admin/topics/${t2.id}/contestants/copy`, { fromTopicId: t.id, contestantIds: [B.id] }));
+  assert.equal(st.topics.find((x) => x.id === t2.id).results[0].total, 0, 'copies start at 0');
+  ok(await req('POST', `/api/admin/topics/${t2.id}/contestants/${st.topics.find((x) => x.id === t2.id).contestants[0].id}/bonus`, { typeId: big.id, qty: 2 }));
+  ok(await req('DELETE', `/api/admin/topics/${t.id}/contestants/${B.id}`));
+  st = ok(await req('GET', '/api/admin/state'));
+  assert.ok(!st.topics.find((x) => x.id === t.id).bonus.some((b) => b.contestantId === B.id), 'contestant gone: points gone');
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')).bonus[t.id], undefined, 'topic gone: points gone');
+  // clearing the votes clears special points too
+  ok(await req('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }));
+  st = ok(await req('GET', '/api/admin/state'));
+  assert.deepEqual(st.topics.find((x) => x.id === t2.id).bonus, [], 'reset clears special points');
+  assert.equal(st.bonusTypes.length, 2, 'types stay');
+  ok(await req('DELETE', `/api/admin/topics/${t2.id}`));
+  ok(await putTypes([]));
+}
+
 /* ================= voting deadline: the server closes a topic on time and refuses late votes ================= */
 async function deadlineChecks() {
   const t = ok(await req('POST', '/api/admin/topics', { title: 'มีเวลาปิด', maxVotes: 1 }));
@@ -697,7 +828,7 @@ async function main() {
   const vs = await fetch(BASE + '/api/state');
   assert.equal(vs.headers.get('cache-control'), 'no-cache');
   const vsBody = await vs.json();
-  assert.ok(!JSON.stringify(vsBody).includes('"votes"') && !JSON.stringify(vsBody).includes('"counts"'), 'voter snapshot has no scores');
+  assert.ok(!/"(votes|counts|bonus|total)"/.test(JSON.stringify(vsBody)), 'voter snapshot has no scores');
   // (raw http: fetch() adds "Cache-Control: no-cache" to hand-made conditional requests, browsers send max-age=0)
   const condStatus = await new Promise((resolve, reject) => require('http').get(BASE + '/api/state',
     { headers: { 'If-None-Match': vs.headers.get('etag'), 'Cache-Control': 'max-age=0' } }, (r) => { r.resume(); resolve(r.statusCode); }).on('error', reject));
@@ -813,6 +944,7 @@ async function main() {
 
   await photoPageChecks();
   await copyContestantChecks();
+  await bonusChecks();
   await deadlineChecks();
   console.log('ALL PASSED');
 }

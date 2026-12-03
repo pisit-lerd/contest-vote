@@ -152,8 +152,17 @@ The first time the admin page opens, a checklist at the top walks through steps 
    topic, tick people (or "3/5/10 อันดับแรก" by that topic's votes). It is a copy: the first topic keeps everyone and
    its votes, the copies start at 0, each has its own photo file, and someone already copied cannot be copied twice.
    Numbers stay the same where free; a number already taken gets the next one after the highest.
+   **Special points ("คะแนนพิเศษ")**, for example garlands guests buy for a contestant: first set the types on the
+   settings tab ("คะแนนพิเศษ (เช่น พวงมาลัย)": a name and the points one unit is worth, up to 50 types). Then press
+   "คะแนนพิเศษ" on a contestant's row, pick the type and quantity, and add; the dialog lists what that contestant has
+   received, and a wrong entry can be deleted there. Special points **count toward the ranking**: the total is votes +
+   special points, and that total decides the live ranking, the podium and the CSV order. The big screen shows the total
+   with the split underneath ("โหวต 12 · พวงมาลัย 30", or "คะแนนพิเศษ" when a topic has more than one type) in live mode
+   and on the podium; "ซ่อนคะแนน" hides special points like votes. The results tab and CSV have separate columns for
+   votes, special points and total. Each entry keeps the type's name and points from when it was added, so deleting or
+   changing a type later does not change points already given. Copied contestants start with no special points.
 3. **Rehearse**: vote from real phones, then go to "ตั้งค่างาน" (event settings) → "ล้างผลโหวตทั้งหมด" (clear all
-   votes).
+   votes). This clears special points too (the types stay).
 4. **Big screen**: open `/screen` on the projector computer and press F for full screen. Control it from the
    "จอใหญ่" (big screen) tab on the admin page, from a phone if you like.
    - Show the lobby (QR and event name) or a specific topic.
