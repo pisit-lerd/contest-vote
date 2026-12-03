@@ -198,9 +198,18 @@ screen while guests cheer → performances (outside this app) → open voting �
 - **"เปิดจากรูปบัตรที่บันทึกไว้"** (open from a saved card picture): pick a picture of the card, a screenshot or a
   photo of a paper card. The phone reads the QR itself (the browser's own reader, or the bundled jsQR when there is
   none, as on iPhone Safari); the picture is not uploaded. It uses the card's signed link, so it works like scanning.
-- At the top of the list: the vote code is hidden as `••••-••••` until the eye button is pressed. Guests with a card
-  that has no name (printed or from the desk) can set a name for themselves; it stays on that phone only and is never
-  sent. A name the admin gave (the email list, or the staff list in name mode) is shown as is and cannot be changed.
+- **"ข้อมูลของคุณ" (code mode).** Right after a code is accepted the guest gives their name and department once
+  (department from the admin's list in "แผนกสำหรับส่งประกวดชุด", or typed when there is no list), then presses
+  "เริ่มโหวต". The server refuses votes and cheers until this is done. A name the admin gave in the email list is
+  shown read-only and only the department is asked. Both can be changed later from the name at the top of the list.
+  The photo page fills the costume form's name and department from it (still editable). Open and name modes ask nothing.
+- At the top of the list: the vote code is hidden as `••••-••••` until the eye button is pressed. In open mode a guest
+  can set a nickname for themselves; it stays on that phone only and is never sent. A name the admin gave (the email
+  list, or the staff list in name mode) is shown as is and cannot be changed.
+- **"ผู้เข้าร่วม" (admin, settings tab, code mode).** Counts of guests who joined and who filled in their details; "ดูรายชื่อ"
+  lists name · department · how they joined (card, desk, email) · time, with counts per department, a search box and a
+  CSV download. Nothing there says how anyone voted, and names never reach the big screen or other guests. Typed names
+  cannot be verified. They are personal data in `db.json`; "ล้างผลโหวตทั้งหมด" (or deleting the codes) removes them.
 - Topics come in three groups: waiting for your vote, voted, closed. Contestant photos open full size. After saving,
   the chosen numbers are shown large.
 

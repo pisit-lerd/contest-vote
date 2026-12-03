@@ -67,7 +67,25 @@ async function restart(extraEnv, whileStopped = () => {}) {
 }
 
 let cookie = '';
+// Code mode asks every guest for a name + department before voting. Most checks below are about other things, so a
+// code join made through req() fills that in at once, like the guest would; send 'X-Test-No-Profile' to skip it.
 async function req(method, url, body, headers = {}) {
+  const skipProfile = !!headers['X-Test-No-Profile'];
+  if (skipProfile) { headers = { ...headers }; delete headers['X-Test-No-Profile']; }
+  const r = await rawReq(method, url, body, headers);
+  if (!skipProfile && method === 'POST' && url === '/api/join' && r.status === 200 && r.data.mode === 'code') {
+    const h = { 'X-Voter-Token': r.data.token };
+    if ((await rawReq('GET', '/api/me', undefined, h)).data.needsProfile) {
+      const p = await rawReq('PUT', '/api/me/profile', { name: 'แขกทดสอบ', dept: 'IT' }, h);
+      if (p.status === 400) { // the admin's department list does not have IT: take the first one
+        const dept = (await rawReq('GET', '/api/state')).data.entries.departments[0];
+        await rawReq('PUT', '/api/me/profile', { name: 'แขกทดสอบ', dept }, h);
+      }
+    }
+  }
+  return r;
+}
+async function rawReq(method, url, body, headers = {}) {
   const r = await fetch(BASE + url, {
     method, headers: { 'Content-Type': 'application/json', cookie, ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -647,6 +665,94 @@ async function bonusChecks() {
   ok(await putTypes([]));
 }
 
+/* ================= code mode: name + department before voting (admin list, never public, never with ballots) ================= */
+async function profileChecks() {
+  const sc = async (u) => JSON.parse(await (await fetch(BASE + u)).text());
+  const firstData = async (u) => {
+    const c = new AbortController();
+    const r = await fetch(BASE + u, { signal: c.signal });
+    const rd = r.body.getReader(); let txt = '';
+    while (!txt.includes('\n\n')) { const { value: v, done } = await rd.read(); if (done) break; txt += new TextDecoder().decode(v); }
+    c.abort();
+    return txt.split('data: ')[1].split('\n')[0];
+  };
+  assert.equal(ok(await req('GET', '/api/state')).event.accessMode, 'code');
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'ทดสอบข้อมูลผู้เข้าร่วม', maxVotes: 1 }));
+  const c = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '1', name: 'หนึ่ง' }));
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+  const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code }, { 'X-Test-No-Profile': 1 })).token };
+  let me = ok(await req('GET', '/api/me', undefined, H));
+  assert.equal(me.needsProfile, true, 'asked after joining with a code');
+  assert.deepEqual(me.profile, { name: '', dept: '', fixedName: false });
+  assert.equal((await req('POST', '/api/vote', { topicId: t.id, picks: [c.id] }, H)).status, 409, 'no vote before the profile');
+  const put = (b, h = H) => req('PUT', '/api/me/profile', b, h);
+  assert.equal((await put({ name: 'x', dept: 'IT' }, {})).status, 401, 'joined guests only');
+  assert.equal((await put({ name: 'x', dept: 'IT' }, { ...H, 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'other sites refused');
+  assert.equal((await put({ name: ' ', dept: 'IT' })).status, 400, 'name required');
+  assert.equal((await put({ name: 'ก'.repeat(41), dept: 'IT' })).status, 400, 'name at most 40');
+  assert.equal((await put({ name: 'สมศรี', dept: '' })).status, 400, 'department required');
+  ok(await req('PUT', '/api/admin/event', { departments: ['IT', 'การตลาด'] }));
+  assert.equal((await put({ name: 'สมศรี', dept: 'บัญชี' })).status, 400, 'department must be on the list');
+  me = ok(await put({ name: 'สมศรี\n<b>มีสุข</b>', dept: 'การตลาด' }));
+  assert.deepEqual([me.profile.name, me.profile.dept, me.needsProfile], ['สมศรี <b>มีสุข</b>', 'การตลาด', false], 'one line, stored as given (pages escape it)');
+  ok(await req('POST', '/api/vote', { topicId: t.id, picks: [c.id] }, H));
+  // rate limit: a few more saves, then refused
+  let limitedAt = 0;
+  for (let i = 0; i < 6 && !limitedAt; i++) if ((await put({ name: 'สมศรี\n<b>มีสุข</b>', dept: 'การตลาด' })).status === 429) limitedAt = i + 1;
+  assert.ok(limitedAt > 0, 'saving the profile is rate limited');
+  // never public: state, big screen, both streams
+  for (const u of ['/api/state', '/api/screen/state']) assert.ok(!JSON.stringify(await sc(u)).includes('สมศรี'), `not in ${u}`);
+  for (const u of ['/api/stream', '/api/screen/stream']) assert.ok(!(await firstData(u)).includes('สมศรี'), `not in ${u}`);
+  // admin list + CSV: admin only, name/department/how/when, nothing about votes
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await req('GET', '/api/admin/participants')).status, 401);
+  assert.equal((await req('GET', '/api/admin/participants.csv')).status, 401);
+  cookie = adminCookie;
+  const pl = ok(await req('GET', '/api/admin/participants'));
+  const row = pl.list.find((x) => x.name === 'สมศรี <b>มีสุข</b>');
+  assert.ok(row && row.dept === 'การตลาด' && row.how === 'card', 'listed with department and how they joined');
+  assert.deepEqual(Object.keys(row).sort(), ['dept', 'fixedName', 'how', 'joinedAt', 'name', 'profileAt'], 'no voter id, no picks');
+  assert.ok(pl.byDept.some((d) => d.dept === 'การตลาด' && d.n >= 1));
+  assert.ok(!JSON.stringify(pl).includes(c.id) && !JSON.stringify(pl).includes(t.id), 'nothing links people to ballots');
+  const st = ok(await req('GET', '/api/admin/state'));
+  assert.ok(st.participants.joined >= 1 && st.participants.filled >= 1, 'counts in the admin state');
+  assert.ok(!JSON.stringify(st).includes('มีสุข'), 'names only through the on-demand list');
+  const csv = await req('GET', '/api/admin/participants.csv');
+  assert.match(String(csv.headers.get('content-type')), /text\/csv/);
+  assert.ok(String(csv.data).includes('การตลาด') && !String(csv.data).includes('หนึ่ง'), 'CSV has people, not votes');
+  // a name cell starting with = is neutralised in the CSV
+  const code2 = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+  const H2 = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: code2 }, { 'X-Test-No-Profile': 1 })).token };
+  ok(await put({ name: '=HYPERLINK("x")', dept: 'IT' }, H2));
+  assert.ok(String((await req('GET', '/api/admin/participants.csv')).data).includes(`"'=HYPERLINK(""x"")"`), 'formula neutralised');
+  // an emailed recipient's name is fixed: only the department is taken
+  ok(await req('POST', '/api/admin/mail/recipients', { text: 'ผู้จัดตั้งชื่อ <fixedname@example.com>' }));
+  const rc = ok(await req('GET', '/api/admin/mail')).recipients.find((r) => r.email === 'fixedname@example.com');
+  const H3 = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: rc.code }, { 'X-Test-No-Profile': 1 })).token };
+  me = ok(await req('GET', '/api/me', undefined, H3));
+  assert.deepEqual([me.profile.name, me.profile.fixedName, me.needsProfile], ['ผู้จัดตั้งชื่อ', true, true], 'fixed name, department still asked');
+  me = ok(await put({ name: 'ชื่ออื่น', dept: 'IT' }, H3));
+  assert.deepEqual([me.profile.name, me.profile.dept, me.needsProfile], ['ผู้จัดตั้งชื่อ', 'IT', false], 'the admin name is never replaced');
+  assert.equal(ok(await req('GET', '/api/admin/participants')).list.find((x) => x.how === 'email' && x.dept === 'IT').name, 'ผู้จัดตั้งชื่อ');
+  ok(await req('PUT', '/api/admin/event', { departments: [] }));
+  // free text when no department list: up to 24
+  assert.equal((await put({ name: 'สมศรี', dept: 'ก'.repeat(25) }, H2)).status, 400, 'free-text department at most 24');
+  // open mode: no profile step at all
+  ok(await req('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }));
+  assert.equal(ok(await req('GET', '/api/admin/participants')).joined, 0, 'reset removes the people list too');
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'open' }));
+  const HO = { 'X-Voter-Token': ok(await req('POST', '/api/join', {})).token };
+  me = ok(await req('GET', '/api/me', undefined, HO));
+  assert.deepEqual([me.profile, me.needsProfile], [null, false], 'open mode asks nothing');
+  ok(await req('POST', '/api/vote', { topicId: t.id, picks: [c.id] }, HO));
+  assert.equal((await put({ name: 'x', dept: 'IT' }, HO)).status, 409, 'no profile outside code mode');
+  ok(await req('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }));
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code' }));
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  console.log('voter profile: required in code mode, private, admin list and CSV checked');
+}
+
 /* ================= voting deadline: the server closes a topic on time and refuses late votes ================= */
 async function deadlineChecks() {
   const t = ok(await req('POST', '/api/admin/topics', { title: 'มีเวลาปิด', maxVotes: 1 }));
@@ -1134,6 +1240,7 @@ async function main() {
   await topicRemarkChecks();
   await copyContestantChecks();
   await bonusChecks();
+  await profileChecks();
   await deadlineChecks();
   console.log('ALL PASSED');
 }

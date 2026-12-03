@@ -743,6 +743,25 @@ function listedVoter(v) {
   if (v.kind !== 'name') return true;
   return typeof v.key === 'string' && v.key.startsWith('r:') && rosterIndex().byId.has(v.key.slice(2));
 }
+/* ---------------- who joined with a code: name + department (code mode only) ----------------
+ * A guest who joins with a vote code (card, desk or email) tells us their name and department once, before voting.
+ * A name the admin gave (an emailed recipient's name) stays fixed: only the department is asked then.
+ * Admin pages only: never in public or big-screen state, never attached to cheers or linked to ballots. */
+const PROFILE_NAME_MAX = 40;
+const PROFILE_DEPT_MAX = 24;
+const codeHow = (v) => (db.codes[v.key]?.mail ? 'email' : db.codes[v.key]?.desk ? 'desk' : 'card');
+/** the admin-given name for this voter (emailed recipient with a name), or null */
+function fixedProfileName(v) {
+  const r = v.kind === 'code' && db.codes[v.key]?.mail ? recipientById(db.codes[v.key].mail) : null;
+  return r?.name ? r.name : null;
+}
+function profileOf(v) {
+  if (v.kind !== 'code') return null;
+  const fixed = fixedProfileName(v);
+  return { name: fixed || v.profile?.name || '', dept: v.profile?.dept || '', fixedName: !!fixed };
+}
+const needsProfile = (v) => { const p = profileOf(v); return !!p && (!p.name || !p.dept); };
+
 function unlistedVoterIds() {
   return Object.values(db.voters).filter((v) => v.kind === 'name' && !listedVoter(v)).map((v) => v.id);
 }
@@ -949,6 +968,7 @@ function adminState() {
     publicLink: publicLink(),
     roster: { count: db.roster.length, unlistedWithVotes },
     voterCount: Object.keys(db.voters).length,
+    participants: (() => { const p = participants(); return { joined: p.joined, filled: p.filled }; })(), // counts only; the list loads on demand
     ballotCount: totalBallots(),
     entries: [...db.entries].reverse().map(({ voterId, device, ...e }) => e),
     drive: GDRIVE ? { email: GDRIVE.email, ...GDRIVE.status } : null,
@@ -1335,7 +1355,37 @@ app.get('/api/me', (req, res) => {
   const r = v.kind === 'code' && db.codes[v.key]?.mail ? recipientById(db.codes[v.key].mail) : null;
   const fixedName = v.kind === 'name' ? label : r ? (r.name || r.email) : null;
   const entries = db.entries.filter((e) => e.voterId === v.id).map(entryForGuest);
-  res.json({ label, fixedName, picks, entries });
+  res.json({ label, fixedName, picks, entries, profile: profileOf(v), needsProfile: needsProfile(v) });
+});
+
+/* code mode: the guest's own name + department (see "who joined with a code" above) */
+const profileLimit = bucket(5, 1 / 30); // per voter: 5 saves, then 2 a minute
+setInterval(() => profileLimit.sweep(), 60 * 1000).unref();
+app.put('/api/me/profile', (req, res) => {
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'บันทึกข้อมูลได้จากหน้าโหวตของงานเท่านั้น');
+  const v = voterFromReq(req);
+  if (!v) return fail(res, 401, 'กรุณาเข้าสู่ระบบโหวตใหม่');
+  if (v.kind !== 'code') return fail(res, 409, 'วิธีเข้าโหวตแบบนี้ไม่ต้องกรอกชื่อและแผนก');
+  const b = req.body || {};
+  const fixed = fixedProfileName(v);
+  let name = null;
+  if (!fixed) { // a name the admin gave is never replaced from a phone
+    name = oneLine(b.name, 500);
+    if (!name) return fail(res, 400, 'กรุณากรอกชื่อ');
+    if ([...name].length > PROFILE_NAME_MAX) return fail(res, 400, `ชื่อยาวได้ไม่เกิน ${PROFILE_NAME_MAX} ตัวอักษร`);
+  }
+  const dept = oneLine(b.dept, 500);
+  if (!dept) return fail(res, 400, 'กรุณาเลือกแผนก');
+  if (db.event.departments.length ? !db.event.departments.includes(dept) : [...dept].length > PROFILE_DEPT_MAX) {
+    return fail(res, 400, db.event.departments.length ? 'กรุณาเลือกแผนกจากรายการ' : `ชื่อแผนกยาวได้ไม่เกิน ${PROFILE_DEPT_MAX} ตัวอักษร`);
+  }
+  const wait = profileLimit.wait(v.id);
+  if (wait) return limited(res, wait, 'บันทึกถี่ไป ลองใหม่ใน {s}');
+  profileLimit.take(v.id);
+  v.profile = { ...(name ? { name } : {}), dept, at: new Date().toISOString() };
+  changed();
+  res.json({ ok: true, profile: profileOf(v), needsProfile: needsProfile(v) });
 });
 
 /* deadlines: a topic whose closesAt has passed is closed by the server, so late votes are refused even
@@ -1352,6 +1402,7 @@ app.post('/api/vote', (req, res) => {
   closeExpired();
   const v = voterFromReq(req);
   if (!v) return fail(res, 401, 'กรุณาเข้าสู่ระบบโหวตใหม่');
+  if (needsProfile(v)) return fail(res, 409, 'กรอกชื่อและแผนกของคุณก่อนโหวต');
   const topic = findTopic(String(req.body.topicId || ''));
   if (!topic || topic.status === 'draft') return fail(res, 404, 'ไม่พบหัวข้อนี้');
   if (topic.status !== 'open') return fail(res, 409, topic.closesAt ? 'หมดเวลาโหวตหัวข้อนี้แล้ว' : 'หัวข้อนี้ปิดโหวตแล้ว');
@@ -1368,6 +1419,7 @@ app.post('/api/vote', (req, res) => {
 app.post('/api/cheer', (req, res) => {
   const v = voterFromReq(req);
   if (!v) return fail(res, 401, 'กรุณาเข้าสู่ระบบโหวตใหม่');
+  if (needsProfile(v)) return fail(res, 409, 'กรอกชื่อและแผนกของคุณก่อนส่งเชียร์');
   if (!cheerOpen()) return fail(res, 409, 'เชียร์ได้ตอนแนะนำผู้เข้าประกวดบนจอใหญ่');
   const b = req.body || {};
   if (b.emoji !== undefined) {
@@ -2251,9 +2303,31 @@ app.post('/api/admin/reset-votes', (req, res) => {
 });
 
 /* CSV */
+// leading = + - @ would run as a formula in Excel
+const csvCell = (v) => `"${String(v ?? '').replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""')}"`;
+
+/* who joined with a code: name, department, how, when — never anything about their votes (secret ballot) */
+const HOW_TH = { card: 'บัตร', desk: 'โต๊ะลงทะเบียน', email: 'อีเมล' };
+function participants() {
+  const list = Object.values(db.voters).filter((v) => v.kind === 'code' && db.codes[v.key])
+    .map((v) => { const p = profileOf(v); return { name: p.name, dept: p.dept, fixedName: p.fixedName, how: codeHow(v), joinedAt: v.createdAt, profileAt: v.profile?.at || null }; })
+    .sort((a, b) => String(a.joinedAt).localeCompare(String(b.joinedAt)));
+  const byDept = {};
+  for (const p of list) if (p.dept) byDept[p.dept] = (byDept[p.dept] || 0) + 1;
+  return { list, byDept: Object.entries(byDept).sort((a, b) => b[1] - a[1]).map(([dept, n]) => ({ dept, n })), joined: list.length, filled: list.filter((p) => p.name && p.dept).length };
+}
+app.get('/api/admin/participants', (req, res) => res.json(participants()));
+app.get('/api/admin/participants.csv', (req, res) => {
+  const lines = [['ชื่อ', 'แผนก', 'เข้าด้วย', 'เข้าร่วมเมื่อ'].map(csvCell).join(',')];
+  for (const p of participants().list) lines.push([p.name, p.dept, HOW_TH[p.how], p.joinedAt].map(csvCell).join(','));
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="participants-${stamp}.csv"`);
+  res.send('\uFEFF' + lines.join('\r\n'));
+});
+
 app.get('/api/admin/results.csv', (req, res) => {
-  // leading = + - @ would run as a formula in Excel
-  const esc = (v) => `"${String(v ?? '').replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""')}"`;
+  const esc = csvCell;
   const lines = [['หัวข้อ', 'สถานะ', 'อันดับ', 'หมายเลข', 'ชื่อ', 'คะแนนโหวต', 'คะแนนพิเศษ', 'รวม', 'จำนวนคนโหวตในหัวข้อ'].map(esc).join(',')];
   const statusTh = { draft: 'ยังไม่เปิด', open: 'เปิดโหวต', closed: 'ปิดโหวตแล้ว' };
   for (const t of db.topics) {

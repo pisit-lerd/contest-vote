@@ -81,8 +81,12 @@ Each line below fixes a real problem found by a security check. Keep it working,
   live at once (`entries.topics` in the public state), never its contestants.
 - **Cheers are only accepted during the intro, from joined guests, and are never written to disk.** Fixed emoji set,
   short single-line text, no links, blocked words, per-guest and room-wide limits, no sender identity sent anywhere.
-- **Names given by the admin are fixed.** The server never accepts a name from a phone; a self-set name stays in that
-  phone's storage.
+- **Names given by the admin are fixed.** A name from the roster or an emailed recipient's name is never replaced from a
+  phone. In code mode only, a guest gives their own name and department once after joining (`PUT /api/me/profile`,
+  own session, same-origin, rate-limited, one line, name ≤ 40, department from the admin's list when there is one);
+  the server refuses votes and cheers until it is complete. These go to admin pages only (`/api/admin/participants`
+  and its CSV): never to `/api/state`, `/api/screen/state`, the streams or cheers, and never next to ballots. Open and
+  name modes ask nothing; a nickname set there stays in that phone's storage.
 - **Booth pictures and entries go through the server.** `/api/entries` is open to every visitor (the organisers want
   no sign-in to enter; only voting needs one): before reading the body it needs some topic taking photos, refuses cross-site
   requests and checks the room-wide limit, then takes at most 1 MB per photo and 1,000 entries in all. A joined guest is
@@ -110,6 +114,8 @@ State these to users instead of hiding them:
 - Name mode stops names that are not on the list but cannot stop impersonation.
 - "Sent" means the mail service accepted the email, not that it reached the inbox.
 - Email addresses and names are personal data stored in plain text in `data/db.json`; delete them after the event.
+- Names and departments typed by guests in code mode cannot be verified; anyone with a card can type any name. They are
+  personal data in `data/db.json` too ("ล้างผลโหวตทั้งหมด" or deleting the codes removes them).
 - Someone filming the registration desk with a script could keep claiming cards; desk staff watch for it.
 - The cheer word list cannot catch every spelling; an admin watches the cheer card during the intro.
 - Docker Desktop shows every phone as one address, so per-address limits count the whole room together.

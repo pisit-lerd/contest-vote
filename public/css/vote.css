@@ -384,3 +384,12 @@ dialog.viewer::backdrop { background: rgba(42, 20, 10, .88); }
 .bgm-wait{animation:bgmPulse 1.4s ease-in-out infinite}
 @keyframes bgmPulse{50%{box-shadow:0 0 0 8px rgba(255,248,240,.35)}}
 @media (prefers-reduced-motion:reduce){.bgm-wait{animation:none}}
+
+/* code mode: "ข้อมูลของคุณ" (name + department, once before voting) */
+.profile-form { max-width: 520px; margin-inline: auto; }
+.profile-form .input { min-height: 48px; font-size: var(--fs-16); }
+.profile-form .btn-block { min-height: 48px; }
+.pf-step { justify-self: start; margin: 0; padding: 4px 12px; border-radius: 999px; background: var(--color-warning-bg, #FFF3DC); color: var(--color-warning, #8A5300); font-size: var(--fs-14); font-weight: 700; }
+.pf-fixed { margin: 0; padding: 12px 14px; border-radius: var(--radius-control, 12px); background: var(--color-surface-2, #fff8f0); font-weight: 700; overflow-wrap: anywhere; }
+.me-profile > span { min-width: 0; overflow-wrap: anywhere; }
+.me-dept { color: var(--stage-muted); font-size: var(--fs-14); }
