@@ -1,21 +1,24 @@
 'use strict';
 // Admin: login → tabs (topics / big screen / results / event settings). Live state over SSE.
-// Lists re-render on each update; while an input inside <main> has focus the re-render waits until blur.
+// Lists re-render on each update; while an input inside <main> has focus (or a dialog or menu is open) the re-render waits.
 
 const A = {
   st: null,
   tab: new URLSearchParams(location.hash.slice(1)).get('tab') || 'topics',
   openTopics: new Set(JSON.parse(sessionStorage.getItem('openTopics') || '[]')),
+  setOpen: new Set(JSON.parse(sessionStorage.getItem('setOpen') || '[]')), // settings rows opened in place
+  showAll: new Set(),   // topic ids whose full contestant list is shown
   errors: {},     // area -> message (inline banners)
   pending: false,
   online: true,
   stopStream: null,
 };
+// [key, label, short label for the phone tab bar, icon]
 const TABS = [
-  ['topics', 'หัวข้อประกวด', 'trophy'],
-  ['screen', 'จอใหญ่', 'monitor'],
-  ['results', 'ผลโหวต', 'chart'],
-  ['settings', 'ตั้งค่างาน', 'users'],
+  ['topics', 'หัวข้อประกวด', 'หัวข้อ', 'trophy'],
+  ['screen', 'จอใหญ่', 'จอใหญ่', 'monitor'],
+  ['results', 'ผลโหวต', 'ผลโหวต', 'chart'],
+  ['settings', 'ตั้งค่างาน', 'ตั้งค่า', 'settings'],
 ];
 const MODE_TEXT = {
   code: ['รหัสโหวต (แนะนำ)', 'ระบบสร้างรหัสตามจำนวนคน พิมพ์แจกคนละใบ บนบัตรมี QR ที่สแกนแล้วเข้าได้เลย หนึ่งบัตรเท่ากับหนึ่งเสียง กันโหวตซ้ำได้ดีที่สุด'],
@@ -24,6 +27,8 @@ const MODE_TEXT = {
 };
 const OPEN_WARNING = 'ตอนนี้ใช้แบบ “ไม่ต้องกรอกอะไร” ซึ่งกันโหวตซ้ำไม่ได้ ผลโหวตจึงเชื่อถือไม่ได้ ใช้กับงานเล่น ๆ เท่านั้น ถ้ามีรางวัลให้เปลี่ยนเป็นแบบรหัสโหวต';
 const NAME_WARNING = 'แบบกรอกชื่อกันได้แค่ชื่อที่ไม่อยู่ในรายชื่อ ใครรู้ชื่อหรือรหัสพนักงานของคนอื่นก็พิมพ์เข้าไปโหวตแทน หรือเปลี่ยนโหวตของเขาได้โดยเจ้าตัวไม่รู้ ถ้าต้องการกันการสวมสิทธิ์ให้ใช้แบบรหัสโหวต';
+const STATUS_TH = { draft: 'ยังไม่เปิด', open: 'เปิดโหวต', closed: 'ปิดโหวตแล้ว' };
+const nf = (x) => Number(x || 0).toLocaleString('th-TH');
 
 /** plain-http admin from another device: password and cookie travel unencrypted over the Wi-Fi */
 function insecureBanner() {
@@ -33,10 +38,22 @@ function insecureBanner() {
 }
 const STATUS = {
   draft: '<span class="badge badge-draft">ยังไม่เปิด</span>',
-  open: '<span class="badge badge-open">เปิดโหวต</span>',
+  open: '<span class="badge badge-open"><i class="dot" aria-hidden="true"></i>เปิดโหวต</span>',
   closed: () => `<span class="badge badge-closed">${icon('lock')}ปิดโหวตแล้ว</span>`,
 };
 const statusBadge = (s) => (typeof STATUS[s] === 'function' ? STATUS[s]() : STATUS[s]);
+const findT = (id) => A.st.topics.find((t) => t.id === id);
+const saveOpen = () => sessionStorage.setItem('openTopics', JSON.stringify([...A.openTopics]));
+const saveSetOpen = () => sessionStorage.setItem('setOpen', JSON.stringify([...A.setOpen]));
+/** "2 นาทีก่อน" for a guest's photo */
+function ago(iso) {
+  const s = Math.max(0, (serverNow() - new Date(iso).getTime()) / 1000);
+  if (!Number.isFinite(s)) return '';
+  if (s < 60) return 'เมื่อสักครู่';
+  if (s < 3600) return `${Math.floor(s / 60)} นาทีก่อน`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ชั่วโมงก่อน`;
+  return new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+}
 
 /* ---------- boot ---------- */
 
@@ -66,75 +83,160 @@ function startStream() {
     }
   });
 }
-const connHtml = () => (A.online ? '<span class="badge badge-open">ออนไลน์</span>' : `<span class="badge badge-draft">${icon('wifiOff')}กำลังต่อใหม่</span>`);
+const connHtml = () => (A.online ? '<span class="badge badge-open"><i class="dot" aria-hidden="true"></i>ออนไลน์</span>' : `<span class="badge badge-draft">${icon('wifiOff')}กำลังต่อใหม่</span>`);
 
 function scheduleRender() {
   const ae = document.activeElement;
   const typing = ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName) && !/radio|checkbox|button|submit/.test(ae.type);
   if (typing && $('main')?.contains(ae)) { A.pending = true; return; }
-  if (document.querySelector('dialog[open]')) { A.pending = true; return; }
+  if (document.querySelector('dialog[open], .cmenu')) { A.pending = true; return; }
   renderMain();
 }
-document.addEventListener('focusout', () => setTimeout(() => { if (A.pending) { A.pending = false; scheduleRender(); } }, 50));
+document.addEventListener('focusout', () => setTimeout(() => { if (A.pending && !document.querySelector('.cmenu')) { A.pending = false; scheduleRender(); } }, 50));
 
 /* ---------- login ---------- */
 
 function renderLogin(err = '') {
+  document.body.classList.remove('has-tabbar');
   $('#root').innerHTML = `
     <form class="card login" id="login" novalidate>
-      <h1 style="font-size:var(--fs-20)">เข้าหน้าแอดมิน</h1>
-      ${insecureBanner()}
-      <div class="field"><label for="pw">รหัสผ่าน</label>
-        <input id="pw" type="password" class="input" autocomplete="current-password" ${err ? 'aria-invalid="true" aria-describedby="pw-err"' : ''}>
-        ${err ? `<p class="field-error" id="pw-err">${icon('alert')}<span>${esc(err)}</span></p>` : ''}
-        <p class="hint">คือค่า ADMIN_PASSWORD ที่ตั้งตอนเปิดเซิร์ฟเวอร์ ถ้าไม่ได้ตั้ง ระบบจะสุ่มรหัสชั่วคราวให้และแสดงในหน้าจอที่รันเซิร์ฟเวอร์ (เปลี่ยนใหม่ทุกครั้งที่เปิด) ถามคนที่เปิดเซิร์ฟเวอร์</p></div>
-      <button class="btn btn-primary btn-block">เข้าสู่ระบบ</button>
+      <div class="login-head curtain-band">${icon('key')}<span>แอดมิน · เว็บโหวต</span></div>
+      <div class="login-body">
+        <h1>เข้าหน้าแอดมิน</h1>
+        ${insecureBanner()}
+        <div class="field"><label for="pw">รหัสผ่านแอดมิน</label>
+          <div class="pw-row">
+            <input id="pw" type="password" class="input" autocomplete="current-password" aria-describedby="pw-err pw-hint">
+            <button type="button" class="btn btn-ghost icon-btn" id="pw-eye" aria-label="แสดงรหัสผ่าน" aria-pressed="false">${icon('eye')}</button>
+          </div>
+          <p class="field-error" id="pw-err" role="alert"></p>
+          <p class="hint" id="pw-hint">คือค่า ADMIN_PASSWORD ที่ตั้งตอนเปิดเซิร์ฟเวอร์ ถ้าไม่ได้ตั้ง ระบบจะสุ่มรหัสชั่วคราวให้และแสดงในหน้าจอที่รันเซิร์ฟเวอร์ (เปลี่ยนใหม่ทุกครั้งที่เปิด) ถามคนที่เปิดเซิร์ฟเวอร์</p></div>
+        <button class="btn btn-primary btn-block btn-lg">เข้าสู่ระบบ</button>
+        <p class="hint">เปิดหน้านี้บนเครื่องของแอดมินเท่านั้น ไม่ใช่เครื่องที่ต่อจอใหญ่</p>
+      </div>
     </form>`;
-  $('#pw').focus();
+  const pw = $('#pw'), errEl = $('#pw-err'), eye = $('#pw-eye');
+  const showErr = (m) => {
+    errEl.innerHTML = m ? `${icon('alert')}<span>${esc(m)}</span>` : '';
+    errEl.hidden = !m;
+    if (m) pw.setAttribute('aria-invalid', 'true'); else pw.removeAttribute('aria-invalid');
+  };
+  showErr(err);
+  pw.focus();
+  pw.addEventListener('input', () => { if (pw.getAttribute('aria-invalid')) showErr(''); });
+  eye.addEventListener('click', () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-pressed', String(show));
+    eye.setAttribute('aria-label', show ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน');
+    eye.innerHTML = icon(show ? 'eyeOff' : 'eye');
+    pw.focus();
+  });
   $('#login').addEventListener('submit', (e) => {
     e.preventDefault();
-    busy($('#login button'), async () => {
-      try { await api('POST', '/api/admin/login', { password: $('#pw').value }); boot(); }
-      catch (er) { renderLogin(er.message); }
+    if (!pw.value) { showErr('ใส่รหัสผ่านก่อน'); pw.focus(); return; }
+    busy($('#login .btn-primary'), async () => {
+      try { await api('POST', '/api/admin/login', { password: pw.value }); boot(); }
+      catch (er) { showErr(er.message); pw.focus(); pw.select(); }
     });
   });
 }
 
-/* ---------- shell ---------- */
+/* ---------- shell: top bar, "จอใหญ่ตอนนี้" strip, tabs (bottom bar on phones) ---------- */
+
+const tabBtns = (bar) => TABS.map(([k, label, short, ic]) => `<button class="${bar ? 'tb-item' : 'tab'}" data-tab="${k}" ${A.tab === k ? 'aria-current="page"' : ''}>
+  <span class="tab-ic">${icon(ic)}${bar ? `<span class="tab-badge" data-badge="${k}"></span>` : ''}</span><span class="tab-label">${bar ? short : label}</span>${bar ? '' : `<span class="tab-badge" data-badge="${k}"></span>`}</button>`).join('');
 
 function renderShell() {
+  document.body.classList.add('has-tabbar');
   $('#root').innerHTML = `
     <header class="a-top"><div class="wrap">
       <div class="a-top-in"><h1 id="ev-title"></h1><span id="conn" class="conn-dot">${connHtml()}</span>
-        <button class="btn btn-ghost btn-sm" id="logout" aria-label="ออกจากระบบ">${icon('logout')}<span class="hide-sm">ออกจากระบบ</span></button></div>
-      <nav class="tabs" role="tablist">${TABS.map(([k, label, ic]) => `<button class="tab" role="tab" data-tab="${k}" aria-selected="${A.tab === k}">${icon(ic)}${label}</button>`).join('')}</nav>
+        <button class="btn btn-ghost btn-sm icon-btn" id="logout" aria-label="ออกจากระบบ" title="ออกจากระบบ">${icon('logout')}</button></div>
+      <div id="now-strip"></div>
+      <nav class="tabs" aria-label="เมนูหลัก">${tabBtns(false)}</nav>
     </div></header>
-    <main class="wrap" id="main"></main>`;
-  document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
-    A.tab = b.dataset.tab; history.replaceState(null, '', '#tab=' + A.tab);
-    document.querySelectorAll('.tab').forEach((x) => x.setAttribute('aria-selected', x === b));
-    A.errors = {}; renderMain(); window.scrollTo(0, 0);
-  }));
+    <main class="wrap" id="main" tabindex="-1"></main>
+    <nav class="tabbar" aria-label="เมนูหลัก">${tabBtns(true)}</nav>`;
+  document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { goTab(b.dataset.tab); window.scrollTo(0, 0); }));
   $('#logout').addEventListener('click', async () => { await api('POST', '/api/admin/logout').catch(() => {}); A.stopStream && A.stopStream(); renderLogin(); });
   renderMain();
+}
+
+/** switch tab; optionally open, scroll to and focus an element (settings rows open in place) */
+function goTab(tab, focusId) {
+  if (A.tab !== tab) A.errors = {};
+  A.tab = tab; history.replaceState(null, '', '#tab=' + tab);
+  if (focusId) {
+    // a settings row or a folded form that holds the target opens first
+    const row = { 'ev-name': 'set-event', 'nt-title': 'new-topic-box' }[focusId] || focusId;
+    if (row === 'new-topic-box') A.newTopicOpen = true; else A.setOpen.add(row);
+    saveSetOpen();
+  }
+  renderMain();
+  if (!focusId) return;
+  const el = document.getElementById(focusId);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center' });
+  if (el.matches('input, textarea, select')) el.focus();
+  else { const f = el.querySelector('summary') || el; f.focus(); }
+}
+
+function renderChrome() {
+  const st = A.st;
+  $('#ev-title').textContent = st.event.name;
+  document.title = 'แอดมิน · ' + st.event.name;
+  document.querySelectorAll('[data-tab]').forEach((b) => { if (b.dataset.tab === A.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  // badges: photos waiting on the topics tab, a dot while the big screen shows a topic, problems in settings
+  const waiting = (st.entries || []).filter((e) => e.status === 'pending' || e.change).length;
+  const problems = (st.mail.failed || 0) + (st.drive && st.drive.ok === false ? 1 : 0)
+    + (st.event.accessMode === 'name' && !st.roster.count ? 1 : 0);
+  const showing = !!findT(st.screen.topicId);
+  const badge = {
+    topics: waiting ? [String(waiting), `รูปรอตรวจ ${waiting}`] : null,
+    screen: showing ? ['', 'จอใหญ่กำลังแสดงหัวข้อ'] : null,
+    settings: problems ? [String(problems), `ต้องดู ${problems} เรื่อง`] : null,
+  };
+  document.querySelectorAll('[data-badge]').forEach((el) => {
+    const b = badge[el.dataset.badge];
+    el.hidden = !b;
+    el.classList.toggle('is-dot', !!b && !b[0]);
+    el.innerHTML = b ? `${esc(b[0])}<span class="sr">${esc(b[1])}</span>` : '';
+  });
+  const strip = $('#now-strip');
+  if (A.tab === 'screen') { strip.innerHTML = ''; return; }
+  const n = screenNow();
+  strip.innerHTML = `<button class="now-strip" type="button">${icon('monitor')}<span class="ns-lab">จอใหญ่ตอนนี้</span>
+    <b class="ns-v">${esc(n.topic)} · ${esc(n.mode)}</b><span class="ns-go">ควบคุม${icon('chevronRight')}</span></button>`;
+  strip.firstElementChild.addEventListener('click', () => { goTab('screen'); window.scrollTo(0, 0); });
+}
+
+/** what the big screen shows now, in words */
+function screenNow() {
+  const s = A.st.screen, t = findT(s.topicId);
+  if (!t) return { topic: 'หน้ารวม', mode: 'QR + ชื่องาน' };
+  if (t.status === 'draft' && s.mode !== 'intro') return { topic: t.title, mode: 'ยังไม่เปิดโหวต (จอแสดงหน้ารวม)' };
+  const n = t.contestants.length, i = Math.min(s.introIndex || 0, Math.max(0, n - 1));
+  const mode = { intro: `แนะนำตัว ${n ? i + 1 : 0}/${n}`, hidden: 'ซ่อนคะแนน', live: 'คะแนนสด', reveal: `ประกาศผล ${s.revealStep}/3` }[s.mode] || s.mode;
+  return { topic: t.title, mode };
 }
 
 function renderMain() {
   const main = $('#main');
   if (!main || !A.st) return;
   noteServerTime(A.st.now); // countdowns only: the control device plays no time's-up sounds (no noteTopics)
-  $('#ev-title').textContent = A.st.event.name;
-  document.title = 'แอดมิน · ' + A.st.event.name;
+  renderChrome();
   const y = window.scrollY;
   main.innerHTML = insecureBanner() + setupCard() + ({ topics: tabTopics, screen: tabScreen, results: tabResults, settings: tabSettings })[A.tab]();
   bind(main);
   window.scrollTo(0, y);
 }
 
-/* ---------- first-run checklist ---------- */
+/* ---------- first-run checklist: one line "3/4 · ต่อไป: …" that goes away when done ---------- */
 // The server starts every event with this name; until it changes, step 1 is not done.
 const DEFAULT_EVENT_NAME = 'งานเลี้ยงปีใหม่';
 const SETUP_HIDDEN_KEY = 'cv_setup_hidden';
+const REHEARSED_KEY = 'cv_rehearsed'; // set after "ล้างผลโหวตทั้งหมด" on this device
 
 function setupSteps(st) {
   const mode = st.event.accessMode;
@@ -144,29 +246,39 @@ function setupSteps(st) {
       ? { done: st.roster.count > 0, text: 'ใส่รายชื่อพนักงานที่มีสิทธิ์โหวต', now: `ตอนนี้ใช้ "กรอกชื่อ" มีรายชื่อ ${st.roster.count} คน` }
       : { done: true, text: 'ไม่ต้องเตรียมอะไร', now: 'ตอนนี้ใช้ "ไม่ต้องกรอกอะไร" กันโหวตซ้ำไม่ได้' };
   const ready = st.topics.filter((t) => t.contestants.length).length;
+  let rehearsed = false;
+  try { rehearsed = !!localStorage.getItem(REHEARSED_KEY); } catch { /* storage blocked */ }
   return [
-    { done: st.event.name !== DEFAULT_EVENT_NAME, title: 'ตั้งชื่องาน', text: 'ชื่อนี้ขึ้นบนจอใหญ่และหน้าโหวตของทุกคน', now: `ตอนนี้: ${st.event.name}`, tab: 'settings', focus: 'ev-name', go: 'ไปตั้งชื่อ' },
-    { done: entry.done, title: 'เลือกวิธีเข้าโหวต', text: `เลือกก่อนมีคนโหวต (เปลี่ยนทีหลังต้องล้างผล) แล้ว${entry.text}`, now: entry.now, tab: 'settings', focus: 'mode-box', go: 'ไปเลือก' },
-    { done: ready > 0, title: 'สร้างหัวข้อและเพิ่มผู้เข้าประกวด', text: 'แต่ละหัวข้อต้องมีผู้เข้าประกวดอย่างน้อย 1 คนถึงจะเปิดโหวตได้', now: `ตอนนี้มี ${st.topics.length} หัวข้อ พร้อมเปิด ${ready}`, tab: 'topics', focus: 'nt-title', go: 'ไปสร้างหัวข้อ' },
+    { done: st.event.name !== DEFAULT_EVENT_NAME, title: 'ตั้งชื่องาน', text: 'ชื่อนี้ขึ้นบนจอใหญ่และหน้าโหวตของทุกคน', now: `ตอนนี้: ${st.event.name}`, tab: 'settings', focus: 'ev-name' },
+    { done: entry.done, title: 'เลือกวิธีเข้าโหวต', text: `เลือกก่อนมีคนโหวต (เปลี่ยนทีหลังต้องล้างผล) แล้ว${entry.text}`, now: entry.now, tab: 'settings', focus: 'mode-box' },
+    { done: ready > 0, title: 'สร้างหัวข้อและเพิ่มผู้เข้าประกวด', text: 'แต่ละหัวข้อต้องมีผู้เข้าประกวดอย่างน้อย 1 คนถึงจะเปิดโหวตได้', now: `ตอนนี้มี ${st.topics.length} หัวข้อ พร้อมเปิด ${ready}`, tab: 'topics', focus: 'nt-title' },
+    { done: rehearsed, title: 'ซ้อมก่อนเริ่มจริง', text: 'เปิดหน้าจอใหญ่ โหวตจากมือถือจริงสัก 2–3 เครื่อง แล้วกด "ล้างผลโหวตทั้งหมด" ในโซนอันตรายของแท็บตั้งค่างาน', now: 'ซ้อมและล้างผลแล้ว', tab: 'settings', focus: 'reset-box' },
   ];
 }
 
 function setupCard() {
-  if (localStorage.getItem(SETUP_HIDDEN_KEY)) return '';
+  try { if (localStorage.getItem(SETUP_HIDDEN_KEY)) return ''; } catch { /* storage blocked: show it */ }
   const steps = setupSteps(A.st);
-  const left = steps.filter((x) => !x.done).length;
+  const done = steps.filter((x) => x.done).length;
+  if (done === steps.length) return '';
+  const next = steps.find((x) => !x.done);
   const item = (x, i) => `<li class="step ${x.done ? 'done' : ''}">
       <span class="step-no" aria-hidden="true">${x.done ? icon('check') : i + 1}</span>
-      <span class="step-body"><b>${x.title}</b><span class="small muted">${x.done ? esc(x.now) : x.text}</span></span>
-      ${x.done ? '<span class="small step-ok">เสร็จแล้ว</span>' : `<button class="btn btn-sm" data-go-tab="${x.tab}" data-focus="${x.focus}">${x.go}${icon('chevronRight')}</button>`}</li>`;
-  return `<section class="card panel setup" aria-label="เริ่มต้นใช้งาน">
-    <div class="row"><h2>${left ? `เริ่มต้นใช้งาน · เหลืออีก ${left} ขั้น` : 'ตั้งค่าครบแล้ว'}</h2><span class="spacer"></span>
-      <button class="btn btn-ghost btn-sm" data-act="hide-setup">ซ่อนรายการนี้</button></div>
-    <ol class="steps">${steps.map(item).join('')}
-      <li class="step"><span class="step-no" aria-hidden="true">4</span>
-        <span class="step-body"><b>ซ้อมก่อนเริ่มจริง</b><span class="small muted">เปิดหน้าจอใหญ่ โหวตจากมือถือจริงสัก 2–3 เครื่อง แล้วกด "ล้างผลโหวตทั้งหมด" ในแท็บตั้งค่างาน</span></span>
-        <button class="btn btn-sm" data-go-tab="settings" data-focus="reset-box">ไปที่ล้างผล${icon('chevronRight')}</button></li>
-    </ol></section>`;
+      <span class="step-body"><b>${x.title}${x.done ? '<span class="sr"> (เสร็จแล้ว)</span>' : ''}</b><span class="small muted">${x.done ? esc(x.now) : x.text}</span></span>
+      ${x.done ? '' : `<button class="btn btn-sm" data-go-tab="${x.tab}" data-focus="${x.focus}">ไป${icon('chevronRight')}</button>`}</li>`;
+  return `<section class="card setup-line" aria-label="เริ่มต้นใช้งาน">
+    <div class="sl-main">
+      <span class="sl-ring" style="--p:${(done / steps.length) * 100}%" aria-hidden="true"><b>${done}/${steps.length}</b></span>
+      <span class="sl-t"><b>${done ? `เตรียมงานแล้ว ${done} จาก ${steps.length} ขั้น` : 'เริ่มต้นใช้งาน · 4 ขั้น'}</b>
+        <span class="small muted">ต่อไป: ${esc(next.title)}</span></span>
+      <button class="btn btn-sm sl-go" data-go-tab="${next.tab}" data-focus="${next.focus}">ไป${icon('chevronRight')}</button>
+    </div>
+    <div class="sl-bar" role="progressbar" aria-label="ความคืบหน้าการเตรียมงาน" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}"><span style="width:${(done / steps.length) * 100}%"></span></div>
+    <details class="sl-all" id="sl-all" ${A.stepsOpen ? 'open' : ''}><summary>ดูทุกขั้น</summary>
+      <ol class="steps">${steps.map(item).join('')}</ol>
+      <div class="row end"><button class="btn btn-ghost btn-sm" data-act="hide-setup">ซ่อนรายการนี้</button></div>
+    </details>
+  </section>`;
 }
 
 const errBanner = (area) => (A.errors[area] ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(A.errors[area])}</span></div>` : '');
@@ -190,14 +302,9 @@ async function act(btn, area, fn, okMsg) {
 
 /* ---------- tab: topics ---------- */
 
-function tabTopics() {
-  const ts = A.st.topics;
-  const list = ts.length ? ts.map((t, i) => topicCard(t, i, ts.length)).join('') : `
-    <div class="card center-state">${icon('trophy')}<h2 style="font-size:var(--fs-18)">ยังไม่มีหัวข้อประกวด</h2>
-      <p class="muted">สร้างหัวข้อแรกด้านบน เช่น “ชุดสวยสุด” แล้วเพิ่มผู้เข้าประกวด จากนั้นกดเปิดโหวต</p></div>`;
-  return `
-    <form class="card panel" data-form="new-topic" novalidate>
-      <h2>สร้างหัวข้อประกวด</h2>
+function newTopicForm(folded) {
+  const form = `<form class="panel" data-form="new-topic" novalidate>
+      ${folded ? '' : '<h2>สร้างหัวข้อประกวด</h2>'}
       ${errBanner('new-topic')}
       <div class="grid-2">
         <div class="field"><label for="nt-title">ชื่อหัวข้อ</label><input id="nt-title" name="title" class="input" maxlength="120" placeholder="เช่น ชุดสวยสุด"></div>
@@ -207,99 +314,110 @@ function tabTopics() {
         <textarea id="nt-remark" name="remark" class="input" rows="2" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้"></textarea>
         <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>
       <div class="row end"><button class="btn btn-primary">${icon('plus')}สร้างหัวข้อ</button></div>
-    </form>
-    ${entriesCard()}
-    ${list}`;
+    </form>`;
+  if (!folded) return `<section class="card" id="new-topic-box">${form}</section>`;
+  return `<details class="card new-topic" id="new-topic-box" ${A.newTopicOpen || A.errors['new-topic'] ? 'open' : ''}>
+    <summary>${icon('plus')}สร้างหัวข้อประกวดใหม่</summary>${form}</details>`;
+}
+
+function tabTopics() {
+  const ts = A.st.topics;
+  if (!ts.length) {
+    return newTopicForm(false) + entriesCard() + `
+      <div class="card center-state">${icon('trophy')}<h2 style="font-size:var(--fs-18)">ยังไม่มีหัวข้อประกวด</h2>
+        <p class="muted">สร้างหัวข้อแรกด้านบน เช่น “ชุดสวยสุด” แล้วเพิ่มผู้เข้าประกวด จากนั้นกดเปิดโหวต</p></div>`;
+  }
+  return entriesCard() + ts.map((t, i) => topicCard(t, i, ts.length)).join('') + newTopicForm(true);
 }
 
 function driveNote(d) {
-  if (!d) return ' · ยังไม่ได้ตั้งค่า Google Drive (GDRIVE_KEY_FILE, GDRIVE_FOLDER_ID): รูปจาก Photo Booth บันทึกลงมือถือแขกอย่างเดียว';
-  if (d.ok) return ` · รูปจาก Photo Booth บันทึกไปโฟลเดอร์ “${esc(d.folderName)}” ใน Google Drive`;
-  if (d.ok === false) return `</p><p class="banner banner-warning">Google Drive ยังใช้ไม่ได้: ${esc(d.error)}`;
-  return ' · กำลังตรวจการเชื่อมต่อ Google Drive…';
+  if (!d) return 'ยังไม่ได้ตั้งค่า Google Drive (GDRIVE_KEY_FILE, GDRIVE_FOLDER_ID): รูปจาก Photo Booth บันทึกลงมือถือแขกอย่างเดียว';
+  if (d.ok) return `รูปจาก Photo Booth และรูปประกวดชุดบันทึกไปโฟลเดอร์ “${esc(d.folderName)}” ใน Google Drive`;
+  if (d.ok === false) return `Google Drive ยังใช้ไม่ได้: ${esc(d.error)}`;
+  return 'กำลังตรวจการเชื่อมต่อ Google Drive…';
 }
 
-/* costume entries guests send from the photo page (/ → ส่งประกวดชุด): nothing is public until approved here */
+/* costume entries guests send from the photo page (/ → ส่งประกวดชุด) */
 const ENTRY_BADGE = { pending: ['badge-draft', 'รอตรวจ'], approved: ['badge-open', 'อนุมัติแล้ว'], rejected: ['badge-closed', 'ไม่อนุมัติ'] };
-const entryThumb = (src) => (src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${photoHtml({ photo: src, number: '?' }, 72)}</a>` : photoHtml({ number: '–' }, 72));
-/* one guest entry: waiting ones get อนุมัติ/ไม่อนุมัติ; a staged change on an approved one shows old → new */
-function entryRow(e, inTopic) {
-  const [cls, label] = ENTRY_BADGE[e.status] || ['badge-closed', e.status];
-  const where = e.status === 'approved'
-    ? (inTopic ? 'อยู่ในหัวข้อนี้แล้ว · ลบได้ที่รายชื่อผู้เข้าประกวดด้านล่าง' : `อยู่ใน ${esc(A.st.topics.find((t) => t.id === e.topicId)?.title || '')}`) : '';
-  const acts = e.status === 'pending'
-    ? `<div class="row"><button class="btn btn-primary btn-sm" data-act="entry-ok" data-id="${e.id}">${icon('check')}อนุมัติ</button>
-        <button class="btn btn-danger btn-sm" data-act="entry-no" data-id="${e.id}">ไม่อนุมัติ</button></div>`
-    : `<span class="muted small">${where}</span>`;
-  // "รอแอดมินอนุมัติ": the guest replaced an approved entry; the old photo stays public until this is approved
+const entryThumb = (src, label) => (src
+  ? `<a class="rv-ph" href="${esc(src)}" target="_blank" rel="noopener" aria-label="เปิดรูป${label ? ' ' + label : ''}">${photoHtml({ photo: src, number: '?' }, 56)}</a>`
+  : `<span class="rv-ph">${photoHtml({ number: '–' }, 56)}</span>`);
+
+/** one row waiting for the admin: a new photo (อนุมัติ) or a change to an approved one (old → new, ใช้รูปใหม่) */
+function reviewRow(e, t) {
   const ch = e.change;
-  const change = ch ? `<div class="entry-change">
-      <p class="small"><b>แขกขอเปลี่ยนรูป</b> <span class="muted">· ตอนนี้ยังขึ้นรูปเดิมอยู่ อนุมัติแล้วรูปใหม่จะแทนที่ คะแนนเดิมยังอยู่</span></p>
-      <div class="ec-pair"><figure>${entryThumb(e.photo)}<figcaption>เดิม</figcaption></figure><span class="ec-arrow" aria-hidden="true">→</span>
-        <figure>${entryThumb(ch.photo)}<figcaption>ใหม่</figcaption></figure>
-        <div class="entry-t"><b>${esc(ch.name)}</b> <span class="muted">· ${esc(ch.dept)}</span><br><span>${esc(ch.concept)}</span></div></div>
-      <div class="row"><button class="btn btn-primary btn-sm" data-act="change-ok" data-id="${e.id}">${icon('check')}อนุมัติการเปลี่ยน</button>
-        <button class="btn btn-danger btn-sm" data-act="change-no" data-id="${e.id}">ไม่อนุมัติ</button></div></div>` : '';
-  return `<li class="entry-row${ch ? ' has-change' : ''}">
-    ${entryThumb(e.photo)}
-    <div class="entry-t"><b>${esc(e.name)}</b> <span class="muted">· ${esc(e.dept)}</span><br><span>${esc(e.concept)}</span><br>
-      <span class="badge ${cls}">${label}</span>${ch ? ' <span class="badge badge-draft">มีรูปใหม่รอตรวจ</span>' : ''}</div>
-    ${acts}
-    ${change}
-  </li>`;
+  const closed = t && t.status === 'closed';
+  const okBtn = (act, label) => `<button class="btn btn-ok" data-act="${act}" data-id="${e.id}" data-topic="${t ? t.id : ''}" ${ch && closed ? 'disabled aria-describedby="rv-why-' + e.id + '"' : ''}>${icon('check')}${label}</button>`;
+  const noBtn = (act) => `<button class="btn btn-danger" data-act="${act}" data-id="${e.id}">${icon('x')}ไม่อนุมัติ</button>`;
+  if (ch) {
+    return `<li class="rv change">
+      <span class="rv-pair">${entryThumb(e.photo, 'เดิม')}<span class="rv-arrow" aria-hidden="true">${icon('chevronRight')}</span>${entryThumb(ch.photo, 'ใหม่')}</span>
+      <span class="rv-t"><span class="rv-tag change">ขอเปลี่ยนรูป</span><b>${esc(ch.name)}</b>
+        <span class="small muted">${esc(ch.dept)}${ch.concept ? ' · ' + esc(ch.concept) : ''}</span>
+        <span class="small muted">${closed ? `<span id="rv-why-${e.id}" class="text-danger">ปิดโหวตแล้ว เปลี่ยนรูปไม่ได้ · เปิดโหวตอีกครั้งก่อน หรือกดไม่อนุมัติ</span>` : 'ตอนนี้ยังขึ้นรูปเดิม · อนุมัติแล้วรูปใหม่แทนที่ คะแนนเดิมยังอยู่'}</span></span>
+      <span class="rv-a">${okBtn('change-ok', 'ใช้รูปใหม่')}${noBtn('change-no')}</span></li>`;
+  }
+  return `<li class="rv">
+    ${entryThumb(e.photo, esc(e.name))}
+    <span class="rv-t"><span class="rv-tag">ส่งใหม่</span><b>${esc(e.name)}</b>
+      <span class="small muted">${esc(e.dept)}${e.concept ? ' · ' + esc(e.concept) : ''}${e.createdAt ? ' · ' + ago(e.createdAt) : ''}</span></span>
+    <span class="rv-a">${okBtn('entry-ok', 'อนุมัติ')}${noBtn('entry-no')}</span></li>`;
+}
+/** an entry already checked: shown folded under "ตรวจแล้ว" */
+function doneRow(e) {
+  const [cls, label] = ENTRY_BADGE[e.status] || ['badge-closed', e.status];
+  return `<li class="rv done">${entryThumb(e.photo, esc(e.name))}
+    <span class="rv-t"><b>${esc(e.name)}</b><span class="small muted">${esc(e.dept)}${e.concept ? ' · ' + esc(e.concept) : ''}</span>
+      <span><span class="badge ${cls}">${label}</span>${e.status === 'approved' ? ' <span class="small muted">ลบได้ที่รายชื่อผู้เข้าประกวด</span>' : ''}</span></span></li>`;
 }
 /** what is waiting for the admin in a topic: new photos to approve and changes to approve */
-const topicWork = (t) => (A.st.entries || []).filter((e) => e.topicId === t.id && (e.status === 'pending' || e.change)).length;
+const topicWaiting = (t) => (A.st.entries || []).filter((e) => e.topicId === t.id && (e.status === 'pending' || e.change));
 
-/* guest photos are set per topic (in each topic card); this card only says where they go, Google Drive, entries
- * from before per-topic photos that still need a topic, and clearing the list after the event */
+/* entries from before per-topic photos that still need a topic; nothing shows when there are none */
 function entriesCard() {
   const st = A.st, es = st.entries || [];
-  const taking = st.topics.filter((t) => t.entries?.open);
   const orphans = es.filter((e) => !st.topics.some((t) => t.id === e.topicId) && (e.status === 'pending'));
+  if (!orphans.length && !A.errors.entries) return '';
   const topicOpts = st.topics.map((t) => `<option value="${t.id}"${t.id === A.entryTopic ? ' selected' : ''}>${esc(t.title)}</option>`).join('');
   return `<section class="card panel" id="entries">
-    <h2>รูปประกวดชุดจากแขก</h2>
-    <p class="hint">${taking.length
-      ? `เปิดรับรูปอยู่ ${taking.length} หัวข้อ: ${taking.map((t) => `<b>${esc(t.title)}</b>`).join(', ')} · แขกกด “ส่งประกวดชุด” ที่หน้าแรก${taking.length > 1 ? ' แล้วเลือกหัวข้อ' : ''}`
-      : 'ยังไม่มีหัวข้อไหนเปิดรับรูป · เปิดรับและเลือกว่ารูปขึ้นทันทีหรือรออนุมัติ ได้ที่ “รับรูปจากแขก” ในการ์ดของแต่ละหัวข้อด้านล่าง'}
-      ${driveNote(st.drive)}</p>
+    <h2>รูปจากแขกที่ยังไม่มีหัวข้อ (${orphans.length})</h2>
     ${errBanner('entries')}
-    ${orphans.length ? `<div class="field"><label for="entry-topic">รูปที่ส่งมาก่อนแยกหัวข้อ (${orphans.length}) · อนุมัติเข้าหัวข้อ</label>
+    ${orphans.length ? `<div class="field"><label for="entry-topic">อนุมัติเข้าหัวข้อ</label>
       ${st.topics.length ? `<select id="entry-topic" class="input">${topicOpts}</select>` : '<p class="hint">สร้างหัวข้อประกวดก่อน จึงจะอนุมัติได้</p>'}</div>
-      <ul class="entry-list">${orphans.map((e) => entryRow(e, false)).join('')}</ul>` : ''}
-    ${es.length ? '<div class="row end"><button class="btn btn-ghost btn-sm" data-act="entries-clear">ล้างรายการรูปจากแขกทั้งหมด</button></div>' : ''}
+      <ul class="rv-list">${orphans.map((e) => reviewRow(e, null)).join('')}</ul>` : ''}
   </section>`;
 }
 
-/* "รับรูปจากแขก" inside one topic card: on/off, what happens to a new photo, and this topic's guest entries */
+/* "รับรูปจากแขก" inside one topic card: an on/off switch, what happens to a new photo, then the photos waiting */
 function intakeSection(t) {
   const en = t.entries || { open: false, mode: 'auto' }, on = !!en.open, auto = en.mode !== 'review';
   const es = (A.st.entries || []).filter((e) => e.topicId === t.id);
   const waiting = es.filter((e) => e.status === 'pending' || e.change);
   const rest = es.filter((e) => !waiting.includes(e));
-  const nApproved = es.filter((e) => e.status === 'approved').length, nRejected = es.filter((e) => e.status === 'rejected').length;
+  const nApproved = rest.filter((e) => e.status === 'approved').length, nRejected = rest.filter((e) => e.status === 'rejected').length;
   const where = t.status === 'open' ? 'ขึ้นหน้าโหวตและ Live Score ทันที' : t.status === 'closed' ? 'หัวข้อนี้ปิดโหวตแล้ว แขกจะยังไม่เห็นจนกว่าจะเปิดโหวตอีกครั้ง'
     : 'แขกจะเห็นเมื่อเปิดโหวตหัวข้อนี้ (หรือช่วงแนะนำตัวบนจอใหญ่)';
-  return `<section class="intake${on ? ' on' : ''}" aria-label="รับรูปจากแขก ${esc(t.title)}">
-    <div class="in-head">
-      <div class="in-title"><h3>${icon('image')}รับรูปจากแขก</h3>
-        <p class="in-state">${on ? '<span class="dot-on"></span>เปิดรับอยู่ · แขกเห็นหัวข้อนี้ในปุ่ม “ส่งประกวดชุด” ที่หน้าแรก'
-          : '<span class="dot-off"></span>ปิดอยู่ · แขกส่งรูปใหม่เข้าหัวข้อนี้ไม่ได้ (คนที่ส่งแล้วยังแก้รูปได้จนกว่าจะปิดโหวต)'}</p></div>
-      <button class="btn ${on ? '' : 'btn-primary'} in-toggle" data-act="in-open" data-id="${t.id}" data-to="${on ? '0' : '1'}" aria-pressed="${on}">${on ? 'ปิดรับรูป' : 'เปิดรับรูป'}</button>
+  return `<section class="intake${on ? ' on' : ''}${waiting.length ? ' has-work' : ''}" aria-labelledby="in-h-${t.id}">
+    <div class="in-row"><span class="in-ic" aria-hidden="true">${icon('image')}</span>
+      <span class="in-t"><b id="in-h-${t.id}">รับรูปจากแขก</b>
+        <span class="small muted">${on ? 'เปิดรับอยู่ · แขกเห็นหัวข้อนี้ในปุ่ม “ส่งประกวดชุด” ที่หน้าแรก'
+          : 'ปิดอยู่ · แขกส่งรูปใหม่เข้าหัวข้อนี้ไม่ได้ (คนที่ส่งแล้วยังแก้รูปได้จนกว่าจะปิดโหวต)'}</span></span>
+      <button type="button" class="switch" role="switch" aria-checked="${on}" aria-labelledby="in-h-${t.id}" data-act="in-open" data-id="${t.id}" data-to="${on ? '0' : '1'}">
+        <span aria-hidden="true">${on ? 'เปิดรับ' : 'ปิดอยู่'}</span><i aria-hidden="true"></i></button>
     </div>
     <div class="in-mode">
       <span class="label" id="in-mode-${t.id}">เมื่อแขกส่งรูป</span>
-      <div class="seg in-seg" role="group" aria-labelledby="in-mode-${t.id}">
-        <button class="btn" data-act="in-mode" data-id="${t.id}" data-mode="auto" aria-pressed="${auto}">ขึ้นทันที</button>
-        <button class="btn" data-act="in-mode" data-id="${t.id}" data-mode="review" aria-pressed="${!auto}">รอแอดมินอนุมัติ</button>
+      <div class="seg2" role="group" aria-labelledby="in-mode-${t.id}">
+        <button type="button" data-act="in-mode" data-id="${t.id}" data-mode="auto" aria-pressed="${auto}">${icon('play')}ขึ้นทันที</button>
+        <button type="button" data-act="in-mode" data-id="${t.id}" data-mode="review" aria-pressed="${!auto}">${icon('eyeOff')}รอแอดมินอนุมัติ</button>
       </div>
-      <p class="hint">${auto ? `รูปเป็นผู้เข้าประกวดในหัวข้อนี้ทันที: ${where} · รูปไม่เหมาะสมลบได้ที่รายชื่อผู้เข้าประกวด`
+      <p class="hint">${auto ? `รูปเป็นผู้เข้าประกวดในหัวข้อนี้ทันที: ${where} · รูปไม่เหมาะสมลบได้ที่เมนู ⋯ ของผู้เข้าประกวด`
         : 'รูปมารอตรวจด้านล่าง กดอนุมัติแล้วจึงเป็นผู้เข้าประกวดในหัวข้อนี้ · รูปที่แขกขอเปลี่ยนก็มารอตรวจที่นี่'}</p>
     </div>
-    ${es.length ? `<p class="in-count"><span>รอตรวจ <b>${waiting.length}</b></span><span>อยู่ในหัวข้อ <b>${nApproved}</b></span>${nRejected ? `<span>ไม่อนุมัติ <b>${nRejected}</b></span>` : ''}</p>` : ''}
-    ${waiting.length ? `<ul class="entry-list">${waiting.map((e) => entryRow(e, true)).join('')}</ul>` : es.length ? '<p class="muted small">ไม่มีรูปรอตรวจ</p>' : '<p class="muted small">ยังไม่มีรูปจากแขกในหัวข้อนี้</p>'}
-    ${rest.length ? `<details class="in-rest"><summary>รูปที่ตรวจแล้ว (${rest.length})</summary><ul class="entry-list">${rest.map((e) => entryRow(e, true)).join('')}</ul></details>` : ''}
+    ${waiting.length ? `<div class="q-head"><b>รอตรวจ ${waiting.length}</b><span class="small muted">อนุมัติแล้วเป็นผู้เข้าประกวดทันที · ไม่อนุมัติแล้วแขกเห็นว่า “ไม่ผ่านการตรวจ”</span></div>
+      <ul class="rv-list">${waiting.map((e) => reviewRow(e, t)).join('')}</ul>` : ''}
+    ${rest.length ? `<details class="in-rest"><summary>ตรวจแล้ว ${rest.length} รูป (อนุมัติ ${nApproved} · ไม่อนุมัติ ${nRejected})</summary>
+      <ul class="rv-list">${rest.map(doneRow).join('')}</ul></details>` : ''}
   </section>`;
 }
 
@@ -307,98 +425,210 @@ function intakeSection(t) {
 function deadlineRow(t) {
   const set = t.closesAt && t.closesAt > serverNow();
   return `<div class="deadline-row">
-    <span class="dl-now">${icon('lock')}${set ? `ปิดอัตโนมัติ ${fmtClock(t.closesAt)} น. · เหลือ <b data-deadline="${t.closesAt}">${fmtLeft(t.closesAt - serverNow())}</b>` : 'ยังไม่ได้ตั้งเวลาปิด'}</span>
+    <span class="dl-now">${icon('clock')}${set ? `ปิดอัตโนมัติ ${fmtClock(t.closesAt)} น. · เหลือ <b data-deadline="${t.closesAt}">${fmtLeft(t.closesAt - serverNow())}</b>` : 'ยังไม่ได้ตั้งเวลาปิดโหวต'}</span>
     <span class="dl-set">${[5, 10, 15, 30].map((m) => `<button class="btn btn-sm" data-act="close-in" data-id="${t.id}" data-min="${m}">ปิดใน ${m} นาที</button>`).join('')}
-      <input class="input dl-time" type="time" data-dl="${t.id}" value="${esc(A.dlDraft?.[t.id] || '')}" aria-label="เวลาปิดโหวต ${esc(t.title)}">
-      <button class="btn btn-sm" data-act="close-at" data-id="${t.id}">ตั้งเวลา</button>
+      <span class="dl-at"><input class="input dl-time" type="time" data-dl="${t.id}" value="${esc(A.dlDraft?.[t.id] || '')}" aria-label="เวลาปิดโหวต ${esc(t.title)}">
+      <button class="btn btn-sm" data-act="close-at" data-id="${t.id}">ตั้งเวลา</button></span>
       ${set ? `<button class="btn btn-ghost btn-sm" data-act="close-clear" data-id="${t.id}">ยกเลิกเวลา</button>` : ''}</span>
   </div>`;
 }
 
+const C_LIMIT = 8; // contestants shown before "ดูทั้งหมด"
 function topicCard(t, i, n) {
   const open = A.openTopics.has(t.id);
+  const waiting = topicWaiting(t).length;
+  const nC = t.contestants.length;
+  const timed = t.status === 'open' && t.closesAt && t.closesAt > serverNow();
+  const badges = [
+    statusBadge(t.status),
+    timed ? `<span class="badge badge-time">${icon('clock')}ปิด ${fmtClock(t.closesAt)} · เหลือ <b data-deadline="${t.closesAt}">${fmtLeft(t.closesAt - serverNow())}</b></span>` : '',
+    t.entries?.open ? `<span class="badge badge-intake"><i class="dot" aria-hidden="true"></i>รับรูปอยู่${waiting ? ` · <b>รอตรวจ ${waiting}</b>` : ''}</span>`
+      : waiting ? `<span class="badge badge-intake">รอตรวจ ${waiting}</span>` : '<span class="badge badge-closed">ไม่รับรูป</span>',
+  ].join('');
+  const meta = nC ? `เลือกได้ ${t.maxVotes} คน · ผู้เข้าประกวด ${nC} · โหวตแล้ว ${nf(t.voters)} คน`
+    : 'ผู้เข้าประกวด 0 · เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต';
   const act1 = t.status === 'open'
-    ? `<button class="btn btn-sm" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวต</button>`
-    : `<button class="btn btn-primary btn-sm" data-act="status" data-id="${t.id}" data-to="open">${t.status === 'closed' ? 'เปิดโหวตอีกครั้ง' : 'เปิดโหวต'}</button>`;
-  return `<section class="card topic-card">
-    <div class="head">
-      <div class="t"><b>${esc(t.title)}</b>
-        <span class="meta">${statusBadge(t.status)}<span>เลือกได้ ${t.maxVotes} คน</span>·<span>ผู้เข้าประกวด ${t.contestants.length}</span>·<span>โหวตแล้ว ${t.voters} คน</span>
-          ${t.entries?.open ? '<span class="badge badge-open in-badge">รับรูปอยู่</span>' : ''}${topicWork(t) ? `<span class="badge badge-draft in-badge">รูปรอตรวจ ${topicWork(t)}</span>` : ''}</span>
+    ? `<button class="btn t-main-btn" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวต</button>`
+    : `<button class="btn btn-primary t-main-btn" data-act="status" data-id="${t.id}" data-to="open" ${nC ? '' : `disabled aria-describedby="t-meta-${t.id}"`}>${t.status === 'closed' ? 'เปิดโหวตอีกครั้ง' : 'เปิดโหวต'}</button>`;
+  const shown = A.showAll.has(t.id) ? t.contestants : t.contestants.slice(0, C_LIMIT);
+  const others = A.st.topics.some((x) => x.id !== t.id && x.contestants.length);
+  return `<section class="card topic-card${open ? ' is-open' : ''}" aria-labelledby="t-h-${t.id}">
+    <div class="t-head">
+      <div class="t-title"><h2 id="t-h-${t.id}">${esc(t.title)}</h2>
+        <span class="meta">${badges}</span>
+        <span class="small muted" id="t-meta-${t.id}">${meta}</span>
         ${t.remark ? `<p class="t-remark" title="หมายเหตุ เห็นเฉพาะแอดมิน">${esc(t.remark)}</p>` : ''}</div>
-      <div class="row">
-        ${act1}
-        <button class="btn btn-sm" data-act="toggle" data-id="${t.id}" aria-expanded="${open}">${icon(open ? 'chevronUp' : 'chevronDown')}${open ? 'ซ่อนรายละเอียด' : 'ผู้เข้าประกวด'}</button>
-      </div>
+      <div class="t-main">${act1}
+        <button class="btn btn-ghost icon-btn" data-act="toggle" data-id="${t.id}" aria-expanded="${open}" aria-controls="t-body-${t.id}" aria-label="${open ? 'ย่อ' : 'ดูรายละเอียด'} ${esc(t.title)}">${icon(open ? 'chevronUp' : 'chevronDown')}</button></div>
     </div>
-    ${t.status === 'open' ? deadlineRow(t) : ''}
-    ${A.errors['t-' + t.id] ? `<div style="padding:0 var(--sp-4) var(--sp-4)">${errBanner('t-' + t.id)}</div>` : ''}
-    ${open ? `<div class="body">
+    ${A.errors['t-' + t.id] ? `<div class="t-err">${errBanner('t-' + t.id)}</div>` : ''}
+    ${open ? `<div class="t-body" id="t-body-${t.id}">
+      ${t.status === 'open' ? deadlineRow(t) : ''}
       ${intakeSection(t)}
-      <h3 class="c-head">ผู้เข้าประกวด (${t.contestants.length})</h3>
-      ${t.contestants.length ? `<ul class="c-list">${t.contestants.map((c) => {
+      <div class="sub-h"><h3>ผู้เข้าประกวด (${nC})</h3>
+        <button class="btn btn-primary btn-sm" data-act="add-c" data-id="${t.id}">${icon('plus')}เพิ่ม</button>
+        ${others ? `<button class="btn btn-sm" data-act="copy-c" data-id="${t.id}">${icon('users')}ดึงจากหัวข้ออื่น</button>` : ''}</div>
+      ${nC ? `<ul class="c-list">${shown.map((c) => {
         const bonus = t.results.find((r) => r.id === c.id)?.bonus || 0;
         return `<li class="c-row">
-        ${photoHtml(c, 48)}<span class="nm"><span class="no">${esc(c.number)}</span>${esc(c.name)}${bonus ? ` <span class="bonus-chip" title="คะแนนพิเศษ">+${bonus.toLocaleString('th-TH')}</span>` : ''}</span>
-        <button class="btn btn-sm bonus-btn" data-act="bonus-c" data-id="${t.id}" data-cid="${c.id}" aria-label="คะแนนพิเศษ ${esc(c.name)}">${icon('gift')}<span class="hide-sm">คะแนนพิเศษ</span></button>
-        <button class="btn btn-ghost btn-sm icon-btn" data-act="edit-c" data-id="${t.id}" data-cid="${c.id}" aria-label="แก้ไข ${esc(c.name)}">${icon('pencil')}</button>
-        <button class="btn btn-ghost btn-sm icon-btn" data-act="del-c" data-id="${t.id}" data-cid="${c.id}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>
+        ${c.photo ? photoHtml(c, 44) : `<span class="c-ph" aria-hidden="true">${icon('users')}</span>`}<span class="nm"><span class="no">${esc(c.number)}</span>${esc(c.name)}${bonus ? ` <span class="bonus-chip" title="คะแนนพิเศษ">+${nf(bonus)}</span>` : ''}</span>
+        <button class="btn btn-sm bonus-btn" data-act="bonus-c" data-id="${t.id}" data-cid="${c.id}" aria-label="คะแนนพิเศษ ${esc(c.name)}">${icon('gift')}<span class="hide-sm" aria-hidden="true">คะแนนพิเศษ</span></button>
+        <button class="btn btn-ghost icon-btn" data-act="c-menu" data-id="${t.id}" data-cid="${c.id}" aria-haspopup="menu" aria-expanded="false" aria-label="ตัวเลือกเพิ่มเติม ${esc(c.name)}">${icon('dots')}</button>
       </li>`;
-      }).join('')}</ul>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต</p>'}
-      <div class="topic-acts">
-        <div class="c-acts">
-          <button class="btn btn-primary btn-sm" data-act="add-c" data-id="${t.id}">${icon('plus')}เพิ่มผู้เข้าประกวด</button>
-          ${A.st.topics.some((x) => x.id !== t.id && x.contestants.length) ? `<button class="btn btn-sm" data-act="copy-c" data-id="${t.id}">${icon('users')}ดึงจากหัวข้ออื่น</button>` : ''}
-        </div>
-        <div class="t-acts"><span class="t-grp">
-          <button class="btn btn-ghost btn-sm icon-btn" data-act="move" data-dir="up" data-id="${t.id}" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อขึ้น">${icon('chevronUp')}</button>
-          <button class="btn btn-ghost btn-sm icon-btn" data-act="move" data-dir="down" data-id="${t.id}" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อลง">${icon('chevronDown')}</button></span>
-          <span class="t-grp t-edit">
-          <button class="btn btn-sm" data-act="edit-t" data-id="${t.id}" aria-label="แก้ไขหัวข้อ ${esc(t.title)}">${icon('pencil')}<span>แก้ไข<span class="hide-sm">หัวข้อ</span></span></button>
-          <button class="btn btn-danger btn-sm" data-act="del-t" data-id="${t.id}" aria-label="ลบหัวข้อ ${esc(t.title)}">${icon('trash')}<span>ลบ<span class="hide-sm">หัวข้อ</span></span></button></span>
-        </div>
+      }).join('')}</ul>
+      ${nC > shown.length ? `<p class="small muted">+ อีก ${nC - shown.length} คน · <button class="linkbtn" data-act="show-all" data-id="${t.id}">ดูทั้งหมด</button></p>` : ''}`
+        : '<p class="muted small">ยังไม่มีผู้เข้าประกวด เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต</p>'}
+      <div class="t-manage"><span class="small muted">จัดการหัวข้อ</span><span class="spacer"></span>
+        <button class="btn btn-ghost icon-btn" data-act="move" data-dir="up" data-id="${t.id}" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อ ${esc(t.title)} ขึ้น">${icon('chevronUp')}</button>
+        <button class="btn btn-ghost icon-btn" data-act="move" data-dir="down" data-id="${t.id}" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อ ${esc(t.title)} ลง">${icon('chevronDown')}</button>
+        <button class="btn btn-sm" data-act="edit-t" data-id="${t.id}" aria-label="แก้ไขหัวข้อ ${esc(t.title)}">${icon('pencil')}แก้ไข</button>
+        <button class="btn btn-danger btn-sm" data-act="del-t" data-id="${t.id}" aria-label="ลบหัวข้อ ${esc(t.title)}">${icon('trash')}ลบหัวข้อ</button>
       </div></div>` : ''}
   </section>`;
 }
 
-/* ---------- tab: screen ---------- */
+/* a small menu under a button (⋯ on a contestant): Esc or a click outside closes it */
+function openMenu(btn, items) {
+  closeMenu();
+  const m = document.createElement('div');
+  m.className = 'cmenu'; m.setAttribute('role', 'menu');
+  m.innerHTML = items.map((x, i) => `<button type="button" role="menuitem" class="${x.danger ? 'is-danger' : ''}" data-i="${i}">${icon(x.icon)}${esc(x.label)}</button>`).join('');
+  const host = btn.closest('.c-row') || btn.parentElement;
+  host.append(m);
+  btn.setAttribute('aria-expanded', 'true');
+  const all = [...m.querySelectorAll('[role=menuitem]')];
+  all[0].focus();
+  const done = (back = true) => { closeMenu(); if (back && btn.isConnected) btn.focus(); };
+  m.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[Number(b.dataset.i)]; done(false); it.run(); });
+  m.addEventListener('keydown', (e) => {
+    const k = all.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); done(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); all[(k + 1) % all.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); all[(k - 1 + all.length) % all.length].focus(); }
+    else if (e.key === 'Tab') done(false);
+  });
+  A.menu = { el: m, btn };
+  setTimeout(() => document.addEventListener('click', outside), 0);
+}
+function outside(e) { if (A.menu && !A.menu.el.contains(e.target)) closeMenu(); }
+function closeMenu() {
+  document.removeEventListener('click', outside);
+  if (!A.menu) return;
+  A.menu.el.remove(); A.menu.btn.setAttribute('aria-expanded', 'false'); A.menu = null;
+  if (A.pending) { A.pending = false; setTimeout(scheduleRender, 0); }
+}
+
+/* ---------- tab: big screen ---------- */
+
+/** a small dark picture of what the big screen shows now */
+function screenPreview(t, s) {
+  const lobby = (note) => `<div class="pv-c">${icon('qr', 'pv-qr')}<b>${esc(A.st.event.name)}</b><span>${note}</span></div>`;
+  let body;
+  if (!t) body = lobby('หน้ารวม · QR สำหรับเข้าโหวต');
+  else if (t.status === 'draft' && s.mode !== 'intro') body = lobby('หัวข้อนี้ยังไม่เปิดโหวต จอจึงแสดงหน้ารวม');
+  else if (s.mode === 'intro') {
+    const n = t.contestants.length, i = Math.min(s.introIndex || 0, n - 1), c = t.contestants[i];
+    body = c ? `<div class="pv-intro">${photoHtml(c, 64)}<span><span class="pv-k">แนะนำตัว · คนที่ ${i + 1}/${n}</span><b>${esc(c.number)} ${esc(c.name)}</b></span></div>` : lobby('ยังไม่มีผู้เข้าประกวด');
+  } else if (s.mode === 'hidden') {
+    body = `<div class="pv-c">${icon('eyeOff', 'pv-qr')}<b>${esc(t.title)}</b><span>ซ่อนคะแนน · โหวตแล้ว ${nf(t.voters)} คน</span></div>`;
+  } else if (s.mode === 'live') {
+    const top = t.results.slice(0, 3), max = Math.max(1, ...t.results.map((r) => r.total));
+    body = `<div class="pv-live"><b>${esc(t.title)}</b>${top.map((r) => `<span class="pv-r"><span class="pv-nm">${esc(r.number)} ${esc(r.name)}</span><span class="pv-bar"><i style="width:${(r.total / max) * 100}%"></i></span><b>${nf(r.total)}</b></span>`).join('')}</div>`;
+  } else {
+    body = `<div class="pv-c">${icon('trophy', 'pv-qr')}<b>${esc(t.title)}</b><span>${s.revealStep ? `ประกาศผล · เปิดถึงอันดับ ${4 - s.revealStep}` : 'ผลโหวตกำลังจะประกาศ…'}</span></div>`;
+  }
+  return `<div class="scr-prev" role="img" aria-label="ภาพจำลองจอใหญ่ตอนนี้: ${esc(screenNow().topic)} · ${esc(screenNow().mode)}"><span class="pv-live-tag"><i class="dot"></i>จอตอนนี้</span>${body}</div>`;
+}
 
 function tabScreen() {
   const s = A.st.screen;
-  const t = A.st.topics.find((x) => x.id === s.topicId);
-  const opts = [{ id: '', title: 'หน้ารวม: QR + ชื่องาน', status: null }, ...A.st.topics];
-  let ctl = '';
-  if (t) {
-    const canReveal = t.status === 'closed';
-    // a draft is only public during the intro; any other mode leaves the big screen on the QR page
-    const draft = t.status === 'draft';
-    ctl = `<div class="card panel">
-      <h2>${esc(t.title)}</h2>
-      <p class="meta muted small">${statusBadge(t.status)} · โหวตแล้ว ${t.voters} คน</p>
-      ${errBanner('screen')}
-      <div class="seg" role="group" aria-label="สิ่งที่จอแสดง">
-        <button class="btn" data-act="mode" data-mode="intro" aria-pressed="${s.mode === 'intro'}" ${t.contestants.length ? '' : 'disabled'}>${icon('users')}แนะนำตัว</button>
-        <button class="btn" data-act="mode" data-mode="hidden" aria-pressed="${!draft && s.mode === 'hidden'}" ${draft ? 'disabled' : ''}>${icon('eyeOff')}ซ่อนคะแนน</button>
-        <button class="btn" data-act="mode" data-mode="live" aria-pressed="${!draft && s.mode === 'live'}" ${draft ? 'disabled' : ''}>${icon('chart')}โชว์คะแนนสด</button>
-        <button class="btn" data-act="mode" data-mode="reveal" aria-pressed="${s.mode === 'reveal'}" ${canReveal ? '' : 'disabled'}>${icon('trophy')}ประกาศผล</button>
+  const t = findT(s.topicId);
+  const opts = `<option value="">หน้ารวม: QR + ชื่องาน</option>` + A.st.topics.map((x) => `<option value="${x.id}" ${s.topicId === x.id ? 'selected' : ''}>${esc(x.title)} · ${STATUS_TH[x.status]}</option>`).join('');
+  return `<section class="card panel scr" aria-label="ควบคุมจอใหญ่">
+      <div class="scr-grid">
+        ${screenPreview(t, s)}
+        <div class="scr-pick">
+          <div class="field"><label for="screen-topic">หัวข้อบนจอ</label><select id="screen-topic" class="input">${opts}</select></div>
+          <div class="row"><a class="btn btn-sm" href="/screen" target="_blank" rel="noopener">${icon('monitor')}เปิดหน้าจอใหญ่</a></div>
+          <p class="hint">เปิดลิงก์นี้บนเครื่องที่ต่อโปรเจกเตอร์ แล้วกด F ให้เต็มจอ ควบคุมจากหน้านี้ได้เลย (ใช้มือถือก็ได้)</p>
+        </div>
       </div>
-      ${s.mode === 'intro' ? introControls(t, s) : ''}
-      ${draft && s.mode !== 'intro' ? `<div class="banner banner-warning">${icon('alert')}<span>หัวข้อนี้ยังไม่เปิดโหวต จอใหญ่จึงแสดงหน้ารวม (QR + ชื่องาน) อยู่ ตอนนี้ใช้ได้แค่ <b>แนะนำตัว</b> ซ่อนคะแนนและโชว์คะแนนสดใช้ได้หลังเปิดโหวต</span></div>
-        <div class="row"><button class="btn btn-primary btn-sm" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวตหัวข้อนี้</button></div>` : ''}
-      ${s.mode !== 'intro' && !draft && !canReveal ? `<div class="row"><p class="hint">ประกาศผลได้หลังปิดโหวต</p>${t.status === 'open' ? `<button class="btn btn-sm" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวตหัวข้อนี้</button>` : ''}</div>` : ''}
-      ${s.mode === 'reveal' ? revealControls(t, s) : ''}
-    </div>`;
-  }
-  return `
-    <div class="card panel">
-      <div class="row"><h2 class="spacer">ให้จอใหญ่แสดง</h2>
-        <a class="btn btn-sm" href="/screen" target="_blank" rel="noopener">${icon('monitor')}เปิดหน้าจอใหญ่</a></div>
-      <p class="hint">เปิดลิงก์ “เปิดหน้าจอใหญ่” บนเครื่องที่ต่อโปรเจกเตอร์ แล้วกด F ให้เต็มจอ ควบคุมจากหน้านี้ได้เลย (ใช้มือถือก็ได้)</p>
-      <div class="radio-list">${opts.map((o) => `<label class="radio-opt"><input type="radio" name="screen-topic" value="${o.id}" ${(s.topicId || '') === o.id ? 'checked' : ''}>
-        <span><b>${esc(o.title)}</b>${o.status ? `<span class="small muted">${statusBadge(o.status)}</span>` : ''}</span></label>`).join('')}</div>
-    </div>
-    ${ctl}
+      ${errBanner('screen')}
+      ${t ? modeSteps(t, s) + modeControls(t, s) : '<p class="hint">เลือกหัวข้อด้านบน แล้วกดขั้นตอนตามลำดับ: แนะนำตัว → ซ่อนคะแนน → คะแนนสด → ประกาศผล</p>'}
+      ${cheerLine()}
+    </section>
     ${cheerCard()}`;
+}
+
+/** the 4 modes as ordered steps; a step that cannot be used yet says why */
+function modeSteps(t, s) {
+  const draft = t.status === 'draft';
+  const steps = [
+    ['intro', 'แนะนำตัว', 'โชว์ทีละคน', t.contestants.length ? '' : 'เพิ่มผู้เข้าประกวดก่อน'],
+    ['hidden', 'ซ่อนคะแนน', 'โหวตได้ ไม่เห็นคะแนน', draft ? 'เปิดโหวตก่อน' : ''],
+    ['live', 'คะแนนสด', 'กราฟขยับตามโหวต', draft ? 'เปิดโหวตก่อน' : ''],
+    ['reveal', 'ประกาศผล', 'เปิดทีละอันดับ', t.status === 'closed' ? '' : 'ปิดโหวตก่อน'],
+  ];
+  return `<ol class="msteps" aria-label="สิ่งที่จอแสดง (เรียงตามลำดับงาน)">${steps.map(([k, label, sub, why], i) => {
+    const on = s.mode === k && !why;
+    return `<li><button type="button" class="mstep${why ? ' is-blocked' : ''}" data-act="mode" data-mode="${k}" aria-pressed="${on}" ${why ? 'disabled' : ''}>
+      <span class="ms-no" aria-hidden="true">${i + 1}</span><span class="ms-t"><b>${label}</b><span class="ms-sub">${why || sub}</span></span></button></li>`;
+  }).join('')}</ol>`;
+}
+
+function modeControls(t, s) {
+  const draft = t.status === 'draft';
+  if (s.mode === 'intro' && t.contestants.length) return introControls(t, s);
+  if (s.mode === 'reveal' && t.status === 'closed') return revealControls(t, s);
+  if (draft) return `<div class="banner banner-warning">${icon('alert')}<span>หัวข้อนี้ยังไม่เปิดโหวต จอใหญ่จึงแสดงหน้ารวม (QR + ชื่องาน) อยู่ ตอนนี้ใช้ได้แค่ <b>แนะนำตัว</b></span></div>
+    <div class="row"><button class="btn btn-primary" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวตหัวข้อนี้</button></div>`;
+  if (t.status === 'open') return `<div class="row"><p class="hint spacer">${statusBadge(t.status)} โหวตแล้ว ${nf(t.voters)} คน · ประกาศผลได้หลังปิดโหวต</p>
+    <button class="btn btn-sm" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวตหัวข้อนี้</button></div>`;
+  return `<p class="hint">${statusBadge(t.status)} โหวตแล้ว ${nf(t.voters)} คน · กด “ประกาศผล” เพื่อเปิดทีละอันดับ</p>`;
+}
+
+function introControls(t, s) {
+  const n = t.contestants.length;
+  const i = Math.min(s.introIndex || 0, n - 1);
+  const nx = t.contestants[i + 1];
+  const last = i === n - 1;
+  const dots = n <= 24 ? `<span class="ic-dots" aria-hidden="true">${t.contestants.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</span>` : '';
+  return `<div class="intro-ctl">
+    <div class="ic-head"><b aria-live="polite">คนที่ ${i + 1} จาก ${n}</b>${dots}</div>
+    <div class="ic-btns">
+      <button class="btn ic-prev" data-act="intro" data-i="${i - 1}" ${i > 0 ? '' : 'disabled'} aria-label="ก่อนหน้า">${icon('chevronLeft')}<span class="hide-sm" aria-hidden="true">ก่อนหน้า</span></button>
+      ${last ? `<p class="ic-done">แนะนำครบแล้ว${t.status === 'draft' ? ' เปิดโหวตได้เลย' : ''}</p>
+        ${t.status === 'draft' ? `<button class="btn btn-primary" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวต</button>` : ''}`
+        : `<button class="btn btn-primary ic-next" data-act="intro" data-i="${i + 1}"><span class="ic-nx">ถัดไป: ${esc(nx.number)} ${esc(nx.name)}</span>${icon('chevronRight')}</button>`}
+    </div></div>`;
+}
+
+function revealControls(t, s) {
+  const step = s.revealStep;
+  const labels = ['เปิดอันดับ 3', 'เปิดอันดับ 2', 'เปิดอันดับ 1'];
+  const top = t.results.filter((r) => r.total > 0);
+  const levels = [...new Set(top.map((r) => r.total))].slice(0, 3);
+  const preview = levels.map((v, i) => `<li><b>อันดับ ${i + 1}</b> · ${top.filter((r) => r.total === v).map((r) => esc(r.number + ' ' + r.name)).join(', ')} (${v} คะแนน)</li>`).join('');
+  return `<div class="intro-ctl">
+    <div class="ic-head"><b aria-live="polite">${step === 0 ? 'จอขึ้น “ผลโหวตกำลังจะประกาศ…”' : step === 3 ? 'เปิดครบทั้ง 3 อันดับแล้ว' : `เปิดถึงอันดับ ${4 - step} แล้ว`}</b>
+      <span class="ic-dots" aria-hidden="true">${[1, 2, 3].map((k) => `<i class="${k <= step ? 'on' : ''}"></i>`).join('')}</span></div>
+    <div class="ic-btns">
+      ${step > 0 ? `<button class="btn ic-prev" data-act="step" data-step="0" aria-label="เริ่มลุ้นใหม่">${icon('refresh')}<span class="hide-sm" aria-hidden="true">เริ่มลุ้นใหม่</span></button>` : ''}
+      ${step < 3 ? `<button class="btn btn-primary ic-next" data-act="step" data-step="${step + 1}"><span class="ic-nx">${labels[step]}</span>${icon('chevronRight')}</button>` : ''}
+    </div>
+    <details><summary class="small muted">ดูผลล่วงหน้า (เฉพาะแอดมิน)</summary>
+      ${preview ? `<ol class="rv-preview">${preview}</ol>` : '<p class="small muted">ยังไม่มีใครได้คะแนน</p>'}
+    </details></div>`;
+}
+
+/* cheers in one line under the controls; the full list and settings fold below */
+function cheerLine() {
+  const c = A.st.cheer, on = A.st.screen.mode === 'intro' && !!findT(A.st.screen.topicId);
+  const last = c.recent.find((r) => !r.hidden);
+  return `<div class="cheer-line">${icon('message')}
+    <span class="cl-t"><b>${on ? 'เชียร์เปิดอยู่' : 'เชียร์ปิดอยู่'}</b> <span class="muted">· ${on ? `${c.recent.length} ข้อความ${last ? ` · ล่าสุด “${esc(last.v)}”` : ''}` : 'เปิดเองเมื่อจออยู่โหมดแนะนำตัว'}</span></span>
+    ${last ? `<button class="btn btn-sm" data-act="cheer-hide" data-id="${last.id}">${icon('eyeOff')}ซ่อนล่าสุด</button>` : ''}
+    <button class="btn btn-ghost btn-sm" data-act="cheer-clear">ล้างจอ</button></div>`;
 }
 
 /* cheers: what phones send to float over the big screen. Messages are not kept: the list below is
@@ -410,135 +640,136 @@ function cheerCard() {
       <span class="small muted">${hm(r.at)}</span><span class="cheer-v">${esc(r.v)}</span>
       <span class="row">${r.hidden ? '<span class="badge badge-draft">ซ่อนแล้ว</span>' : `<button class="btn btn-sm" data-act="cheer-hide" data-id="${r.id}">${icon('eyeOff')}ซ่อน</button>`}
       ${r.muted ? '<span class="badge badge-closed">บล็อกแล้ว</span>' : `<button class="btn btn-sm btn-ghost" data-act="cheer-mute" data-id="${r.id}">บล็อกคนส่ง</button>`}</span></li>`).join('');
-  return `<section class="card panel" id="cheer-box">
-    <h2>เชียร์จากมือถือ</h2>
+  return `<details class="card fold" id="cheer-box" ${A.cheerOpen || A.errors.cheer ? 'open' : ''}>
+    <summary>${icon('message')}<span class="spacer">จัดการเชียร์จากมือถือ</span><span class="small muted">emoji ${c.emoji ? 'เปิด' : 'ปิด'} · ข้อความ ${c.text ? 'เปิด' : 'ปิด'}</span></summary>
+    <div class="panel">
     <p class="hint">ระหว่างจอใหญ่อยู่โหมด <b>แนะนำตัว</b> คนโหวตจะเห็นปุ่ม "เชียร์ขึ้นจอ" กด emoji หรือพิมพ์ข้อความสั้น ๆ ให้ลอยผ่านจอ ขึ้นทันทีโดยไม่แสดงชื่อ ไม่ได้บันทึกเก็บไว้ (รีสตาร์ตเซิร์ฟเวอร์แล้วรายการด้านล่างหายหมด) · โหมดอื่นปุ่มจะหายไปเอง</p>
-    ${A.st.screen.mode === 'intro' ? '<p class="banner banner-info">' + icon('users') + '<span>ตอนนี้เปิดให้เชียร์อยู่</span></p>' : ''}
     ${errBanner('cheer')}
     <div class="seg" role="group" aria-label="เปิดปิดการเชียร์">
       <button class="btn" data-act="cheer-set" data-k="emoji" aria-pressed="${c.emoji}">emoji: ${c.emoji ? 'เปิด' : 'ปิด'}</button>
       <button class="btn" data-act="cheer-set" data-k="text" aria-pressed="${c.text}">ข้อความ: ${c.text ? 'เปิด' : 'ปิด'}</button>
-      <button class="btn" data-act="cheer-clear">${icon('x')}ล้างจอ</button>
     </div>
     <h3 class="small">ข้อความล่าสุด</h3>
     ${rows ? `<ul class="cheer-list">${rows}</ul>` : '<p class="small muted">ยังไม่มีข้อความ</p>'}
     ${c.muted ? `<div class="row"><p class="hint spacer">บล็อกไว้ ${c.muted} คน ข้อความของคนที่ถูกบล็อกไม่ขึ้นจอ (เจ้าตัวไม่รู้)</p><button class="btn btn-sm" data-act="cheer-unmute">ปลดบล็อกทั้งหมด</button></div>` : ''}
-    <details id="cheer-words-box" ${A.cheerWordsOpen ? 'open' : ''}><summary class="small muted" style="cursor:pointer">คำที่ไม่ให้ขึ้นจอ</summary>
-      <div class="field" style="margin-top:var(--sp-2)"><label for="cheer-words">เพิ่มคำเอง (คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่)</label>
-        <textarea id="cheer-words" class="input" rows="3">${esc(c.words)}</textarea>
-        <p class="hint">มีคำหยาบพื้นฐานกันไว้ให้แล้ว และลิงก์ส่งขึ้นจอไม่ได้ ใส่ชื่อเล่นหรือคำที่ไม่อยากให้ขึ้นเพิ่มได้</p></div>
-      <button class="btn btn-sm" data-act="cheer-words">บันทึกคำ</button>
-    </details>
-  </section>`;
-}
-
-function introControls(t, s) {
-  const n = t.contestants.length;
-  const i = Math.min(s.introIndex || 0, n - 1);
-  const c = t.contestants[i];
-  const nx = t.contestants[i + 1];
-  const last = i === n - 1;
-  return `<div class="banner banner-info">${icon('users')}<span>จอแสดงคนที่ ${i + 1} จาก ${n}: <b>${esc(c.number)} ${esc(c.name)}</b></span></div>
-    <div class="row">
-      <button class="btn" data-act="intro" data-i="${i - 1}" ${i > 0 ? '' : 'disabled'}>${icon('chevronLeft')}ก่อนหน้า</button>
-      ${last ? '' : `<button class="btn btn-primary spacer" data-act="intro" data-i="${i + 1}">ถัดไป: ${esc(nx.number)} ${esc(nx.name)}${icon('chevronRight')}</button>`}
+    <div class="field"><label for="cheer-words">คำที่ไม่ให้ขึ้นจอ (คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่)</label>
+      <textarea id="cheer-words" class="input" rows="3">${esc(c.words)}</textarea>
+      <p class="hint">มีคำหยาบพื้นฐานกันไว้ให้แล้ว และลิงก์ส่งขึ้นจอไม่ได้ ใส่ชื่อเล่นหรือคำที่ไม่อยากให้ขึ้นเพิ่มได้</p></div>
+    <div class="row end"><button class="btn btn-sm" data-act="cheer-words">บันทึกคำ</button></div>
     </div>
-    ${last ? `<div class="row"><p class="hint">แนะนำครบแล้ว${t.status === 'draft' ? ' เปิดโหวตได้เลย' : ''}</p>
-      ${t.status === 'draft' ? `<button class="btn btn-primary btn-sm" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวต</button>` : ''}</div>` : ''}`;
-}
-
-function revealControls(t, s) {
-  const step = s.revealStep;
-  const labels = ['เปิดอันดับ 3', 'เปิดอันดับ 2', 'เปิดอันดับ 1'];
-  const top = t.results.filter((r) => r.total > 0);
-  const levels = [...new Set(top.map((r) => r.total))].slice(0, 3);
-  const preview = levels.map((v, i) => `<li><b>อันดับ ${i + 1}</b> · ${top.filter((r) => r.total === v).map((r) => esc(r.number + ' ' + r.name)).join(', ')} (${v} คะแนน)</li>`).join('');
-  return `<div class="banner banner-info">${icon('trophy')}<span>${step === 0 ? 'จอขึ้น “ผลโหวตกำลังจะประกาศ…” กดปุ่มด้านล่างทีละขั้นเพื่อเปิดอันดับ' : step === 3 ? 'เปิดครบทั้ง 3 อันดับแล้ว' : `เปิดถึงอันดับ ${4 - step} แล้ว`}</span></div>
-    <div class="row">
-      ${step < 3 ? `<button class="btn btn-primary" data-act="step" data-step="${step + 1}">${labels[step]}</button>` : ''}
-      ${step > 0 ? `<button class="btn" data-act="step" data-step="0">${icon('refresh')}เริ่มลุ้นใหม่</button>` : ''}
-    </div>
-    <details><summary class="small muted" style="cursor:pointer">ดูผลล่วงหน้า (เฉพาะแอดมิน)</summary>
-      ${preview ? `<ol style="list-style:none;padding:0;margin:var(--sp-2) 0 0;display:grid;gap:var(--sp-1)">${preview}</ol>` : '<p class="small muted">ยังไม่มีใครได้คะแนน</p>'}
-    </details>`;
+  </details>`;
 }
 
 /* ---------- tab: results ---------- */
 
+/** who may vote: cards + desk + email in code mode, the list in name mode; open mode has no number */
+function eligibleCount(st) {
+  if (st.event.accessMode === 'code') return st.codes.total + (st.desk?.codes || 0) + (st.mail.total || 0);
+  if (st.event.accessMode === 'name') return st.roster.count;
+  return 0;
+}
+
 function tabResults() {
   const ts = A.st.topics;
-  const head = `<div class="card panel"><div class="row"><h2 class="spacer">ผลโหวต</h2>
-    <a class="btn btn-primary btn-sm" href="/api/admin/results.csv" download>${icon('download')}ดาวน์โหลด CSV</a></div>
-    <p class="hint">อัปเดตสดทุกครั้งที่มีคนโหวต · ไฟล์ CSV เปิดใน Excel ได้ภาษาไทยไม่เพี้ยน</p>
-    ${A.st.event.accessMode === 'open' ? `<div class="banner banner-warning">${icon('alert')}<span>${OPEN_WARNING}</span></div>` : ''}</div>`;
-  if (!ts.length) return head + `<div class="card center-state">${icon('chart')}<p class="muted">ยังไม่มีหัวข้อประกวด สร้างได้ที่แท็บ “หัวข้อประกวด”</p></div>`;
-  return head + ts.map((t) => {
-    const max = Math.max(1, ...t.results.map((r) => r.total));
-    const anyBonus = t.results.some((r) => r.bonus > 0);
-    const n = (v) => v.toLocaleString('th-TH');
-    return `<section class="card panel">
-      <div class="row"><h3 class="spacer">${esc(t.title)}</h3>${statusBadge(t.status)}<span class="small muted">โหวตแล้ว ${t.voters} คน</span></div>
-      ${t.results.length ? `<table class="results"><thead><tr><th class="num">อันดับ</th><th>ผู้เข้าประกวด</th>${anyBonus ? '<th class="num hide-sm">โหวต</th><th class="num hide-sm">พิเศษ</th><th class="num">รวม</th>' : '<th class="num">คะแนน</th>'}<th style="width:30%"><span class="sr">สัดส่วน</span></th></tr></thead><tbody>
-        ${t.results.map((r) => `<tr><td class="num">${r.total ? r.rank : '–'}</td><td><b>${esc(r.number)}</b> ${esc(r.name)}${anyBonus && r.bonus ? `<span class="small muted only-sm"> · โหวต ${n(r.votes)} + พิเศษ ${n(r.bonus)}</span>` : ''}</td>
-          ${anyBonus ? `<td class="num hide-sm">${n(r.votes)}</td><td class="num hide-sm">${r.bonus ? '+' + n(r.bonus) : '–'}</td>` : ''}<td class="num"><b>${n(r.total)}</b></td>
-          <td><div class="rbar"><span style="width:${(r.total / max) * 100}%"></span></div></td></tr>`).join('')}
-      </tbody></table>${anyBonus ? '<p class="hint">อันดับคิดจากคะแนนรวม = คะแนนโหวต + คะแนนพิเศษ</p>' : ''}` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด</p>'}
-    </section>`;
+  if (!ts.length) return `<div class="card center-state">${icon('chart')}<p class="muted">ยังไม่มีหัวข้อประกวด สร้างได้ที่แท็บ “หัวข้อประกวด”</p></div>`;
+  if (!findT(A.resTopic)) A.resTopic = (findT(A.st.screen.topicId) || ts.find((t) => t.status === 'open') || ts[0]).id;
+  const t = findT(A.resTopic);
+  const head = `<section class="card panel"><div class="row"><h2 class="spacer">ผลโหวต</h2>
+      <a class="btn btn-primary btn-sm" href="/api/admin/results.csv" download>${icon('download')}CSV ทุกหัวข้อ</a></div>
+    <div class="chips" role="group" aria-label="เลือกหัวข้อ">${ts.map((x) => `<button class="chip" data-act="res-topic" data-id="${x.id}" aria-pressed="${x.id === t.id}">${esc(x.title)}</button>`).join('')}</div>
+    ${A.st.event.accessMode === 'open' ? `<div class="banner banner-warning">${icon('alert')}<span>${OPEN_WARNING}</span></div>` : ''}</section>`;
+  const max = Math.max(1, ...t.results.map((r) => r.total));
+  const anyBonus = t.results.some((r) => r.bonus > 0);
+  const all = eligibleCount(A.st);
+  const pct = all ? Math.min(100, Math.round((t.voters / all) * 100)) : 0;
+  const turnout = all
+    ? `<div class="turnout"><span>โหวตแล้ว <b>${nf(t.voters)}</b> จาก ${nf(all)} คน</span>
+        <span class="to-bar" role="progressbar" aria-label="สัดส่วนคนที่โหวตแล้ว" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span><b class="to-pct">${pct}%</b></div>`
+    : `<p class="turnout"><span>โหวตแล้ว <b>${nf(t.voters)}</b> คน</span></p>`;
+  const rows = t.results.map((r) => {
+    const top = r.total > 0 && r.rank <= 3 ? ` top top${r.rank}` : '';
+    return `<li class="rk${top}">
+      <span class="rk-no">${r.total ? r.rank : '–'}<span class="sr">${r.total ? ' (อันดับ)' : ' ยังไม่มีคะแนน'}</span></span>
+      ${r.photo ? photoHtml(r, 40) : `<span class="c-ph" aria-hidden="true">${icon('users')}</span>`}
+      <span class="rk-main"><span class="rk-nm"><b class="no">${esc(r.number)}</b> ${esc(r.name)}</span>
+        <span class="rbar" aria-hidden="true"><span style="width:${(r.total / max) * 100}%"></span></span></span>
+      <span class="rk-sc"><b>${nf(r.total)}</b><span class="small muted">${r.bonus ? `${nf(r.votes)} + พิเศษ ${nf(r.bonus)}` : 'โหวต'}</span></span></li>`;
   }).join('');
+  return head + `<section class="card panel" aria-labelledby="res-h">
+    <div class="row"><h2 class="spacer" id="res-h">${esc(t.title)}</h2>${statusBadge(t.status)}</div>
+    ${turnout}
+    ${t.results.length ? `<ol class="rk-list">${rows}</ol>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด</p>'}
+    <p class="hint">อัปเดตสดทุกครั้งที่มีคนโหวต${anyBonus ? ' · อันดับคิดจากคะแนนรวม = โหวต + คะแนนพิเศษ' : ''} · ผลนี้เห็นเฉพาะแอดมิน · ไฟล์ CSV เปิดใน Excel ได้ภาษาไทยไม่เพี้ยน</p>
+  </section>`;
 }
 
 /* ---------- tab: settings ---------- */
+// Rows grouped "ก่อนงาน" / "ระหว่างงาน": each shows its current value and a badge and opens in place.
+// Destructive actions sit together in the red "โซนอันตราย" at the bottom.
+
+const SB = {
+  ready: '<span class="badge badge-open">พร้อม</span>',
+  need: '<span class="badge badge-draft">ต้องตั้ง</span>',
+  lock: () => `<span class="badge badge-closed">${icon('lock')}ล็อก</span>`,
+  opt: '<span class="badge badge-closed">ไม่บังคับ</span>',
+  fail: (n) => `<span class="badge badge-failed">ไม่สำเร็จ ${nf(n)}</span>`,
+};
+/** one settings row: summary line with the current value and a badge; the body opens in place */
+function srow(id, ic, title, value, badge, body, area) {
+  const open = A.setOpen.has(id) || (area && A.errors[area]);
+  return `<details class="srow" id="${id}" data-srow ${open ? 'open' : ''}>
+    <summary><span class="sr-ic" aria-hidden="true">${icon(ic)}</span><span class="sr-t"><b>${title}</b><span class="sr-v">${value}</span></span>
+      ${badge || ''}<span class="sr-chev" aria-hidden="true">${icon('chevronDown')}</span></summary>
+    <div class="sr-body">${body}</div></details>`;
+}
 
 function tabSettings() {
   const st = A.st;
   const locked = st.ballotCount > 0;
-  const codeBox = st.event.accessMode === 'code' ? `
-    <section class="card panel">
-      <h2>รหัสโหวต</h2>
-      ${errBanner('codes')}
-      <div class="row" style="gap:var(--sp-6)">
-        <div><p class="small muted">รหัสทั้งหมด</p><p class="stat">${st.codes.total.toLocaleString('th-TH')}</p></div>
-        <div><p class="small muted">ใช้เข้าโหวตแล้ว</p><p class="stat">${st.codes.used.toLocaleString('th-TH')}</p></div>
-      </div>
-      <form class="row" data-form="codes" novalidate style="align-items:end">
-        <div class="field" style="width:180px"><label for="code-n">${st.codes.total ? 'สร้างเพิ่ม (ใบ)' : 'จำนวนรหัส (ใบ)'}</label>
-          <input id="code-n" name="count" class="input" type="number" min="1" max="2000" value="${st.codes.total ? 10 : 220}" inputmode="numeric"></div>
-        <button class="btn btn-primary">${icon('plus')}สร้างรหัส</button>
-      </form>
-      <p class="hint">แนะนำให้สร้างเผื่อจำนวนคนสัก 10% · รหัสแต่ละใบโหวตได้ตามจำนวนที่แต่ละหัวข้อกำหนด${st.mail.total ? ' · รหัสที่ส่งทางอีเมลไม่นับรวมที่นี่และไม่ถูกพิมพ์เป็นบัตร' : ''}</p>
-      <div class="row">
-        ${st.codes.total ? `<a class="btn" href="/print" target="_blank" rel="noopener">${icon('printer')}พิมพ์บัตรรหัส</a>` : `<button class="btn" disabled>${icon('printer')}พิมพ์บัตรรหัส</button>`}
-        ${st.codes.total || st.desk?.codes || st.desk?.handed ? `<button class="btn btn-danger" data-act="del-codes">${icon('trash')}ลบรหัสทั้งหมด</button>` : ''}
-      </div>
-    </section>
-    ${peopleCard(st)}
-    <section class="card panel" id="desk-box">
-      <h2>จุดลงทะเบียนหน้างาน <span class="muted small">(ไม่บังคับ)</span></h2>
-      <p class="hint">แทนการแจกบัตรกระดาษหรือส่งอีเมล: เปิดหน้านี้บนแท็บเล็ตหรือโน้ตบุ๊กที่โต๊ะลงทะเบียน (ไม่ใช่จอใหญ่) จอแสดง QR สำหรับรับบัตร แขกสแกนแล้วกด "รับบัตร" บนมือถือ จะได้บัตรโหวตพร้อมปุ่มบันทึกเป็นรูป QR บนจอเปลี่ยนเองหลังมีคนรับ และทุกนาทีถ้าไม่มีใครรับ · จอไม่แสดงรหัสโหวต · คนที่สแกนไม่ได้ให้ใช้บัตรกระดาษสำรอง</p>
-      <div class="row"><a class="btn" href="/checkin" target="_blank" rel="noopener">${icon('monitor')}เปิดหน้าจุดลงทะเบียน</a>
-        <span class="small muted">รับบัตรที่จุดลงทะเบียนแล้ว ${(st.desk?.handed || 0).toLocaleString('th-TH')} คน</span></div>
-    </section>
-    ${mailBox(st)}` : '';
-  if (st.event.accessMode === 'name' && A.rosterText === undefined) loadRoster();
-  const rosterValue = A.rosterDraft ?? A.rosterText;
-  const rosterBox = st.event.accessMode === 'name' ? `
-    <section class="card panel">
-      <h2>รายชื่อพนักงานที่โหวตได้</h2>
-      ${errBanner('roster')}
-      ${st.roster.count ? '' : `<div class="banner banner-error">${icon('alert')}<span>ยังไม่มีรายชื่อ ตอนนี้ยังไม่มีใครเข้าโหวตได้ ใส่รายชื่อด้านล่างแล้วกดบันทึก</span></div>`}
-      <div class="banner banner-warning">${icon('alert')}<span>${NAME_WARNING}</span></div>
-      ${st.roster.unlistedWithVotes ? `<div class="banner banner-warning">${icon('alert')}<div><span>มี ${st.roster.unlistedWithVotes.toLocaleString('th-TH')} คนที่โหวตไปแล้วแต่ไม่อยู่ในรายชื่อตอนนี้ (เข้ามาก่อนมีรายชื่อ หรือถูกเอาชื่อออก) คะแนนของเขายังนับอยู่</span><br>
-        <button class="btn btn-danger btn-sm" data-act="purge-unlisted">${icon('trash')}ลบโหวตของคนกลุ่มนี้</button></div></div>` : ''}
-      <form data-form="roster" novalidate>
-        <div class="field"><label for="roster">รายชื่อ บรรทัดละคน · บันทึกไว้ ${st.roster.count.toLocaleString('th-TH')} คน</label>
-          <textarea id="roster" name="text" class="input" rows="10" ${rosterValue === undefined ? 'disabled' : ''} placeholder="E001, สมชาย ใจดี&#10;E002, สมหญิง รักงาน&#10;หรือใส่แค่ชื่อ-นามสกุล">${rosterValue === undefined ? 'กำลังโหลด…' : esc(rosterValue)}</textarea>
-          <p class="hint">วางจาก Excel สองคอลัมน์ (รหัสพนักงาน, ชื่อ-นามสกุล) ได้เลย หรือใส่แค่ชื่อก็ได้ · คนโหวตพิมพ์รหัสหรือชื่อก็ได้ เว้นวรรคหรือตัวพิมพ์เล็ก/ใหญ่ต่างกันถือเป็นคนเดียวกัน · ถ้ามีชื่อซ้ำกันต้องใส่รหัสพนักงานแยก</p></div>
-        <div class="row end"><button class="btn btn-primary" ${rosterValue === undefined ? 'disabled' : ''}>บันทึกรายชื่อ</button></div>
-      </form>
-    </section>` : '';
-  return `
-    <form class="card panel" data-form="event" novalidate>
-      <h2>ข้อมูลงาน</h2>
+  const mode = st.event.accessMode;
+  if (mode === 'code' && (!A.mail || A.mail.rev !== st.mail.rev)) loadMail();
+  if (mode === 'name' && A.rosterText === undefined) loadRoster();
+  const m = st.mail;
+  const ds = st.event.departments || [];
+  const bt = st.bonusTypes || [];
+  const d = st.drive;
+  const before = [
+    srow('set-event', 'pencil', 'ข้อมูลงาน', `${esc(st.event.name)} · QR พาไป ${esc(st.voteUrl)}`,
+      st.event.name === DEFAULT_EVENT_NAME ? SB.need : SB.ready, eventBody(st), 'event'),
+    srow('mode-box', 'key', 'วิธีเข้าโหวต', `${MODE_TEXT[mode][0]}${locked ? ` · ล็อกแล้วเพราะมีโหวต ${nf(st.ballotCount)} รายการ` : ''}`,
+      locked ? SB.lock() : SB.ready, modeBody(st, locked), 'mode'),
+    mode === 'code' ? srow('set-codes', 'qr', 'รหัสโหวตและบัตร', `${nf(st.codes.total)} ใบ · เข้าโหวตแล้ว ${nf(st.codes.used)}`,
+      st.codes.total + (m.total || 0) + (st.desk?.handed || 0) ? SB.ready : SB.need, codesBody(st), 'codes') : '',
+    mode === 'code' ? srow('mail-box', 'mail', 'ส่งรหัสทางอีเมล', !m.configured && !m.total ? 'ยังไม่ได้ตั้งค่า · ไม่ต้องใช้ถ้าแจกบัตร' : `${nf(m.total)} อีเมล · ส่งแล้ว ${nf(m.sent)}${m.pending ? ` · ยังไม่ส่ง ${nf(m.pending)}` : ''}${m.failed ? ` · ไม่สำเร็จ ${nf(m.failed)}` : ''}`,
+      m.failed ? SB.fail(m.failed) : m.total ? (m.pending ? '<span class="badge badge-draft">รอส่ง</span>' : SB.ready) : SB.opt, mailBody(st), 'mail') : '',
+    mode === 'code' ? srow('desk-box', 'monitor', 'จุดลงทะเบียนหน้างาน', `รับบัตรที่จุดลงทะเบียนแล้ว ${nf(st.desk?.handed)} คน`, SB.opt, deskBody(st)) : '',
+    mode === 'name' ? srow('set-roster', 'users', 'รายชื่อพนักงานที่โหวตได้', `${nf(st.roster.count)} คน${st.roster.unlistedWithVotes ? ` · ไม่อยู่ในรายชื่อแต่โหวตแล้ว ${nf(st.roster.unlistedWithVotes)}` : ''}`,
+      st.roster.count ? SB.ready : SB.need, rosterBody(st), 'roster') : '',
+    srow('dept-box', 'users', 'แผนกสำหรับส่งประกวดชุด', ds.length ? esc(ds.slice(0, 4).join(' · ')) + (ds.length > 4 ? ` · +${ds.length - 4}` : '') : 'ยังไม่มีแผนก · แขกพิมพ์เอง',
+      ds.length ? SB.ready : SB.opt, deptBody(), 'dept'),
+  ];
+  const during = [
+    srow('bonus-box', 'gift', 'ประเภทคะแนนพิเศษ', bt.length ? bt.map((x) => `${esc(x.name)} ${nf(x.points)}`).join(' · ') : 'ยังไม่มีประเภท',
+      bt.length ? SB.ready : SB.opt, bonusBody(), 'bonus-types'),
+    mode === 'code' ? srow('people-box', 'users', 'ผู้เข้าร่วม', `เข้าด้วยรหัสแล้ว ${nf(st.participants?.joined)} · กรอกชื่อและแผนกแล้ว ${nf(st.participants?.filled)}`, '', peopleBody(st), 'people') : '',
+    srow('drive-box', 'cloud', 'Google Drive', !d ? 'ยังไม่ได้ตั้งค่า · รูป Photo Booth อยู่บนมือถือแขก' : d.ok ? `โฟลเดอร์ “${esc(d.folderName)}”` : d.ok === false ? 'ใช้ไม่ได้ ดูรายละเอียด' : 'กำลังตรวจ…',
+      !d ? SB.opt : d.ok ? SB.ready : d.ok === false ? '<span class="badge badge-failed">ใช้ไม่ได้</span>' : '', `<p class="hint">${driveNote(d)}</p>`),
+  ];
+  return `<div class="set-wrap">
+    <nav class="set-nav" aria-label="ส่วนของการตั้งค่า">
+      <button type="button" data-act="scroll-to" data-to="grp-before">ก่อนงาน</button>
+      <button type="button" data-act="scroll-to" data-to="grp-during">ระหว่างงาน</button>
+      <button type="button" class="dz" data-act="scroll-to" data-to="reset-box">${icon('alert')}โซนอันตราย</button>
+    </nav>
+    <div class="set-main">
+      <section class="sgroup" id="grp-before" aria-labelledby="grp-before-h"><h2 id="grp-before-h">ก่อนงาน</h2>${before.join('')}</section>
+      <section class="sgroup" id="grp-during" aria-labelledby="grp-during-h"><h2 id="grp-during-h">ระหว่างงาน</h2>${during.join('')}</section>
+      ${dangerZone(st)}
+    </div></div>`;
+}
+
+function eventBody(st) {
+  return `<form class="sr-form" data-form="event" novalidate>
       ${errBanner('event')}
       <div class="field"><label for="ev-name">ชื่องาน</label><input id="ev-name" name="name" class="input" maxlength="120" value="${esc(st.event.name)}" ${st.event.name === DEFAULT_EVENT_NAME ? 'aria-describedby="ev-name-hint"' : ''}>
         ${st.event.name === DEFAULT_EVENT_NAME ? '<p class="hint" id="ev-name-hint">ยังเป็นชื่อที่ระบบตั้งไว้ให้ เปลี่ยนเป็นชื่องานจริงก่อนเปิดจอใหญ่</p>' : ''}</div>
@@ -547,56 +778,117 @@ function tabSettings() {
         <p class="hint">เว้นว่าง = ใช้ที่อยู่ของเครื่องนี้ในวง Wi-Fi (${esc(st.lanUrl)}) มือถือต้องต่อ Wi-Fi วงเดียวกัน · ถ้าเอาขึ้นเว็บแล้วให้ใส่โดเมนจริง เช่น https://vote.example.com</p></div>
       <dl class="kv"><dt>QR ตอนนี้พาไป</dt><dd><b>${esc(st.voteUrl)}</b></dd></dl>
       <div class="row end"><button class="btn btn-primary">บันทึกข้อมูลงาน</button></div>
-    </form>
+    </form>`;
+}
 
-    ${deptCard()}
-
-    ${bonusTypesCard()}
-
-    <section class="card panel" id="mode-box">
-      <h2>วิธีเข้าโหวต</h2>
-      ${errBanner('mode')}
-      ${locked ? `<div class="banner banner-warning">${icon('lock')}<span>มีโหวตแล้ว ${st.ballotCount.toLocaleString('th-TH')} รายการ จึงเปลี่ยนวิธีเข้าไม่ได้ ถ้าจะเปลี่ยนต้องล้างผลโหวตทั้งหมดก่อน (ด้านล่าง)</span></div>` : ''}
-      <div class="radio-list">${Object.entries(MODE_TEXT).map(([k, [title, desc]]) => `
+function modeBody(st, locked) {
+  return `${errBanner('mode')}
+      ${locked ? `<div class="banner banner-warning">${icon('lock')}<span>มีโหวตแล้ว ${nf(st.ballotCount)} รายการ จึงเปลี่ยนวิธีเข้าไม่ได้ ถ้าจะเปลี่ยนต้องล้างผลโหวตทั้งหมดก่อน (โซนอันตรายด้านล่าง)</span></div>` : ''}
+      <div class="radio-list" role="radiogroup" aria-label="วิธีเข้าโหวต">${Object.entries(MODE_TEXT).map(([k, [title, desc]]) => `
         <label class="radio-opt"><input type="radio" name="accessMode" value="${k}" ${st.event.accessMode === k ? 'checked' : ''} ${locked ? 'disabled' : ''}>
           <span><b>${title}</b><span class="small muted">${desc}</span></span></label>`).join('')}</div>
-      ${st.event.accessMode === 'open' ? `<div class="banner banner-warning">${icon('alert')}<span>${OPEN_WARNING}</span></div>` : ''}
-    </section>
+      ${st.event.accessMode === 'open' ? `<div class="banner banner-warning">${icon('alert')}<span>${OPEN_WARNING}</span></div>` : ''}`;
+}
 
-    ${codeBox}
-    ${rosterBox}
+function codesBody(st) {
+  return `${errBanner('codes')}
+      <div class="row stats">
+        <div><p class="small muted">รหัสทั้งหมด</p><p class="stat">${nf(st.codes.total)}</p></div>
+        <div><p class="small muted">ใช้เข้าโหวตแล้ว</p><p class="stat">${nf(st.codes.used)}</p></div>
+      </div>
+      <form class="row codes-form" data-form="codes" novalidate>
+        <div class="field"><label for="code-n">${st.codes.total ? 'สร้างเพิ่ม (ใบ)' : 'จำนวนรหัส (ใบ)'}</label>
+          <input id="code-n" name="count" class="input" type="number" min="1" max="2000" value="${st.codes.total ? 10 : 220}" inputmode="numeric"></div>
+        <button class="btn btn-primary">${icon('plus')}สร้างรหัส</button>
+      </form>
+      <p class="hint">แนะนำให้สร้างเผื่อจำนวนคนสัก 10% · รหัสแต่ละใบโหวตได้ตามจำนวนที่แต่ละหัวข้อกำหนด${st.mail.total ? ' · รหัสที่ส่งทางอีเมลไม่นับรวมที่นี่และไม่ถูกพิมพ์เป็นบัตร' : ''} · ลบรหัสทั้งหมดได้ที่โซนอันตรายด้านล่าง</p>
+      <div class="row">
+        ${st.codes.total ? `<a class="btn" href="/print" target="_blank" rel="noopener">${icon('printer')}พิมพ์บัตรรหัส</a>` : `<button class="btn" disabled>${icon('printer')}พิมพ์บัตรรหัส</button>`}
+      </div>`;
+}
 
-    <section class="card panel" id="reset-box">
-      <h2>ล้างผลโหวต</h2>
-      ${errBanner('reset')}
-      <p class="small muted">ลบโหวตทุกหัวข้อและรายชื่อคนที่เข้าโหวต (หัวข้อ ผู้เข้าประกวด และรหัสโหวตยังอยู่) ใช้ตอนซ้อมเสร็จแล้วจะเริ่มงานจริง ย้อนกลับไม่ได้ — ดาวน์โหลด CSV เก็บไว้ก่อน</p>
-      <div class="row"><button class="btn btn-danger" data-act="reset">${icon('trash')}ล้างผลโหวตทั้งหมด</button></div>
-    </section>`;
+function deskBody(st) {
+  return `<p class="hint">แทนการแจกบัตรกระดาษหรือส่งอีเมล: เปิดหน้านี้บนแท็บเล็ตหรือโน้ตบุ๊กที่โต๊ะลงทะเบียน (ไม่ใช่จอใหญ่) จอแสดง QR สำหรับรับบัตร แขกสแกนแล้วกด "รับบัตร" บนมือถือ จะได้บัตรโหวตพร้อมปุ่มบันทึกเป็นรูป QR บนจอเปลี่ยนเองหลังมีคนรับ และทุกนาทีถ้าไม่มีใครรับ · จอไม่แสดงรหัสโหวต · คนที่สแกนไม่ได้ให้ใช้บัตรกระดาษสำรอง</p>
+      <div class="row"><a class="btn" href="/checkin" target="_blank" rel="noopener">${icon('monitor')}เปิดหน้าจุดลงทะเบียน</a>
+        <span class="small muted">รับบัตรที่จุดลงทะเบียนแล้ว ${nf(st.desk?.handed)} คน</span></div>`;
+}
+
+function rosterBody(st) {
+  const rosterValue = A.rosterDraft ?? A.rosterText;
+  return `${errBanner('roster')}
+      ${st.roster.count ? '' : `<div class="banner banner-error">${icon('alert')}<span>ยังไม่มีรายชื่อ ตอนนี้ยังไม่มีใครเข้าโหวตได้ ใส่รายชื่อด้านล่างแล้วกดบันทึก</span></div>`}
+      <div class="banner banner-warning">${icon('alert')}<span>${NAME_WARNING}</span></div>
+      ${st.roster.unlistedWithVotes ? `<div class="banner banner-warning">${icon('alert')}<div><span>มี ${nf(st.roster.unlistedWithVotes)} คนที่โหวตไปแล้วแต่ไม่อยู่ในรายชื่อตอนนี้ (เข้ามาก่อนมีรายชื่อ หรือถูกเอาชื่อออก) คะแนนของเขายังนับอยู่</span><br>
+        <button class="btn btn-danger btn-sm" data-act="purge-unlisted">${icon('trash')}ลบโหวตของคนกลุ่มนี้</button></div></div>` : ''}
+      <form data-form="roster" novalidate class="sr-form">
+        <div class="field"><label for="roster">รายชื่อ บรรทัดละคน · บันทึกไว้ ${nf(st.roster.count)} คน</label>
+          <textarea id="roster" name="text" class="input" rows="10" ${rosterValue === undefined ? 'disabled' : ''} placeholder="E001, สมชาย ใจดี&#10;E002, สมหญิง รักงาน&#10;หรือใส่แค่ชื่อ-นามสกุล">${rosterValue === undefined ? 'กำลังโหลด…' : esc(rosterValue)}</textarea>
+          <p class="hint">วางจาก Excel สองคอลัมน์ (รหัสพนักงาน, ชื่อ-นามสกุล) ได้เลย หรือใส่แค่ชื่อก็ได้ · คนโหวตพิมพ์รหัสหรือชื่อก็ได้ เว้นวรรคหรือตัวพิมพ์เล็ก/ใหญ่ต่างกันถือเป็นคนเดียวกัน · ถ้ามีชื่อซ้ำกันต้องใส่รหัสพนักงานแยก</p></div>
+        <div class="row end"><button class="btn btn-primary" ${rosterValue === undefined ? 'disabled' : ''}>บันทึกรายชื่อ</button></div>
+      </form>`;
+}
+
+/** the red zone: big actions that cannot be undone, each behind a confirm that lists what goes */
+function dangerZone(st) {
+  const es = st.entries || [];
+  const hasCodes = st.event.accessMode === 'code' && (st.codes.total || st.desk?.codes || st.desk?.handed);
+  const row = (title, sub, btn) => `<div class="dz-row"><span class="dz-t"><b>${title}</b><span class="small muted">${sub}</span></span>${btn}</div>`;
+  return `<section class="danger-zone" id="reset-box" tabindex="-1" aria-labelledby="dz-h">
+    <h2 id="dz-h">${icon('alert')}โซนอันตราย <span>ย้อนกลับไม่ได้</span></h2>
+    ${errBanner('danger')}
+    ${row('ล้างผลโหวตทั้งหมด', `ทุกหัวข้อ ${nf(st.ballotCount)} รายการ · ใช้หลังซ้อมเสร็จก่อนเริ่มงานจริง`,
+      `<button class="btn btn-danger-solid" data-act="reset">${icon('trash')}ล้างผล…</button>`)}
+    ${hasCodes ? row('ลบรหัสโหวตทั้งหมด', 'บัตรที่พิมพ์และบัตรจากจุดลงทะเบียนใช้ไม่ได้ทันที', '<button class="btn btn-danger" data-act="del-codes">ลบรหัส…</button>') : ''}
+    ${es.length ? row('ล้างรายการรูปจากแขก', `${nf(es.length)} รูป · ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่`, '<button class="btn btn-danger" data-act="entries-clear">ล้างรายการ…</button>') : ''}
+  </section>`;
+}
+
+/** confirm for big actions: what will be lost as numbers, CSV first, "เก็บไว้" focused, red button after typing the word */
+function bigConfirm({ title, lose, keep, links = [], word, confirmLabel }) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dlg dlg-sheet dlg-danger';
+    dlg.innerHTML = `<form method="dialog" class="dlg-body">
+      <span class="dz-ic" aria-hidden="true">${icon('alert')}</span>
+      <h2 id="bc-h">${esc(title)}</h2>
+      <ul class="lose-list" aria-label="สิ่งที่จะหายไป">${lose.map((x) => `<li>${x}</li>`).join('')}</ul>
+      ${keep ? `<p class="small muted">${keep}</p>` : ''}
+      ${links.length ? `<div class="csv-first"><span class="small">ดาวน์โหลดเก็บไว้ก่อน:</span>${links.map(([href, label]) => `<a href="${href}" download>${icon('download')}${label}</a>`).join('')}</div>` : ''}
+      <div class="field"><label for="bc-type">พิมพ์ <span class="kw">${esc(word)}</span> เพื่อยืนยัน</label><input id="bc-type" class="input" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="dlg-actions">
+        <button value="cancel" class="btn">เก็บไว้</button>
+        <button value="ok" class="btn btn-danger-solid" disabled>${icon('trash')}${esc(confirmLabel)}</button>
+      </div></form>`;
+    dlg.setAttribute('aria-labelledby', 'bc-h');
+    document.body.append(dlg);
+    const okBtn = dlg.querySelector('button[value=ok]'), typed = dlg.querySelector('#bc-type');
+    typed.addEventListener('input', () => { okBtn.disabled = typed.value.trim() !== word; });
+    typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && okBtn.disabled) e.preventDefault(); });
+    dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'ok'); dlg.remove(); if (A.pending) { A.pending = false; renderMain(); } });
+    dlg.showModal();
+    dlg.querySelector('button[value=cancel]').focus();
+  });
 }
 
 /* ---------- settings: who joined with a code (name + department) ----------
  * Counts come with the admin state; the list itself loads on demand. Nothing here says how anyone voted. */
 const HOW_TH = { card: 'บัตร', desk: 'โต๊ะลงทะเบียน', email: 'อีเมล' };
 const PEOPLE_MAX = 300;
-function peopleCard(st) {
+function peopleBody(st) {
   const c = st.participants || { joined: 0, filled: 0 }, p = A.people;
-  const n = (x) => x.toLocaleString('th-TH');
-  return `<section class="card panel" id="people-box">
-    <div class="row" style="justify-content:space-between"><h2>ผู้เข้าร่วม</h2>
-      <div class="row">${p ? `<button class="btn btn-sm" data-act="people-load">${icon('refresh')}โหลดใหม่</button>` : ''}
-        <a class="btn btn-sm" href="/api/admin/participants.csv" download>${icon('download')}CSV</a></div></div>
+  return `<div class="row" style="justify-content:flex-end">${p ? `<button class="btn btn-sm" data-act="people-load">${icon('refresh')}โหลดใหม่</button>` : ''}
+        <a class="btn btn-sm" href="/api/admin/participants.csv" download>${icon('download')}CSV</a></div>
     ${errBanner('people')}
-    <div class="row" style="gap:var(--sp-6)">
-      <div><p class="small muted">เข้าด้วยรหัสแล้ว</p><p class="stat">${n(c.joined)}</p></div>
-      <div><p class="small muted">กรอกชื่อและแผนกแล้ว</p><p class="stat">${n(c.filled)}</p></div>
+    <div class="row stats">
+      <div><p class="small muted">เข้าด้วยรหัสแล้ว</p><p class="stat">${nf(c.joined)}</p></div>
+      <div><p class="small muted">กรอกชื่อและแผนกแล้ว</p><p class="stat">${nf(c.filled)}</p></div>
     </div>
-    ${p ? `${p.byDept.length ? `<ul class="people-depts">${p.byDept.map((d) => `<li><span>${esc(d.dept)}</span><b>${n(d.n)}</b></li>`).join('')}</ul>` : ''}
+    ${p ? `${p.byDept.length ? `<ul class="people-depts">${p.byDept.map((d) => `<li><span>${esc(d.dept)}</span><b>${nf(d.n)}</b></li>`).join('')}</ul>` : ''}
       <div class="field"><label for="people-q">ค้นหาชื่อหรือแผนก</label>
         <input id="people-q" class="input" type="search" value="${esc(A.peopleQ || '')}" placeholder="พิมพ์ชื่อหรือแผนก" autocomplete="off"></div>
       <div id="people-list">${peopleListHtml()}</div>`
     : `<button class="btn" data-act="people-load">${icon('users')}ดูรายชื่อ</button>`}
-    <p class="hint">แขกที่เข้าด้วยรหัสกรอกชื่อและแผนกเองก่อนเริ่มโหวต (ชื่อที่ผู้จัดตั้งไว้ในรายชื่ออีเมลแก้ไม่ได้) ระบบตรวจไม่ได้ว่าเป็นชื่อจริง · ไม่มีข้อมูลว่าใครโหวตใคร · เป็นข้อมูลส่วนบุคคล ลบได้ด้วย "ล้างผลโหวตทั้งหมด" หลังจบงาน</p>
-  </section>`;
+    <p class="hint">แขกที่เข้าด้วยรหัสกรอกชื่อและแผนกเองก่อนเริ่มโหวต (ชื่อที่ผู้จัดตั้งไว้ในรายชื่ออีเมลแก้ไม่ได้) ระบบตรวจไม่ได้ว่าเป็นชื่อจริง · ไม่มีข้อมูลว่าใครโหวตใคร · เป็นข้อมูลส่วนบุคคล ลบได้ด้วย "ล้างผลโหวตทั้งหมด" หลังจบงาน</p>`;
 }
 function peopleListHtml() {
   const q = (A.peopleQ || '').trim().toLowerCase();
@@ -607,8 +899,9 @@ function peopleListHtml() {
       <span class="pl-name">${x.name ? esc(x.name) : '<span class="muted">ยังไม่กรอก</span>'}</span>
       <span class="pl-dept">${x.dept ? esc(x.dept) : '–'}</span>
       <span class="pl-meta small muted">${HOW_TH[x.how] || ''} · ${fmtTime(x.joinedAt)}</span></li>`).join('')}</ul>
-    ${list.length > PEOPLE_MAX ? `<p class="hint">แสดง ${PEOPLE_MAX} จาก ${list.length.toLocaleString('th-TH')} คน พิมพ์ค้นหาเพื่อดูคนอื่น หรือดาวน์โหลด CSV</p>` : ''}`;
+    ${list.length > PEOPLE_MAX ? `<p class="hint">แสดง ${PEOPLE_MAX} จาก ${nf(list.length)} คน พิมพ์ค้นหาเพื่อดูคนอื่น หรือดาวน์โหลด CSV</p>` : ''}`;
 }
+
 
 /* ---------- settings: codes by email ---------- */
 
@@ -622,24 +915,12 @@ const MAIL_FILTERS = [
 const MAIL_LIST_MAX = 200;
 const fmtTime = (iso) => new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-function mailBox(st) {
+function mailBody(st) {
   const m = st.mail;
-  if (!A.mail || A.mail.rev !== m.rev) loadMail();
   const draft = A.mailDraft ?? '';
   const n = (x) => x.toLocaleString('th-TH');
   const stat = (label, v, cls = '') => `<div><p class="small muted">${label}</p><p class="stat ${cls}">${n(v)}</p></div>`;
-  // Not set up and nothing added yet: keep it to one line so it does not read as a problem.
-  const folded = !m.configured && !m.total;
-  if (folded) {
-    return `<section class="card panel" id="mail-box">
-      <h2>ส่งรหัสทางอีเมล <span class="muted small">(ไม่บังคับ)</span></h2>
-      <p class="hint">ไม่ต้องใช้ถ้าแจกบัตรรหัส · ยังไม่ได้ตั้งค่าการส่งอีเมล</p>
-      <details id="mail-more" ${A.mailOpen ? 'open' : ''}><summary class="btn btn-sm">อยากส่งรหัสทางอีเมล</summary>
-        <div class="panel" style="padding:var(--sp-4) 0 0">${mailBoxBody(st, m, draft, n, stat)}</div></details>
-    </section>`;
-  }
-  return `<section class="card panel" id="mail-box">
-    <h2>ส่งรหัสทางอีเมล</h2>${mailBoxBody(st, m, draft, n, stat)}</section>`;
+  return mailBoxBody(st, m, draft, n, stat);
 }
 
 function mailBoxBody(st, m, draft, n, stat) {
@@ -770,58 +1051,55 @@ function mailTestDialog() {
 }
 
 /* special points (e.g. garlands): the types and how many points one unit is worth */
-function bonusTypesCard() {
+function bonusBody() {
   const ts = A.st.bonusTypes || [];
-  return `<section class="card panel" id="bonus-box">
-    <h2>คะแนนพิเศษ (เช่น พวงมาลัย)</h2>
-    ${errBanner('bonus-types')}
+  return `${errBanner('bonus-types')}
     <p class="hint">ตั้งประเภทกับคะแนนต่อ 1 หน่วยไว้ก่อน แล้วไปใส่ให้ผู้เข้าประกวดที่ปุ่ม “คะแนนพิเศษ” ในแท็บหัวข้อประกวด · คะแนนพิเศษรวมกับคะแนนโหวตเพื่อจัดอันดับ และขึ้นจอแยกให้เห็น (โหมดซ่อนคะแนนจะซ่อนด้วย)</p>
     ${ts.length ? `<ul class="bt-list">${ts.map((x) => `<li><span class="bt-nm">${esc(x.name)}</span><span class="bt-pt">${x.points.toLocaleString('th-TH')} คะแนน / หน่วย</span>
-        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-act="bt-del" data-bid="${x.id}" aria-label="ลบประเภท ${esc(x.name)}">${icon('trash')}</button></li>`).join('')}</ul>`
+        <button type="button" class="btn btn-ghost icon-btn" data-act="bt-del" data-bid="${x.id}" aria-label="ลบประเภท ${esc(x.name)}">${icon('trash')}</button></li>`).join('')}</ul>`
       : '<p class="small muted">ยังไม่มีประเภท</p>'}
     <form class="bt-add" data-form="bt-add" novalidate>
       <div class="field"><label for="bt-name">ชื่อประเภท</label><input id="bt-name" name="name" class="input" maxlength="40" placeholder="เช่น พวงมาลัยเล็ก"></div>
       <div class="field"><label for="bt-pts">คะแนนต่อหน่วย</label><input id="bt-pts" name="points" class="input" type="number" inputmode="numeric" min="1" max="1000" step="1" placeholder="เช่น 5"></div>
       <button class="btn btn-primary">${icon('plus')}เพิ่มประเภท</button>
     </form>
-    <p class="hint">ลบหรือเปลี่ยนประเภททีหลัง คะแนนที่ใส่ไปแล้วยังอยู่ตามเดิม</p>
-  </section>`;
+    <p class="hint">ลบหรือเปลี่ยนประเภททีหลัง คะแนนที่ใส่ไปแล้วยังอยู่ตามเดิม</p>`;
 }
 
-/* add special points to one contestant: a quantity per type, all added at once, with that contestant's history below */
+/* add special points to one contestant: big −/+ per type, what they already have, one confirm "เพิ่ม +N คะแนน".
+   A bottom sheet on phones; one close button. */
 function bonusDialog(topicId, cid) {
   const types = A.st.bonusTypes || [];
   const t0 = A.st.topics.find((x) => x.id === topicId), c0 = t0?.contestants.find((x) => x.id === cid);
   if (!c0) return;
   const fmt = (n) => n.toLocaleString('th-TH');
+  const have = () => (A.st.topics.find((x) => x.id === topicId)?.bonus || []).filter((b) => b.contestantId === cid);
+  const sumHave = () => have().reduce((n, b) => n + b.total, 0);
   const hist = () => {
-    const t = A.st.topics.find((x) => x.id === topicId);
-    const list = (t?.bonus || []).filter((b) => b.contestantId === cid).slice().reverse();
-    const sum = list.reduce((n, b) => n + b.total, 0);
-    return list.length ? `<div class="bd-sum"><span>คะแนนพิเศษที่มีแล้ว</span><b>+${fmt(sum)}</b></div>
+    const list = have().slice().reverse();
+    return list.length ? `<details class="bd-histbox"><summary>ประวัติ ${list.length} รายการ</summary>
       <ul class="bd-hist">${list.map((b) => `<li><span class="bd-h"><b>${esc(b.name)}</b> × ${b.qty} <span class="muted">(${b.points}/หน่วย)</span></span>
         <span class="bd-t">+${fmt(b.total)}</span>
-        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-bdel="${b.id}" aria-label="ลบรายการ ${esc(b.name)} × ${b.qty}">${icon('trash')}</button></li>`).join('')}</ul>`
+        <button type="button" class="btn btn-ghost icon-btn" data-bdel="${b.id}" aria-label="ลบรายการ ${esc(b.name)} × ${b.qty}">${icon('trash')}</button></li>`).join('')}</ul></details>`
       : '<p class="small muted">ยังไม่มีคะแนนพิเศษ</p>';
   };
   const noTypes = !types.length;
-  formDialog(`คะแนนพิเศษ · ${c0.number} ${c0.name}`, noTypes
+  const head = `<div class="bd-head">${photoHtml(c0, 48)}<span class="bd-who"><span class="small muted">คะแนนพิเศษ · ${esc(t0.title)}</span><b id="dlg-h">${esc(c0.number)} ${esc(c0.name)}</b></span>
+    <span class="bd-have"><span class="small muted">มีแล้ว</span><b data-have>+${fmt(sumHave())}</b></span></div>`;
+  formDialog('', noTypes
     ? `<div class="banner banner-info">${icon('alert')}<span>ยังไม่ได้ตั้งประเภทคะแนนพิเศษ ไปตั้งที่แท็บ “ตั้งค่างาน” ก่อน เช่น พวงมาลัยเล็ก = 1 คะแนน</span></div>
-       <button type="button" class="btn" data-go-settings>${icon('users')}ไปที่ตั้งค่างาน</button>
+       <button type="button" class="btn" data-go-settings>${icon('settings')}ไปที่ตั้งค่างาน</button>
        <div id="bd-hist">${hist()}</div>`
-    : `<p class="small muted">ใส่จำนวนของแต่ละประเภท (ประเภทที่เป็น 0 จะไม่ถูกเพิ่ม) แล้วกดเพิ่มครั้งเดียว</p>
-      <ul class="bd-types">${types.map((x) => `<li class="bd-type">
+    : `<ul class="bd-types">${types.map((x) => `<li class="bd-type">
         <label class="bd-name" for="bd-q-${x.id}"><b>${esc(x.name)}</b><span class="small muted">${fmt(x.points)} คะแนน/หน่วย</span></label>
         <div class="bd-qty">
-          <button type="button" class="btn icon-btn" data-step="-1" aria-label="ลด ${esc(x.name)}">−</button>
+          <button type="button" class="btn icon-btn bd-step" data-step="-1" aria-label="ลด ${esc(x.name)}">${icon('minus')}</button>
           <input id="bd-q-${x.id}" class="input" type="number" inputmode="numeric" min="0" max="999" step="1" value="0" data-type="${x.id}" data-pts="${x.points}">
-          <button type="button" class="btn icon-btn" data-step="1" aria-label="เพิ่ม ${esc(x.name)}">${icon('plus')}</button>
+          <button type="button" class="btn icon-btn bd-step" data-step="1" aria-label="เพิ่ม ${esc(x.name)}">${icon('plus')}</button>
         </div>
         <span class="bd-sub" aria-live="polite"></span></li>`).join('')}</ul>
-      <div class="bd-add"><span>รวมที่จะเพิ่ม</span><b data-grand>+0</b></div>
       <div id="bd-hist">${hist()}</div>`,
-  noTypes ? 'ปิด' : 'เพิ่มคะแนน', async (f) => {
-    if (noTypes) return;
+  noTypes ? null : 'เพิ่มคะแนน', async (f) => {
     const items = [...f.querySelectorAll('[data-type]')].map((i) => ({ typeId: i.dataset.type, qty: Math.floor(Number(i.value) || 0) })).filter((i) => i.qty > 0);
     if (!items.length) throw new Error('ใส่จำนวนอย่างน้อย 1 ประเภท');
     const sum = items.reduce((n, i) => n + i.qty * (types.find((x) => x.id === i.typeId)?.points || 0), 0);
@@ -829,13 +1107,8 @@ function bonusDialog(topicId, cid) {
     renderMain();
     toast(`เพิ่มคะแนนพิเศษ +${fmt(sum)} ให้ ${c0.name} แล้ว`);
   }, (dlg) => {
-    dlg.classList.add('dlg-wide', 'dlg-copy');
     const box = dlg.querySelector('#bd-hist'), go = dlg.querySelector('.dlg-actions .btn-primary');
-    dlg.querySelector('[data-go-settings]')?.addEventListener('click', () => {
-      dlg.close(); A.tab = 'settings'; history.replaceState(null, '', '#tab=settings');
-      document.querySelectorAll('.tab').forEach((x) => x.setAttribute('aria-selected', x.dataset.tab === A.tab));
-      renderMain(); document.getElementById('bonus-box')?.scrollIntoView({ block: 'center' });
-    });
+    dlg.querySelector('[data-go-settings]')?.addEventListener('click', () => { dlg.close(); goTab('settings', 'bonus-box'); });
     const inputs = [...dlg.querySelectorAll('[data-type]')];
     const clamp = (v) => Math.min(999, Math.max(0, Math.floor(Number(v)) || 0));
     const upd = () => {
@@ -848,7 +1121,6 @@ function bonusDialog(topicId, cid) {
         row.querySelector('.bd-sub').textContent = sub ? `+${fmt(sub)}` : '';
         row.classList.toggle('on', sub > 0);
       }
-      dlg.querySelector('[data-grand]').textContent = `+${fmt(grand)}`;
       go.textContent = grand ? `เพิ่ม +${fmt(grand)} คะแนน` : 'เพิ่มคะแนน';
       go.disabled = !grand;
     };
@@ -862,34 +1134,33 @@ function bonusDialog(topicId, cid) {
       i.addEventListener('blur', () => { i.value = String(clamp(i.value)); upd(); });
     });
     upd();
-    inputs[0]?.focus();
     box.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-bdel]');
       if (!b) return;
       b.disabled = true;
-      try { A.st = await api('DELETE', `/api/admin/topics/${topicId}/bonus/${b.dataset.bdel}`); renderMain(); box.innerHTML = hist(); toast('ลบรายการแล้ว'); }
-      catch (er) { b.disabled = false; toast(er.message || 'ลบไม่สำเร็จ'); }
+      try {
+        A.st = await api('DELETE', `/api/admin/topics/${topicId}/bonus/${b.dataset.bdel}`); renderMain();
+        box.innerHTML = hist(); box.querySelector('details')?.setAttribute('open', '');
+        dlg.querySelector('[data-have]').textContent = `+${fmt(sumHave())}`; toast('ลบรายการแล้ว');
+      } catch (er) { b.disabled = false; toast(er.message || 'ลบไม่สำเร็จ'); }
     });
-  });
+  }, { head, cls: ['dlg-sheet', 'dlg-bonus'], cancelLabel: 'ปิด', focus: false });
 }
 
 /* departments guests pick from on the costume entry form ("ส่งประกวดชุด"); none = guests type their own */
-function deptCard() {
+function deptBody() {
   const ds = A.st.event.departments || [];
-  return `<section class="card panel" id="dept-box">
-    <h2>แผนกสำหรับส่งประกวดชุด</h2>
-    ${errBanner('dept')}
-    <p class="hint">แขกเลือกแผนกจากรายการนี้ตอนส่งรูปประกวด · ถ้าไม่มีแผนกเลย แขกจะพิมพ์แผนกเอง</p>
+  return `${errBanner('dept')}
+    <p class="hint">แขกเลือกแผนกจากรายการนี้ตอนส่งรูปประกวดและตอนกรอกข้อมูลก่อนโหวต · ถ้าไม่มีแผนกเลย แขกจะพิมพ์แผนกเอง</p>
     ${ds.length ? `<ul class="dept-list">
       ${ds.map((d, i) => `<li class="badge badge-closed">${esc(d)}
-        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-act="dept-del" data-i="${i}" aria-label="ลบแผนก ${esc(d)}">${icon('trash')}</button></li>`).join('')}
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-act="dept-del" data-i="${i}" aria-label="ลบแผนก ${esc(d)}">${icon('x')}</button></li>`).join('')}
     </ul>` : '<p class="small muted">ยังไม่มีแผนก</p>'}
     <form class="dept-add" data-form="dept-add" novalidate>
       <div class="field"><label for="dept-new">เพิ่มแผนก (ใส่หลายแผนกได้ คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่)</label>
         <textarea id="dept-new" name="text" class="input" rows="2" placeholder="Customer Service, Marketing, IT"></textarea></div>
       <div class="row end"><button class="btn btn-primary">เพิ่มแผนก</button></div>
-    </form>
-  </section>`;
+    </form>`;
 }
 
 /* errors from a guest-entry button show in that entry's topic card (where the button is), else in the global card */
@@ -903,19 +1174,21 @@ function entryArea(id) {
 function bind(main) {
   const pq = main.querySelector('#people-q');
   if (pq) pq.addEventListener('input', () => { A.peopleQ = pq.value; const l = $('#people-list'); if (l) l.innerHTML = peopleListHtml(); });
-  const cw = main.querySelector('#cheer-words-box');
-  if (cw) cw.addEventListener('toggle', () => { A.cheerWordsOpen = cw.open; });
-  main.querySelectorAll('[data-go-tab]').forEach((b) => b.addEventListener('click', () => {
-    A.tab = b.dataset.goTab; history.replaceState(null, '', '#tab=' + A.tab);
-    document.querySelectorAll('.tab').forEach((x) => x.setAttribute('aria-selected', x.dataset.tab === A.tab));
-    renderMain();
-    const el = document.getElementById(b.dataset.focus);
-    if (el) { el.scrollIntoView({ block: 'center' }); if (el.matches('input, textarea')) el.focus(); }
+  const cb = main.querySelector('#cheer-box');
+  if (cb) cb.addEventListener('toggle', () => { A.cheerOpen = cb.open; });
+  const sl = main.querySelector('#sl-all');
+  if (sl) sl.addEventListener('toggle', () => { A.stepsOpen = sl.open; });
+  const nt = main.querySelector('details#new-topic-box');
+  if (nt) nt.addEventListener('toggle', () => { A.newTopicOpen = nt.open; if (nt.open) nt.querySelector('input')?.focus(); });
+  main.querySelectorAll('details[data-srow]').forEach((d) => d.addEventListener('toggle', () => {
+    if (d.open) A.setOpen.add(d.id); else A.setOpen.delete(d.id);
+    saveSetOpen();
   }));
+  main.querySelectorAll('[data-go-tab]').forEach((b) => b.addEventListener('click', () => goTab(b.dataset.goTab, b.dataset.focus)));
   main.querySelectorAll('form[data-form]').forEach((f) => f.addEventListener('submit', onSubmit));
   main.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', onAct));
-  main.querySelectorAll('input[name=screen-topic]').forEach((r) => r.addEventListener('change', () =>
-    act(r, 'screen', () => api('PUT', '/api/admin/screen', { topicId: r.value || null }))));
+  const sel = main.querySelector('#screen-topic');
+  if (sel) sel.addEventListener('change', () => act(sel, 'screen', () => api('PUT', '/api/admin/screen', { topicId: sel.value || null })));
   main.querySelectorAll('input[name=accessMode]').forEach((r) => r.addEventListener('change', async () => {
     const ask = {
       open: { title: 'ใช้แบบ “ไม่ต้องกรอกอะไร”?', body: esc(MODE_TEXT.open[1]), confirmLabel: 'ใช้แบบนี้ (งานเล่น ๆ)' },
@@ -929,8 +1202,6 @@ function bind(main) {
   if (et) et.addEventListener('change', () => { A.entryTopic = et.value; });
   const ta = main.querySelector('#roster');
   if (ta) ta.addEventListener('input', () => { A.rosterDraft = ta.value; });
-  const mm = main.querySelector('#mail-more');
-  if (mm) mm.addEventListener('toggle', () => { A.mailOpen = mm.open; });
   const mt = main.querySelector('#mail-text');
   if (mt) mt.addEventListener('input', () => { A.mailDraft = mt.value; });
   const mq = main.querySelector('#mail-q');
@@ -984,15 +1255,23 @@ function onSubmit(e) {
   }
 }
 
-const findT = (id) => A.st.topics.find((t) => t.id === id);
-const saveOpen = () => sessionStorage.setItem('openTopics', JSON.stringify([...A.openTopics]));
-
 async function onAct(e) {
   const b = e.currentTarget;
   const { act: a, id, cid } = b.dataset;
   const t = id && findT(id);
   const area = A.tab === 'screen' ? 'screen' : 't-' + id;
   switch (a) {
+    case 'c-menu': {
+      const c = t.contestants.find((x) => x.id === cid);
+      openMenu(b, [
+        { icon: 'pencil', label: 'แก้ไขชื่อและรูป', run: () => contestantDialog(t, c) },
+        { icon: 'trash', label: 'ลบผู้เข้าประกวด', danger: true, run: () => delContestant(b, t, cid) },
+      ]);
+      break;
+    }
+    case 'show-all': A.showAll.add(id); renderMain(); break;
+    case 'res-topic': A.resTopic = id; renderMain(); document.querySelector(`[data-act=res-topic][data-id="${id}"]`)?.focus(); break;
+    case 'scroll-to': { const el = document.getElementById(b.dataset.to); if (el) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); (el.querySelector('summary') || el).focus({ preventScroll: true }); } break; }
     case 'people-load':
       act(b, 'people', async () => { A.people = await api('GET', '/api/admin/participants'); }, null);
       break;
@@ -1008,7 +1287,9 @@ async function onAct(e) {
       break;
     }
     case 'toggle':
-      A.openTopics.has(id) ? A.openTopics.delete(id) : A.openTopics.add(id); saveOpen(); renderMain(); break;
+      A.openTopics.has(id) ? A.openTopics.delete(id) : A.openTopics.add(id); saveOpen(); renderMain();
+      document.querySelector(`[data-act=toggle][data-id="${id}"]`)?.focus();
+      break;
     case 'close-in':
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { closeInMin: Number(b.dataset.min) }), `“${t.title}” จะปิดโหวตใน ${b.dataset.min} นาที`); break;
     case 'close-at': {
@@ -1039,18 +1320,7 @@ async function onAct(e) {
       if (ok) act(b, area, () => api('DELETE', `/api/admin/topics/${id}`), 'ลบหัวข้อแล้ว');
       break;
     }
-    case 'del-c': {
-      const c = t.contestants.find((x) => x.id === cid);
-      const row = t.results.find((r) => r.id === cid);
-      const pts = row ? row.total : 0;
-      const ok = await confirmDialog({
-        title: `ลบ “${c.number} ${c.name}”?`,
-        body: pts ? `คะแนนที่ได้ไปแล้ว ${pts} คะแนน${row.bonus ? ` (รวมคะแนนพิเศษ ${row.bonus})` : ''} จะหายไปด้วย` : 'ยังไม่มีใครโหวตคนนี้',
-        confirmLabel: 'ลบผู้เข้าประกวด', cancelLabel: 'เก็บไว้',
-      });
-      if (ok) act(b, area, () => api('DELETE', `/api/admin/topics/${id}/contestants/${cid}`), 'ลบผู้เข้าประกวดแล้ว');
-      break;
-    }
+    case 'del-c': delContestant(b, t, cid); break;
     case 'cheer-set':
       act(b, 'cheer', () => api('PUT', '/api/admin/cheers', { [b.dataset.k]: !A.st.cheer[b.dataset.k] })); break;
     case 'cheer-clear':
@@ -1070,12 +1340,19 @@ async function onAct(e) {
     case 'step':
       act(b, 'screen', () => api('PUT', '/api/admin/screen', { revealStep: Number(b.dataset.step) })); break;
     case 'del-codes': {
-      const desk = A.st.desk?.codes || 0;
-      const ok = await confirmDialog({
-        title: `ลบรหัสโหวตทั้งหมด ${(A.st.codes.total + desk).toLocaleString('th-TH')} รหัส?`,
-        body: `บัตรที่พิมพ์ไปแล้ว${desk ? ` และบัตรที่แขกรับจากจุดลงทะเบียน ${desk.toLocaleString('th-TH')} ใบ` : ''}จะใช้ไม่ได้ ตัวนับ "รับบัตรที่จุดลงทะเบียนแล้ว" กลับเป็น 0 · รหัสที่ส่งทางอีเมลยังอยู่`,
-        confirmLabel: 'ลบรหัสทั้งหมด', cancelLabel: 'เก็บไว้' });
-      if (ok) act(b, 'codes', () => api('DELETE', '/api/admin/codes'), 'ลบรหัสแล้ว');
+      const st = A.st, desk = st.desk?.codes || 0;
+      const ok = await bigConfirm({
+        title: 'ลบรหัสโหวตทั้งหมด?',
+        lose: [
+          `รหัสบัตรที่พิมพ์ <b>${nf(st.codes.total)}</b> รหัส ใช้ไม่ได้ทันที`,
+          desk ? `บัตรที่แขกรับจากจุดลงทะเบียน <b>${nf(desk)}</b> ใบ ใช้ไม่ได้ ตัวนับกลับเป็น 0` : 'ตัวนับ "รับบัตรที่จุดลงทะเบียนแล้ว" กลับเป็น 0',
+          `คนที่เข้าด้วยบัตรเหล่านี้แล้ว <b>${nf(st.codes.used)}</b> คน ออกจากระบบ พร้อมชื่อและแผนกที่กรอกไว้`,
+        ],
+        keep: `รหัสที่ส่งทางอีเมลยังอยู่${st.ballotCount ? ' · ถ้ามีคนใช้บัตรโหวตไปแล้ว ต้องล้างผลโหวตก่อนจึงลบได้' : ''}`,
+        links: st.participants?.joined ? [['/api/admin/participants.csv', 'รายชื่อผู้เข้าร่วม CSV']] : [],
+        word: 'ลบรหัส', confirmLabel: 'ลบรหัสทั้งหมด',
+      });
+      if (ok) act(b, 'danger', () => api('DELETE', '/api/admin/codes'), 'ลบรหัสแล้ว');
       break;
     }
     case 'purge-unlisted': {
@@ -1134,7 +1411,7 @@ async function onAct(e) {
       if (ok) act(b, 'mail', () => api('DELETE', `/api/admin/mail/recipients/${id}`), 'ลบอีเมลแล้ว');
       break;
     }
-    case 'hide-setup': localStorage.setItem(SETUP_HIDDEN_KEY, '1'); renderMain(); break;
+    case 'hide-setup': try { localStorage.setItem(SETUP_HIDDEN_KEY, '1'); } catch { /* storage blocked */ } renderMain(); break;
     case 'in-open': {
       const on = b.dataset.to === '1';
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { entries: { open: on } }), on ? `เปิดรับรูปหัวข้อ “${t.title}” แล้ว` : `ปิดรับรูปหัวข้อ “${t.title}” แล้ว`);
@@ -1144,7 +1421,7 @@ async function onAct(e) {
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { entries: { mode: b.dataset.mode } }), b.dataset.mode === 'auto' ? 'รูปจากแขกจะขึ้นทันที' : 'รูปจากแขกจะรอให้อนุมัติก่อน');
       break;
     case 'entry-ok': {
-      const topicId = $('#entry-topic')?.value || A.st.topics[0]?.id;
+      const topicId = b.dataset.topic || $('#entry-topic')?.value || A.st.topics[0]?.id;
       A.entryTopic = topicId;
       act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/approve`, { topicId }), 'เพิ่มเป็นผู้เข้าประกวดแล้ว');
       break;
@@ -1163,32 +1440,72 @@ async function onAct(e) {
       break;
     }
     case 'entries-clear': {
-      const ok = await confirmDialog({ title: 'ล้างรายการรูปจากแขก?', body: 'รูปที่ยังรอตรวจจะถูกลบ ผู้เข้าประกวดที่อนุมัติไปแล้วยังอยู่ในหัวข้อตามเดิม', confirmLabel: 'ล้างรายการ', cancelLabel: 'เก็บไว้' });
-      if (ok) act(b, 'entries', () => api('DELETE', '/api/admin/entries'), 'ล้างรายการแล้ว');
+      const es = A.st.entries || [];
+      const n = (f) => es.filter(f).length;
+      const ok = await bigConfirm({
+        title: 'ล้างรายการรูปจากแขก?',
+        lose: [
+          `รูปที่ยังรอตรวจ <b>${nf(n((e) => e.status === 'pending'))}</b> รูป ถูกลบ`,
+          `รูปที่แขกขอเปลี่ยนและยังรอตรวจ <b>${nf(n((e) => e.change))}</b> รูป ถูกลบ`,
+          `รายการทั้งหมด <b>${nf(es.length)}</b> รายการ หายจากหน้านี้ แขกแก้รูปที่ส่งไปแล้วไม่ได้อีก`,
+        ],
+        keep: 'ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่ในหัวข้อตามเดิม พร้อมรูปและคะแนน',
+        word: 'ล้างรูป', confirmLabel: 'ล้างรายการ',
+      });
+      if (ok) act(b, 'danger', () => api('DELETE', '/api/admin/entries'), 'ล้างรายการแล้ว');
       break;
     }
     case 'reset': {
-      const ok = await confirmDialog({
+      const st = A.st;
+      const bonusN = st.topics.reduce((k, x) => k + (x.bonus || []).length, 0);
+      const ok = await bigConfirm({
         title: 'ล้างผลโหวตทั้งหมด?',
-        body: `โหวต ${A.st.ballotCount.toLocaleString('th-TH')} รายการจากทุกหัวข้อ คะแนนพิเศษทั้งหมด และรายชื่อผู้เข้าร่วม (ชื่อ/แผนก) จะหายไป ย้อนกลับไม่ได้`,
-        confirmLabel: 'ล้างผลโหวต', cancelLabel: 'เก็บไว้', typeToConfirm: 'ล้างผล',
+        lose: [
+          `โหวต <b>${nf(st.ballotCount)}</b> รายการ ใน <b>${nf(st.topics.length)}</b> หัวข้อ`,
+          `คนที่เข้าโหวตแล้ว <b>${nf(st.voterCount)}</b> คน ออกจากระบบ ต้องเข้าใหม่${st.event.accessMode === 'code' ? 'ด้วยบัตรเดิม' : ''}`,
+          `คะแนนพิเศษ <b>${nf(bonusN)}</b> รายการ`,
+          ...(st.event.accessMode === 'code' ? [`ชื่อและแผนกที่ผู้เข้าร่วมกรอกไว้ <b>${nf(st.participants?.filled)}</b> คน`] : []),
+        ],
+        keep: 'หัวข้อ ผู้เข้าประกวด รหัสโหวต และรายชื่ออีเมลยังอยู่',
+        links: [['/api/admin/results.csv', 'ผลโหวต CSV'], ...(st.participants?.joined ? [['/api/admin/participants.csv', 'รายชื่อผู้เข้าร่วม CSV']] : [])],
+        word: 'ล้างผล', confirmLabel: 'ล้างผลโหวต',
       });
-      if (ok) act(b, 'reset', () => api('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }), 'ล้างผลโหวตแล้ว');
+      if (ok) act(b, 'danger', async () => {
+        const r = await api('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' });
+        try { localStorage.setItem(REHEARSED_KEY, '1'); } catch { /* storage blocked */ }
+        return r;
+      }, 'ล้างผลโหวตแล้ว');
       break;
     }
   }
 }
 
+/* small deletion: a simple confirm */
+async function delContestant(b, t, cid) {
+  const c = t.contestants.find((x) => x.id === cid);
+  if (!c) return;
+  const row = t.results.find((r) => r.id === cid);
+  const pts = row ? row.total : 0;
+  const ok = await confirmDialog({
+    title: `ลบ “${c.number} ${c.name}”?`,
+    body: pts ? `คะแนนที่ได้ไปแล้ว ${pts} คะแนน${row.bonus ? ` (รวมคะแนนพิเศษ ${row.bonus})` : ''} จะหายไปด้วย` : 'ยังไม่มีใครโหวตคนนี้',
+    confirmLabel: 'ลบผู้เข้าประกวด', cancelLabel: 'เก็บไว้',
+  });
+  if (ok) act(b, 't-' + t.id, () => api('DELETE', `/api/admin/topics/${t.id}/contestants/${cid}`), 'ลบผู้เข้าประกวดแล้ว');
+}
 /* ---------- dialogs (not touched by live re-render) ---------- */
 
-function formDialog(title, fieldsHtml, submitLabel, onSave, afterOpen) {
+/** a form in a dialog. opts: head (html instead of the title), cls (extra classes), cancelLabel,
+ *  note (html left of the buttons), focus (false: focus a button rather than the first field). No submitLabel = close only. */
+function formDialog(title, fieldsHtml, submitLabel, onSave, afterOpen, opts = {}) {
   const dlg = document.createElement('dialog');
-  dlg.className = 'dlg';
+  dlg.className = ['dlg', ...(opts.cls || [])].join(' ');
+  dlg.setAttribute('aria-labelledby', 'dlg-h');
   dlg.innerHTML = `<form class="dlg-body" novalidate>
-    <h2 style="font-size:var(--fs-20)">${esc(title)}</h2>
+    ${opts.head || `<h2 id="dlg-h" class="dlg-title">${esc(title)}</h2>`}
     <div class="dlg-err"></div>
     ${fieldsHtml}
-    <div class="dlg-actions"><button type="button" class="btn btn-ghost" data-cancel>ยกเลิก</button><button class="btn btn-primary">${esc(submitLabel)}</button></div>
+    <div class="dlg-actions">${opts.note ? `<span class="dlg-note">${opts.note}</span>` : ''}<button type="button" class="btn btn-ghost" data-cancel>${esc(opts.cancelLabel || 'ยกเลิก')}</button>${submitLabel ? `<button class="btn btn-primary">${esc(submitLabel)}</button>` : ''}</div>
   </form>`;
   document.body.append(dlg);
   const form = dlg.querySelector('form');
@@ -1196,7 +1513,9 @@ function formDialog(title, fieldsHtml, submitLabel, onSave, afterOpen) {
   dlg.addEventListener('close', () => { dlg.remove(); if (A.pending) { A.pending = false; renderMain(); } });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    busy(form.querySelector('.btn-primary'), async () => {
+    const go = form.querySelector('.btn-primary');
+    if (!go || go.disabled) return;
+    busy(go, async () => {
       try { await onSave(form); dlg.close(); }
       catch (er) {
         if (er.status === 401) { dlg.close(); return renderLogin('หมดเวลาเข้าสู่ระบบ กรุณาเข้าใหม่'); }
@@ -1204,9 +1523,12 @@ function formDialog(title, fieldsHtml, submitLabel, onSave, afterOpen) {
       }
     });
   });
+  // bottom sheets: a tap on the backdrop closes them like the close button
+  if ((opts.cls || []).includes('dlg-sheet')) dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   dlg.showModal();
   afterOpen && afterOpen(dlg);
-  form.querySelector('input')?.focus();
+  if (opts.focus === false) (form.querySelector('[data-step="1"]') || dlg.querySelector('[data-cancel]')).focus();
+  else form.querySelector('input:not([type=checkbox]), select')?.focus();
 }
 
 function topicDialog(t) {
@@ -1243,7 +1565,7 @@ function copyContestantsDialog(t) {
         <div class="copy-quick" role="group" aria-label="เลือกเร็ว">
           ${voted ? tops.map((n) => `<button type="button" class="btn btn-sm" data-top="${n}">${n} อันดับแรก</button>`).join('') : ''}
           <button type="button" class="btn btn-sm" data-top="all">ทั้งหมด</button></div>
-        <div class="copy-count"><span class="small" aria-live="polite" data-count></span>
+        <div class="copy-count"><span class="small" data-count></span>
           <button type="button" class="btn btn-ghost btn-sm" data-top="0">ล้างที่เลือก</button></div></div>
       <ul class="copy-list">${src.results.map((c) => {
         const has = already.has(c.id);
@@ -1256,9 +1578,9 @@ function copyContestantsDialog(t) {
       }).join('')}</ul>`;
   };
   formDialog('ดึงผู้เข้าประกวดจากหัวข้ออื่น', `
-    <p class="small muted copy-to">ใส่ใน <b>${esc(t.title)}</b> · คัดลอกชื่อและรูปมา หัวข้อเดิมกับผลโหวตเดิมยังอยู่ครบ คนที่ดึงมาเริ่มที่ 0 คะแนน</p>
+    <p class="small muted copy-to">ใส่ใน <b>${esc(t.title)}</b> · คัดลอกชื่อและรูปมา <b>ไม่รวมคะแนน</b> (คนที่ดึงมาเริ่มที่ 0) · หัวข้อเดิมกับผลโหวตเดิมยังอยู่ครบ</p>
     <div class="field"><label for="cp-from">จากหัวข้อ</label>
-      <select id="cp-from" name="from" class="input">${sources.map((x) => `<option value="${x.id}"${x === pick ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select></div>
+      <select id="cp-from" name="from" class="input">${sources.map((x) => `<option value="${x.id}"${x === pick ? ' selected' : ''}>${esc(x.title)} · ${STATUS_TEXT[x.status] || ''}${x.voters ? ` · ${x.voters} คนโหวต` : ''}</option>`).join('')}</select></div>
     <div id="cp-list" class="copy-box">${listHtml(pick)}</div>
     <p class="hint">ใช้หมายเลขเดิมถ้ายังว่าง ถ้าซ้ำจะได้หมายเลขถัดไป</p>`,
   'ดึงผู้เข้าประกวด', async (f) => {
@@ -1268,12 +1590,12 @@ function copyContestantsDialog(t) {
     A.st = r; renderMain();
     toast(`ดึงมา ${r.copied} คนแล้ว${r.skipped ? ` · ข้ามคนที่มีอยู่แล้ว ${r.skipped} คน` : ''}`);
   }, (dlg) => {
-    dlg.classList.add('dlg-wide', 'dlg-copy');
-    const box = dlg.querySelector('#cp-list'), go = dlg.querySelector('.dlg-actions .btn-primary');
+    const box = dlg.querySelector('#cp-list'), go = dlg.querySelector('.dlg-actions .btn-primary'), note = dlg.querySelector('[data-note]');
     const count = () => {
       const n = box.querySelectorAll('input[name=cid]:checked').length;
       const free = box.querySelectorAll('input[name=cid]:not(:disabled)').length;
-      box.querySelector('[data-count]').textContent = `เลือกแล้ว ${n} จาก ${free} คน`;
+      box.querySelector('[data-count]').textContent = `เลือกได้ ${free} คน`;
+      note.textContent = `เลือก ${n} คน · รูปและชื่อมาด้วย ไม่รวมคะแนน`;
       box.querySelector('[data-top="0"]').hidden = !n;
       go.textContent = n ? `ดึง ${n} คน` : 'ดึงผู้เข้าประกวด';
       go.disabled = !n;
@@ -1290,7 +1612,7 @@ function copyContestantsDialog(t) {
       count();
     });
     count();
-  });
+  }, { cls: ['dlg-wide', 'dlg-copy', 'dlg-sheet'], note: '<span data-note aria-live="polite"></span>' });
 }
 
 function contestantDialog(t, c) {

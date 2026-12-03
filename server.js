@@ -2269,6 +2269,9 @@ app.post('/api/admin/entries/:id/change/approve', (req, res) => {
     removePhoto(e.change.photo); delete e.change; changed();
     return fail(res, 409, 'ผู้เข้าประกวดนี้ถูกนำออกแล้ว');
   }
+  // guests cannot change an entry once its topic closes; the admin cannot slip a staged change in after that either
+  closeExpired();
+  if (findTopic(e.topicId)?.status === 'closed') return fail(res, 409, 'หัวข้อนี้ปิดโหวตแล้ว เปลี่ยนรูปไม่ได้ (ไม่อนุมัติได้ หรือเปิดโหวตอีกครั้งก่อน)');
   applyEntryChange(e, e.change);
   delete e.change;
   changed();

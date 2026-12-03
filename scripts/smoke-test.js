@@ -799,6 +799,41 @@ async function deskPageChecks() {
   assert.ok(!JSON.stringify(d).includes(t), 'the ticket is never sent to the desk as text');
 }
 
+/* ================= a staged photo change cannot be approved after its topic closes ================= */
+async function closedChangeChecks() {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const D = { 'X-Entry-Device': crypto.randomBytes(16).toString('hex') };
+  const body = (name) => ({ name, dept: 'CS', concept: 'ชุด', photo: png });
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'ปิดแล้วห้ามเปลี่ยน', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'ตั้งต้น' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open', entries: { open: true, mode: 'auto' } }));
+  ok(await req('PUT', '/api/admin/event', { departments: [] }));
+  const e = ok(await req('POST', '/api/entries', { ...body('เดิม'), topicId: T.id }, D)).entry;
+  assert.equal(e.status, 'approved');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { entries: { mode: 'review' } }));
+  ok(await req('PUT', `/api/entries/${e.id}`, body('ขอเปลี่ยนก่อนปิด'), D));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
+  const late = await req('POST', `/api/admin/entries/${e.id}/change/approve`);
+  assert.equal(late.status, 409, 'closed topic: the admin cannot approve a staged change');
+  assert.match(late.data.error, /ปิดโหวตแล้ว/);
+  let st = ok(await req('GET', '/api/admin/state'));
+  const cid = st.entries.find((x) => x.id === e.id).contestantId;
+  const name = () => st.topics.find((t) => t.id === T.id).contestants.find((c) => c.id === cid).name;
+  assert.ok(!name().includes('ขอเปลี่ยน'), 'contestant unchanged');
+  assert.ok(st.entries.find((x) => x.id === e.id).change, 'the change still waits');
+  // reopening lets it through again; rejecting works while closed
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+  st = ok(await req('POST', `/api/admin/entries/${e.id}/change/approve`));
+  assert.ok(name().includes('ขอเปลี่ยนก่อนปิด'), 'approved after reopening');
+  ok(await req('PUT', `/api/entries/${e.id}`, body('ขอเปลี่ยนอีก'), D));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
+  ok(await req('POST', `/api/admin/entries/${e.id}/change/reject`));
+  assert.equal((await req('POST', `/api/admin/entries/${e.id}/change/approve`, undefined, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'admin routes refuse cross-site');
+  ok(await req('DELETE', '/api/admin/entries'));
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  console.log('closed topic: staged change approval refused');
+}
+
 async function main() {
   await new Promise((r) => brevoSrv.listen(0, '127.0.0.1', r));
   brevo.port = brevoSrv.address().port;
@@ -1273,6 +1308,7 @@ async function main() {
   await profileChecks();
   await deadlineChecks();
   await deskPageChecks();
+  await closedChangeChecks();
   console.log('ALL PASSED');
 }
 
