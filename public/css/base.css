@@ -1,37 +1,60 @@
 /* Tokens — the only place for colors, sizes, radii. Swap brand colors here. */
 :root {
-  /* "Staff Party" theme: velvet-curtain orange on cream, a dark photo-booth stage, rounded display type */
-  --color-primary: #9e3f16;       /* curtain shadow; 7.4:1 with white */
-  --color-primary-hover: #7a2e0e;
-  --color-primary-fg: #fff8f0;
-  --color-primary-bg: #fce9dc;
-  --color-gold: #e8874d;          /* curtain highlight */
+  /* BeNeat "Cyan curtain" theme (palette C): teal velvet curtain on cream, gold for the vote button and winners.
+     Contrast (WCAG): text/bg 15.2, muted/bg 5.7, white/primary 5.9, white/primary-hover 7.9, primary/primary-bg 5.1,
+     on-highlight/highlight 8.8, white/live 4.8, white/success 5.1, success/success-bg 4.5, danger/danger-bg 5.8,
+     warning/warning-bg 5.8, accent (focus ring) on white 4.7, white on the brightest curtain stripe 4.7. */
+  --color-cream: #FFFBF4;         /* page background; text and pills on the curtain */
+  --color-primary: #0B6E7E;       /* 5.9:1 with white */
+  --color-primary-hover: #085A67;
+  --color-primary-fg: #FFFFFF;
+  --color-primary-bg: #E0F2F5;    /* primary tint: selected rows, the old blue "info" tags */
+  --color-accent: #12808F;        /* brightest curtain stripe: focus rings, bar ends (4.7:1 on white) */
+  --color-focus: var(--color-accent);
+  --color-cyan: #31C1D7;          /* BeNeat logo cyan: graphics, glows and lines only, never text on light */
+  --color-cyan-2: #8FE0EC;
+  --color-highlight: #FFD27A;     /* gold: vote button, first place */
+  --color-on-highlight: #4A2E00;
+  --color-gold: var(--color-highlight); /* legacy alias */
+  --color-live: #D92D20; --color-on-live: #FFFFFF;
 
   --color-surface: #ffffff;
-  --color-surface-2: #fff8f0;     /* cream */
-  --color-border: #ecdccd;
-  --color-text: #2a140a;
-  --color-text-muted: #6e5546;    /* 6.6:1 on white */
+  --color-surface-2: var(--color-cream);
+  --color-tint: #EAF6F8;          /* cool second surface */
+  --color-border: #D7EAEE;        /* decorative card lines */
+  --color-border-strong: #6F98A2; /* input borders, 3.1:1 on white */
+  --color-text: #10262D;
+  --color-text-muted: #50686F;    /* 5.7:1 on cream, 5.9:1 on white */
 
-  --color-success: #067647; --color-success-bg: #e7f6ee;
-  --color-warning: #8a5300; --color-warning-bg: #fff4e0;
-  --color-danger: #b42318;  --color-danger-bg: #fdecea;
-  --color-info: #175cd3;    --color-info-bg: #eaf1fd;
+  --color-success: #2E7D32; --color-success-bg: #E9F5E1;
+  --color-warning: #8A5300; --color-warning-bg: #FFF4E0;
+  --color-danger: #B42318;  --color-danger-bg: #FDECEA;
+  --color-info: var(--color-primary); --color-info-bg: var(--color-primary-bg);
 
-  /* dark stage: projector, voter phones, registration desk (the booth film strip's charcoal) */
-  --stage-bg: #161616;
-  --stage-panel: #262626;
-  --stage-text: #fff8f0;
-  --stage-muted: #cbbcae;
-  --stage-bar: #f0995e;           /* curtain orange, 6.4:1 on stage-panel */
-  --stage-panel-2: #333131;
-  --stage-line: #403c3a;
-  --stage-success: #6dd3a0;
-  --stage-danger: #ff9b8f;
+  /* rgb triplets for tinted shadows and overlays: rgba(var(--shadow-rgb), .4) */
+  --primary-rgb: 11, 110, 126;
+  --shadow-rgb: 4, 50, 60;
+  --overlay-rgb: 6, 24, 34;
 
-  /* the velvet curtain from the landing page, for top bars and accents */
+  /* dark stage (registration desk; the big screen remaps these again): palette B "Ocean night".
+     text/bg 16.4, text/panel 14.0, muted/panel 7.6, muted/panel-2 6.3, bar/panel 7.2, on-bar/bar 7.7 */
+  --stage-bg: #061822;
+  --stage-panel: #0D2733;
+  --stage-text: #EAF6F7;
+  --stage-muted: #9DBAC1;
+  --stage-bar: #31C1D7;           /* logo cyan is bright enough to be the primary on dark */
+  --stage-on-bar: #04222A;
+  --stage-accent: #7AE6F0;
+  --stage-gold: #FFD27A;
+  --stage-panel-2: #133545;
+  --stage-line: #24495A;
+  --stage-success: #5BD98A;
+  --stage-danger: #FF7A7A;
+
+  /* the velvet curtain from the landing page, for top bars and accents; never brighter than #12808F */
+  --curtain-1: #0A4F5C; --curtain-2: #0C6676; --curtain-3: #0F7787; --curtain-4: #12808F; --curtain-5: #0E6F7F; --curtain-6: #0B5A68;
   --curtain: linear-gradient(180deg, rgba(0,0,0,.18), rgba(0,0,0,0) 40%, rgba(0,0,0,.22)),
-    repeating-linear-gradient(90deg, #9e3f16 0, #be5726 22px, #dc7640 44px, #e8874d 54px, #cc6532 72px, #ad4c1d 92px, #9e3f16 102px);
+    repeating-linear-gradient(90deg, var(--curtain-1) 0, var(--curtain-2) 22px, var(--curtain-3) 44px, var(--curtain-4) 54px, var(--curtain-5) 72px, var(--curtain-6) 92px, var(--curtain-1) 102px);
 
   --font-display: 'Mitr', 'Anuphan', 'Noto Sans Thai', sans-serif;
   --font-round: 'Fredoka', 'Mitr', 'Anuphan', sans-serif;
@@ -43,7 +66,7 @@
   --radius-control: 12px;
   --radius-card: 18px;
   --radius-pill: 999px;
-  --shadow-float: 0 14px 34px -10px rgba(60, 15, 0, 0.35);
+  --shadow-float: 0 14px 34px -10px rgba(var(--shadow-rgb), 0.35);
 
   --duration-fast: 150ms;
   --duration-base: 250ms;
@@ -83,8 +106,8 @@ button, input, select { font: inherit; color: inherit; }
   transition: background var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
 }
 .btn:hover { background: var(--color-surface-2); }
-.btn:focus-visible, .input:focus-visible, .choice:focus-visible, .tab:focus-visible { outline: 3px solid var(--color-gold); outline-offset: 2px; }
-.btn-primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-fg); border-radius: var(--radius-pill); box-shadow: 0 10px 22px -14px rgba(60, 15, 0, .7); }
+.btn:focus-visible, .input:focus-visible, .choice:focus-visible, .tab:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.btn-primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-fg); border-radius: var(--radius-pill); box-shadow: 0 10px 22px -14px rgba(var(--shadow-rgb), .7); }
 .btn-primary:hover { background: var(--color-primary-hover); }
 .btn-danger { background: var(--color-surface); border-color: var(--color-danger); color: var(--color-danger); }
 .btn-danger:hover { background: var(--color-danger-bg); }
@@ -98,7 +121,7 @@ button, input, select { font: inherit; color: inherit; }
 .field > label, .label { font-weight: 600; font-size: var(--fs-14); }
 .input {
   width: 100%; min-height: 44px; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-control);
-  border: 1px solid var(--color-border); background: var(--color-surface); line-height: 1.5;
+  border: 1px solid var(--color-border-strong); background: var(--color-surface); line-height: 1.5;
 }
 .input[aria-invalid="true"] { border-color: var(--color-danger); }
 textarea.input { resize: vertical; font: inherit; }
@@ -140,7 +163,7 @@ textarea.input { resize: vertical; font: inherit; }
 
 /* dialog */
 dialog.dlg { border: 0; border-radius: var(--radius-card); padding: 0; width: min(440px, calc(100vw - 32px)); box-shadow: var(--shadow-float); color: var(--color-text); }
-dialog.dlg::backdrop { background: rgba(22, 22, 22, .55); }
+dialog.dlg::backdrop { background: rgba(var(--overlay-rgb), .55); }
 .dlg-body { padding: var(--sp-6); display: grid; gap: var(--sp-4); }
 .dlg-actions { display: flex; gap: var(--sp-2); justify-content: flex-end; flex-wrap: wrap; }
 

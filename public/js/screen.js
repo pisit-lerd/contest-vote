@@ -399,7 +399,7 @@ window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(
 function confetti() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const box = $('#confetti');
-  const colors = ['#d4a017', '#e8b931', '#b42318', '#fff8f0', '#f97066'];
+  const colors = ['#d4a017', '#FFD27A', '#31C1D7', '#EAF6F7', '#7AE6F0'];
   box.innerHTML = Array.from({ length: 140 }, () => {
     const d = 2.5 + Math.random() * 2.5;
     return `<i style="left:${Math.random() * 100}vw;background:${colors[Math.floor(Math.random() * colors.length)]};animation-duration:${d}s;animation-delay:${Math.random() * 1.2}s"></i>`;

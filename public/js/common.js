@@ -416,10 +416,10 @@ function timeUp(deadline) {
   if (!timeUpStyle) { // one place for every page (index.html does not load base.css)
     timeUpStyle = true;
     const st = document.createElement('style');
-    st.textContent = `.tu-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;pointer-events:none;background:rgba(42,20,10,.32);animation:tuFade 3.4s ease forwards}
-.tu-card{font-family:Mitr,Anuphan,sans-serif;font-weight:600;font-size:clamp(44px,9vw,170px);line-height:1.2;color:#fff8f0;padding:.18em .7em;border-radius:999px;
-background:linear-gradient(180deg,rgba(0,0,0,.2),rgba(0,0,0,0) 45%,rgba(0,0,0,.25)),repeating-linear-gradient(90deg,#9e3f16 0,#be5726 .4em,#dc7640 .8em,#e8874d .95em,#cc6532 1.25em,#ad4c1d 1.6em,#9e3f16 1.8em);
-box-shadow:0 .2em .5em rgba(40,10,0,.55),inset 0 0 0 .06em rgba(255,248,240,.7);animation:tuIn .35s cubic-bezier(.3,1.6,.5,1) both,tuShake .5s .35s ease-in-out 4}
+    st.textContent = `.tu-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;pointer-events:none;background:rgba(6,24,34,.32);animation:tuFade 3.4s ease forwards}
+.tu-card{font-family:Mitr,Anuphan,sans-serif;font-weight:600;font-size:clamp(44px,9vw,170px);line-height:1.2;color:#FFFFFF;padding:.18em .7em;border-radius:999px;
+background:linear-gradient(180deg,rgba(0,0,0,.2),rgba(0,0,0,0) 45%,rgba(0,0,0,.25)),repeating-linear-gradient(90deg,#0A4F5C 0,#0C6676 .4em,#0F7787 .8em,#12808F .95em,#0E6F7F 1.25em,#0B5A68 1.6em,#0A4F5C 1.8em);
+box-shadow:0 .2em .5em rgba(4,50,60,.55),inset 0 0 0 .06em rgba(255,255,255,.7);animation:tuIn .35s cubic-bezier(.3,1.6,.5,1) both,tuShake .5s .35s ease-in-out 4}
 .tu-shake{display:inline-block;animation:tuShake .5s ease-in-out 4}
 @keyframes tuIn{from{transform:scale(.3);opacity:0}}
 @keyframes tuShake{0%,100%{transform:translateX(0) rotate(0)}15%{transform:translateX(-.08em) rotate(-4deg)}30%{transform:translateX(.08em) rotate(4deg)}45%{transform:translateX(-.06em) rotate(-3deg)}60%{transform:translateX(.06em) rotate(3deg)}75%{transform:translateX(-.03em) rotate(-1deg)}}
