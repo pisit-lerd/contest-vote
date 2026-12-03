@@ -1309,7 +1309,17 @@ async function main() {
   await deadlineChecks();
   await deskPageChecks();
   await closedChangeChecks();
+  landingWordingChecks();
   console.log('ALL PASSED');
+}
+
+/* the landing page never tells guests where booth pictures are copied (the organisers' wish): no "Drive" in its
+   Thai text, and the server's own error wording is not shown for a failed copy */
+function landingWordingChecks() {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8')
+    .split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n'); // code only, not comments
+  for (const [f, t] of [['index.html', html], ['party.js', js]]) assert.ok(!/Drive|ไดรฟ์/.test(t), `${f}: no mention of Drive for guests`);
 }
 
 main().then(() => { srv.kill(); process.exit(0); }, (e) => { console.error('FAILED:', e); srv.kill(); process.exit(1); });

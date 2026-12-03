@@ -17,6 +17,24 @@
 <link rel="stylesheet" href="/css/party.css">
 </head>
 <body class="on-home">
+<!-- line icons used across the page (24 × 24, stroke = currentColor) -->
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-vote" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m8.5 12 2.4 2.4 4.6-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m13.5 6.5 4 4" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="M4 18l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5v5.5M12 16.3v.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v5.5M12 7.7v.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4v-9Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-retake" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M19.5 4.5v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.6 12.2a3.4 3.4 0 0 1 5.9-2.1M15.4 11.8a3.4 3.4 0 0 1-5.9 2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14.9 8.2v2.2h-2.2M9.1 15.8v-2.2h2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
 <!-- Party landing + photo page (design: "Staff Party"). Voting is at /vote, the big screen at /screen. -->
 <header class="top">
   <div class="wrap">
@@ -184,135 +202,181 @@
           <div class="bh-center">
             <h1 class="bh-logo" aria-label="Staff Party"><span>staff</span><span class="l2">party<svg class="bh-spark" viewBox="0 0 40 40" aria-hidden="true"><path d="M6 14 L30 4 L36 28 L12 36 Z" fill="currentColor" transform="rotate(8 20 20)"/></svg></span></h1>
             <p class="bh-sub" id="eventName">BeNeat Be Nice 2026</p>
+            <!-- two icon cards, then the gold "ลงชื่อโหวต" and Live Score; 2 × 2 on phones too -->
             <div class="bh-actions">
-              <button class="bh-btn main" type="button" data-cam="booth"><span class="t">ถ่ายรูปสนุกๆ</span><span class="s">Photo Booth</span></button>
-              <button class="bh-btn" type="button" data-cam="contest"><span class="t">ส่งประกวดชุด</span><span class="s">Best Costume</span></button>
-            </div>
-            <div class="bh-links">
-              <a class="live-cta bh-link" href="/screen"><i class="bh-dot"></i>Live Score</a>
-              <a class="vote-cta2 bh-link" href="/vote" id="voteLink">ลงชื่อโหวต</a>
+              <button class="bh-tile solid" type="button" data-cam="booth"><span class="bh-ic" aria-hidden="true"><svg><use href="#i-cam"/></svg></span><span class="bh-tt"><span class="t">ถ่ายรูปสนุกๆ</span><span class="s">Photo Booth</span></span></button>
+              <button class="bh-tile glass" type="button" data-cam="contest"><span class="bh-ic" aria-hidden="true"><svg><use href="#i-star"/></svg></span><span class="bh-tt"><span class="t">ส่งประกวดชุด</span><span class="s">Best Costume</span></span></button>
+              <a class="bh-chip vote" href="/vote" id="voteLink"><svg aria-hidden="true"><use href="#i-vote"/></svg><span>ลงชื่อโหวต</span></a>
+              <a class="bh-chip live" href="/screen" id="liveLink"><span class="live-badge" aria-hidden="true"><i></i><span class="lb-t">LIVE</span></span><span>Live Score</span></a>
             </div>
             <p class="bh-links-note" id="linksNote" hidden>Live Score และการโหวตจะเปิดเมื่อผู้จัดเริ่มโหวต</p>
+            <p class="bh-stat"><span><b id="heroTopics">0</b> หัวข้อประกวด</span><span><b id="heroEntries">0</b> ผู้เข้าประกวด</span></p>
           </div>
-          <p class="bh-stat"><b id="heroTopics">0</b> หัวข้อประกวด · <span id="heroEntries">0 ผู้เข้าประกวด</span></p>
         </div>
       </section>
     </div>
-    <!-- booth setup: frame → layout → count → start -->
+    <!-- booth setup: a small preview, frames in a sideways row, sheet + count as segments, "เริ่มถ่าย" always in reach -->
     <div class="screen" id="scBooth" hidden>
       <div class="screen-top"><button class="back" type="button" data-go="home">← หน้าแรก</button><h2>ถ่ายรูปสนุกๆ</h2></div>
-      <div class="studio">
+      <div class="studio booth-studio">
         <div class="stage-col">
           <div class="stage"><canvas id="stage" aria-label="ตัวอย่างกรอบที่เลือก"></canvas></div>
           <p class="stage-note" id="stageNote"></p>
         </div>
         <div class="panel">
-          <div>
-            <span class="label">1 · เลือกกรอบ</span>
-            <div class="frames" id="frames" role="radiogroup" aria-label="กรอบรูป"></div>
+          <div class="opt">
+            <span class="opt-k" id="framesLbl">1 · กรอบ <small>(เลื่อนดูได้ →)</small></span>
+            <div class="frames" id="frames" role="radiogroup" aria-labelledby="framesLbl"></div>
           </div>
-          <div>
-            <span class="label">2 · รูปแบบแผ่น</span>
-            <div class="count-row two" id="shapeRow" role="radiogroup" aria-label="รูปแบบแผ่น">
-              <button type="button" role="radio" data-shape="strip"><span class="shp tall"></span>แนวตั้ง · ตู้สติกเกอร์</button>
-              <button type="button" role="radio" data-shape="square"><span class="shp wide"></span>แนวนอน</button>
+          <div class="opt">
+            <span class="opt-k">2 · แผ่นและจำนวนรูป</span>
+            <div class="psegs">
+              <div class="pseg" id="shapeRow" role="radiogroup" aria-label="รูปแบบแผ่น">
+                <button type="button" role="radio" data-shape="strip"><span class="shp tall" aria-hidden="true"></span>แนวตั้ง</button>
+                <button type="button" role="radio" data-shape="square"><span class="shp wide" aria-hidden="true"></span>แนวนอน</button>
+              </div>
+              <div class="pseg four" id="countRow" role="radiogroup" aria-label="จำนวนรูปต่อแผ่น">
+                <button type="button" role="radio" data-n="1" aria-label="1 รูป">1<span class="u" aria-hidden="true"> รูป</span></button>
+                <button type="button" role="radio" data-n="2" aria-label="2 รูป">2<span class="u" aria-hidden="true"> รูป</span></button>
+                <button type="button" role="radio" data-n="3" aria-label="3 รูป">3<span class="u" aria-hidden="true"> รูป</span></button>
+                <button type="button" role="radio" data-n="4" aria-label="4 รูป">4<span class="u" aria-hidden="true"> รูป</span></button>
+              </div>
             </div>
           </div>
-          <div>
-            <span class="label">3 · จำนวนรูปต่อแผ่น</span>
-            <div class="count-row" id="countRow" role="radiogroup" aria-label="จำนวนรูป">
-              <button type="button" role="radio" data-n="1">1 รูป</button>
-              <button type="button" role="radio" data-n="2">2 รูป</button>
-              <button type="button" role="radio" data-n="3">3 รูป</button>
-              <button type="button" role="radio" data-n="4">4 รูป</button>
-            </div>
+          <div class="booth-go" id="boothGo">
+            <button class="shutter" id="startBooth" type="button"><span class="ring" aria-hidden="true"></span><span id="startBoothT">เริ่มถ่าย</span></button>
+            <p class="go-note" id="boothHow"></p>
           </div>
-          <button class="shutter" id="startBooth" type="button"><span class="ring"></span>เริ่มถ่าย</button>
-          <p class="stage-note left" id="boothHow"></p>
         </div>
       </div>
     </div>
 
-    <!-- contest: start → shoot → review (save / retake) → info form → board. Frame fixed to IG Post -->
+    <!-- costume contest: one card per topic taking photos (and per entry the guest already sent) -->
     <div class="screen" id="scContest" hidden>
-      <div class="screen-top"><button class="back" type="button" data-go="home">← หน้าแรก</button><h2>ถ่ายประกวด</h2></div>
-      <div class="studio">
-        <div class="stage-col">
-          <div class="stage"><canvas id="stageC" aria-label="กรอบประกวด IG Post"></canvas></div>
-          <p class="stage-note">กรอบประกวด: IG Post · 1 รูป</p>
-        </div>
-        <div class="panel">
-          <div id="contestMsg" hidden></div>
-          <div id="contestForm" class="panel-inner">
-            <button class="shutter contest" id="startContest" type="button"><span class="ring"></span>เริ่มถ่ายประกวด</button>
-            <button class="btn pick-photo" id="pickContest" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="M4 18l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>เลือกรูปจากคลังภาพ</button>
-            <p class="stage-note left">มีรูปชุดที่ถ่ายเตรียมไว้แล้วก็ใช้ได้ ระบบจะครอปให้พอดีกรอบ</p>
-          </div>
-          <div id="contestMine" hidden></div>
-        </div>
+      <div class="screen-top"><button class="back" type="button" data-go="home">← หน้าแรก</button><h2>ส่งประกวดชุด</h2></div>
+      <div class="con">
+        <div class="con-head"><h3>หัวข้อประกวด</h3><p>ส่งได้หัวข้อละ 1 รูป · เปลี่ยนรูปได้จนกว่าจะปิดโหวต</p></div>
+        <div class="tgrid" id="topicCards"></div>
+        <div id="contestPast"></div>
       </div>
     </div>
 
-    <!-- contest info form (after บันทึก) -->
+    <!-- one entry: shoot or choose a photo, then check it and fill in the details on the same screen (also editing) -->
     <div class="screen" id="scForm" hidden>
-      <div class="screen-top"><button class="back" type="button" data-go="home">← ยกเลิก</button><h2>ข้อมูลผู้ประกวด</h2></div>
-      <div class="studio">
-        <div class="stage-col">
-          <div class="stage"><canvas id="stageF" aria-label="รูปประกวดพร้อมกรอบ"></canvas></div>
-          <p class="stage-note">ชื่อ · แผนก · Concept จะขึ้นบนกรอบ</p>
+      <div class="screen-top"><button class="back" type="button" data-go="contest">← หัวข้อประกวด</button><h2 id="formH">ส่งประกวดชุด</h2></div>
+      <div class="con">
+        <div class="editbar" id="editBar" hidden role="status">
+          <svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg>
+          <span class="eb-t"><b>กำลังแก้ไขรูป</b><small id="editBarSub"></small></span>
+          <button class="eb-cancel" id="editCancel" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-x"/></svg>ยกเลิก</button>
         </div>
-        <div class="panel">
-          <ol class="flow" id="formFlow" aria-label="ขั้นตอน"></ol>
-          <div class="info-grid">
-            <div class="field wide">
-              <label class="label" for="fName">ชื่อ</label>
-              <input id="fName" type="text" maxlength="24" autocomplete="off" placeholder="เช่น มายด์">
+        <div class="ftarget" id="formTarget">
+          <span class="k">ส่งเข้าหัวข้อ</span><b id="formTopic"></b>
+          <button class="lnk" id="formChangeTopic" type="button">เปลี่ยนหัวข้อ</button>
+        </div>
+        <!-- step 1: shoot or choose -->
+        <div class="fstart" id="formStart">
+          <div class="fcard">
+            <div class="vs" id="editVs" hidden>
+              <figure><img id="vsOld" alt="รูปเดิม"><figcaption>รูปเดิม</figcaption></figure>
+              <svg class="ic vs-arr" aria-hidden="true"><use href="#i-chev"/></svg>
+              <figure><span class="vs-new" id="vsNew"></span><figcaption>รูปใหม่</figcaption></figure>
             </div>
-            <div class="field wide">
-              <label class="label" id="fDeptLabel" for="fDept">แผนก</label>
-              <select id="fDeptSel" hidden><option value="">— เลือกแผนก —</option></select>
-              <input id="fDept" type="text" maxlength="24" autocomplete="off" placeholder="เช่น Customer Service">
-            </div>
-            <div class="field wide">
-              <label class="label" for="fConcept">Concept</label>
-              <input id="fConcept" type="text" maxlength="32" autocomplete="off" placeholder="เช่น เจ้าหญิงไม้กวาด">
+            <div class="stage small" id="stageCWrap"><canvas id="stageC" aria-label="กรอบประกวด IG Post"></canvas></div>
+            <p class="ban info" id="editEffect" hidden><svg class="ic s" aria-hidden="true"><use href="#i-info"/></svg><span></span></p>
+            <button class="shutter" id="startContest" type="button"><span class="ring" aria-hidden="true"></span><span id="startContestT">ถ่ายรูปประกวด</span></button>
+            <button class="pbtn sec block" id="pickContest" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-img"/></svg><span id="pickContestT">เลือกรูปจากคลังภาพ</span></button>
+            <p class="fnote" id="startNote"></p>
+          </div>
+        </div>
+        <!-- step 2: the framed photo (caption updates as you type) beside the details -->
+        <div class="form2" id="formMain" hidden>
+          <div class="f-pic">
+            <div class="stage"><canvas id="stageF" aria-label="รูปประกวดพร้อมกรอบ"></canvas></div>
+            <div class="two-btn">
+              <button class="pbtn sm" id="formRetake" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-retake"/></svg>ถ่ายใหม่</button>
+              <button class="pbtn sm" id="formPick" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-img"/></svg>รูปอื่น</button>
             </div>
           </div>
-
-          <div class="res-actions">
-            <p class="stage-note left" id="formNote"></p>
-            <button class="shutter contest" id="submitContest" type="button" disabled>ส่งประกวด</button>
-            <button class="btn res-btn toy alt" id="formRetake" type="button"><span class="ab-ic retake" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" fill="currentColor" opacity=".25"/><path d="M15.6 10.2A4 4 0 1 0 16 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16.4 8.4v2.4H14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="rb-t"><b>ถ่ายใหม่</b><small>เปิดกล้อง กดถ่ายเมื่อพร้อม แล้วนับถอยหลัง 5 วินาที</small></span><span class="rb-go"><span class="go-arrow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span></button>
+          <div class="f-fields">
+            <p class="ban info sm" id="prefillNote" hidden><svg class="ic s" aria-hidden="true"><use href="#i-check"/></svg><span>ชื่อและแผนกเติมจากข้อมูลตอนเข้าโหวต แก้ตรงนี้ได้</span></p>
+            <div class="fl">
+              <label for="fName">ชื่อ</label>
+              <input id="fName" type="text" maxlength="24" autocomplete="off" placeholder="เช่น มายด์" aria-describedby="fNameErr">
+              <p class="ferr" id="fNameErr" hidden><svg class="ic s" aria-hidden="true"><use href="#i-alert"/></svg>ใส่ชื่อ</p>
+            </div>
+            <div class="fl">
+              <label id="fDeptLabel" for="fDept">แผนก</label>
+              <select id="fDeptSel" hidden aria-describedby="fDeptErr"><option value="">— เลือกแผนก —</option></select>
+              <input id="fDept" type="text" maxlength="24" autocomplete="off" placeholder="เช่น Customer Service" aria-describedby="fDeptErr">
+              <p class="ferr" id="fDeptErr" hidden><svg class="ic s" aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+            </div>
+            <div class="fl">
+              <label for="fConcept">Concept <span class="hint">(ขึ้นบนกรอบ ไม่เกิน 32 ตัว)</span></label>
+              <input id="fConcept" type="text" maxlength="32" autocomplete="off" placeholder="เช่น เจ้าหญิงไม้กวาด" aria-describedby="fConceptErr">
+              <p class="ferr" id="fConceptErr" hidden><svg class="ic s" aria-hidden="true"><use href="#i-alert"/></svg>ใส่ Concept ของชุด</p>
+            </div>
+            <p class="ban err" id="formErr" hidden role="alert"><svg class="ic s" aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+            <button class="shutter" id="submitContest" type="button">ส่งประกวด</button>
+            <p class="fnote c" id="formNote"></p>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- result: auto saved / submitted, back home in 5 s -->
+    <!-- booth sheet: one "บันทึกรูป" whose state changes in place, then "ถ่ายอีกแผ่น" / "หน้าแรก";
+         costume entry sent: a done card with what happens next -->
     <div class="screen" id="scResult" hidden>
-      <div class="result">
+      <div class="screen-top"><button class="back" type="button" data-go="home">← หน้าแรก</button><h2 id="resultH">ถ่ายรูปสนุกๆ</h2></div>
+      <div class="result" id="resBooth">
         <div class="result-img"><img id="resultImg" alt="รูปที่ถ่ายเสร็จแล้ว"></div>
         <div class="result-side">
           <ol class="flow" id="resultFlow" aria-label="ขั้นตอน"></ol>
-          <span class="eyebrow" id="resultKicker">เสร็จสิ้น</span>
           <h2 class="result-title" id="resultTitle">ได้รูปแล้ว!</h2>
           <p class="lede" id="resultText"></p>
-          <div class="res-actions" id="resActions"></div>
-          <p class="auto-back" id="autoBack"></p>
+          <p class="ban" id="resultBan" hidden role="status"><svg class="ic s" aria-hidden="true"><use href="#i-info"/></svg><span></span></p>
+          <button class="pbtn pri block save-btn" id="saveBtn" type="button"></button>
+          <button class="pbtn sec block sm" id="saveLocal" type="button" hidden><svg class="ic s" aria-hidden="true"><use href="#i-down"/></svg>เก็บลงเครื่องอย่างเดียว</button>
+          <div class="two-btn">
+            <button class="pbtn sm" id="againBtn" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-retake"/></svg>ถ่ายอีกแผ่น</button>
+            <button class="pbtn sm" type="button" data-go="home"><svg class="ic s" aria-hidden="true"><use href="#i-home"/></svg>หน้าแรก</button>
+          </div>
         </div>
+      </div>
+      <div class="done-wrap" id="resDone" hidden>
+        <div class="done-card" role="status">
+          <span class="done-ok" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+          <h2 class="done-t" id="doneTitle"></h2>
+          <p class="done-p" id="doneText"></p>
+          <img class="done-img" id="doneImg" alt="รูปประกวดที่ส่งแล้ว">
+        </div>
+        <div class="done-acts" id="doneActions"></div>
       </div>
     </div>
   </section>
 </main>
 
 <div class="shoot" id="shoot" hidden role="dialog" aria-modal="true" aria-label="กำลังถ่ายรูป">
-  <canvas id="shootCanvas"></canvas>
+  <div class="shoot-top">
+    <button class="shoot-btn" id="shootCancel" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-x"/></svg><span id="shootCancelT">ยกเลิก</span></button>
+    <div class="shoot-count" id="shootCount"><span id="shootLbl"></span><span class="sdots" id="shootDots" aria-hidden="true"></span></div>
+    <button class="shoot-btn shoot-flip" id="shootFlip" type="button" hidden aria-label="สลับกล้องหน้า/หลัง"><svg class="ic s" aria-hidden="true"><use href="#i-flip"/></svg><span>สลับกล้อง</span></button>
+  </div>
+  <div class="shoot-stage"><canvas id="shootCanvas"></canvas></div>
+  <p class="shoot-hint" id="shootHint" hidden>จัดท่าให้อยู่ในเส้นประ แล้วกดปุ่มกลม</p>
+  <div class="shoot-bot">
+    <div class="shoot-thumbs" id="shootThumbs"></div>
+    <div class="shoot-mid" id="shootMid"><button class="shoot-go" id="shootGo" type="button" hidden aria-label="กดถ่ายรูป"></button></div>
+    <span></span>
+  </div>
   <div class="shoot-num" id="shootNum" aria-live="assertive"></div>
-  <div class="shoot-lbl" id="shootLbl"></div>
-  <div class="shoot-err" id="shootErr" hidden role="alert"><b>เปิดกล้องไม่ได้</b><p id="shootErrText"></p><button class="btn primary" id="shootRetry" type="button">ลองอีกครั้ง</button></div>
-  <button class="shoot-cancel" id="shootCancel" type="button">ยกเลิก</button>
-  <button class="shoot-go" id="shootGo" type="button" hidden aria-label="กดเพื่อถ่ายรูป"><span class="sg-ring" aria-hidden="true"></span><span class="sg-t">กดถ่าย</span></button>
-  <button class="shoot-flip" id="shootFlip" type="button" hidden aria-label="สลับกล้องหน้า/หลัง"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.6 12.2a3.4 3.4 0 0 1 5.9-2.1M15.4 11.8a3.4 3.4 0 0 1-5.9 2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14.9 8.2v2.2h-2.2M9.1 15.8v-2.2h2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>สลับกล้อง</span></button>
+  <div class="shoot-err" id="shootErr" hidden role="alert">
+    <b>เปิดกล้องไม่ได้</b>
+    <p id="shootErrText"></p>
+    <ol id="shootErrSteps" hidden><li>แตะ “aA” หรือรูปแม่กุญแจที่แถบที่อยู่</li><li>เลือก “กล้อง” → “อนุญาต”</li><li>กด “ลองอีกครั้ง”</li></ol>
+    <button class="pbtn pri block" id="shootRetry" type="button">ลองอีกครั้ง</button>
+    <button class="pbtn sec block sm" id="shootFallback" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-cam"/></svg>ใช้แอปกล้องของเครื่องแทน</button>
+  </div>
   <div class="shoot-flash" id="shootFlash"></div>
   <video id="liveVid" playsinline muted></video>
 </div>
