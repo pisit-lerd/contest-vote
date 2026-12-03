@@ -306,6 +306,44 @@ async function photoPageChecks() {
   driveSrv.close();
 }
 
+/* ================= copying contestants from another topic (round-one finalists into the final) ================= */
+async function copyContestantChecks() {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const r1 = ok(await req('POST', '/api/admin/topics', { title: 'รอบแรก', maxVotes: 1 }));
+  const c1 = ok(await req('POST', `/api/admin/topics/${r1.id}/contestants`, { number: '1', name: 'หนึ่ง', photo: png }));
+  const c2 = ok(await req('POST', `/api/admin/topics/${r1.id}/contestants`, { number: '2', name: 'สอง' }));
+  ok(await req('POST', `/api/admin/topics/${r1.id}/contestants`, { number: '3', name: 'สาม' }));
+  ok(await req('PUT', `/api/admin/topics/${r1.id}`, { status: 'open' }));
+  const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+  const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
+  ok(await req('POST', '/api/vote', { topicId: r1.id, picks: [c1.id] }, H));
+  ok(await req('PUT', `/api/admin/topics/${r1.id}`, { status: 'closed' }));
+  const fin = ok(await req('POST', '/api/admin/topics', { title: 'รอบชิง', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${fin.id}/contestants`, { number: '1', name: 'คนเดิมในรอบชิง' }));
+  const copy = (b) => req('POST', `/api/admin/topics/${fin.id}/contestants/copy`, b);
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await copy({ fromTopicId: r1.id, contestantIds: [c1.id] })).status, 401, 'admin only');
+  cookie = adminCookie;
+  assert.equal((await copy({ fromTopicId: fin.id, contestantIds: [c1.id] })).status, 400, 'not from itself');
+  assert.equal((await copy({ fromTopicId: 'nope', contestantIds: [c1.id] })).status, 400);
+  assert.equal((await copy({ fromTopicId: r1.id, contestantIds: [] })).status, 400);
+  const st = ok(await copy({ fromTopicId: r1.id, contestantIds: [c1.id, c2.id] }));
+  assert.equal(st.copied, 2);
+  const f = st.topics.find((t) => t.id === fin.id), src = st.topics.find((t) => t.id === r1.id);
+  assert.deepEqual(f.contestants.map((c) => [c.number, c.name]), [['1', 'คนเดิมในรอบชิง'], ['2', 'สอง'], ['3', 'หนึ่ง']], 'free numbers kept, a taken one moves to the next');
+  const one = f.contestants.find((c) => c.name === 'หนึ่ง');
+  assert.ok(one.photo && one.photo !== c1.photo, 'own photo file');
+  assert.equal(src.contestants.length, 3, 'round one keeps everyone');
+  assert.equal(src.results.find((c) => c.id === c1.id).votes, 1, 'round one keeps its votes');
+  assert.ok(f.results.every((c) => c.votes === 0), 'copies start at 0');
+  assert.equal((await copy({ fromTopicId: r1.id, contestantIds: [c1.id] })).status, 409, 'no copying the same person twice');
+  ok(await req('DELETE', `/api/admin/topics/${fin.id}/contestants/${one.id}`));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(fs.existsSync(path.join(DATA, 'uploads', path.basename(c1.photo))), 'deleting the copy keeps the original photo');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('copiedFrom'), 'link to the source stays admin-only');
+  for (const t of [r1, fin]) ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+}
+
 /* ================= voting deadline: the server closes a topic on time and refuses late votes ================= */
 async function deadlineChecks() {
   const t = ok(await req('POST', '/api/admin/topics', { title: 'มีเวลาปิด', maxVotes: 1 }));
@@ -774,6 +812,7 @@ async function main() {
   assert.match((await req('POST', '/api/admin/mail/send', { which: 'failed' })).data.error, /BREVO_API_KEY/);
 
   await photoPageChecks();
+  await copyContestantChecks();
   await deadlineChecks();
   console.log('ALL PASSED');
 }

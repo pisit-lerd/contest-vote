@@ -148,6 +148,10 @@ The first time the admin page opens, a checklist at the top walks through steps 
 
    If you choose names ("กรอกชื่อ"), paste the staff list first.
 2. **Contest topics**: create topics, set how many contestants each guest may pick, and add contestants with photos.
+   "ดึงจากหัวข้ออื่น" copies contestants from another topic, for example round-one finalists into the final: pick the
+   topic, tick people (or "3/5/10 อันดับแรก" by that topic's votes). It is a copy: the first topic keeps everyone and
+   its votes, the copies start at 0, each has its own photo file, and someone already copied cannot be copied twice.
+   Numbers stay the same where free; a number already taken gets the next one after the highest.
 3. **Rehearse**: vote from real phones, then go to "ตั้งค่างาน" (event settings) → "ล้างผลโหวตทั้งหมด" (clear all
    votes).
 4. **Big screen**: open `/screen` on the projector computer and press F for full screen. Control it from the

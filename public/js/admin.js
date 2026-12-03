@@ -307,13 +307,18 @@ function topicCard(t, i, n) {
         <button class="btn btn-ghost btn-sm icon-btn" data-act="edit-c" data-id="${t.id}" data-cid="${c.id}" aria-label="แก้ไข ${esc(c.name)}">${icon('pencil')}</button>
         <button class="btn btn-ghost btn-sm icon-btn" data-act="del-c" data-id="${t.id}" data-cid="${c.id}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>
       </li>`).join('')}</ul>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต</p>'}
-      <div class="row">
-        <button class="btn btn-primary btn-sm" data-act="add-c" data-id="${t.id}">${icon('plus')}เพิ่มผู้เข้าประกวด</button>
-        <span class="spacer"></span>
-        <button class="btn btn-ghost btn-sm icon-btn" data-act="move" data-dir="up" data-id="${t.id}" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อขึ้น">${icon('chevronUp')}</button>
-        <button class="btn btn-ghost btn-sm icon-btn" data-act="move" data-dir="down" data-id="${t.id}" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อลง">${icon('chevronDown')}</button>
-        <button class="btn btn-sm" data-act="edit-t" data-id="${t.id}">${icon('pencil')}แก้ไขหัวข้อ</button>
-        <button class="btn btn-danger btn-sm" data-act="del-t" data-id="${t.id}">${icon('trash')}ลบหัวข้อ</button>
+      <div class="topic-acts">
+        <div class="c-acts">
+          <button class="btn btn-primary btn-sm" data-act="add-c" data-id="${t.id}">${icon('plus')}เพิ่มผู้เข้าประกวด</button>
+          ${A.st.topics.some((x) => x.id !== t.id && x.contestants.length) ? `<button class="btn btn-sm" data-act="copy-c" data-id="${t.id}">${icon('users')}ดึงจากหัวข้ออื่น</button>` : ''}
+        </div>
+        <div class="t-acts"><span class="t-grp">
+          <button class="btn btn-ghost btn-sm icon-btn" data-act="move" data-dir="up" data-id="${t.id}" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อขึ้น">${icon('chevronUp')}</button>
+          <button class="btn btn-ghost btn-sm icon-btn" data-act="move" data-dir="down" data-id="${t.id}" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อลง">${icon('chevronDown')}</button></span>
+          <span class="t-grp t-edit">
+          <button class="btn btn-sm" data-act="edit-t" data-id="${t.id}" aria-label="แก้ไขหัวข้อ ${esc(t.title)}">${icon('pencil')}<span>แก้ไข<span class="hide-sm">หัวข้อ</span></span></button>
+          <button class="btn btn-danger btn-sm" data-act="del-t" data-id="${t.id}" aria-label="ลบหัวข้อ ${esc(t.title)}">${icon('trash')}<span>ลบ<span class="hide-sm">หัวข้อ</span></span></button></span>
+        </div>
       </div></div>` : ''}
   </section>`;
 }
@@ -821,6 +826,7 @@ async function onAct(e) {
       act(b, area, () => api('POST', `/api/admin/topics/${id}/move`, { dir: b.dataset.dir })); break;
     case 'edit-t': topicDialog(t); break;
     case 'add-c': contestantDialog(t, null); break;
+    case 'copy-c': copyContestantsDialog(t); break;
     case 'edit-c': contestantDialog(t, t.contestants.find((c) => c.id === cid)); break;
     case 'del-t': {
       const ok = await confirmDialog({
@@ -1005,6 +1011,70 @@ function topicDialog(t) {
 function nextNumber(t) {
   const nums = t.contestants.map((c) => parseInt(c.number, 10)).filter((n) => !isNaN(n));
   return String(nums.length ? Math.max(...nums) + 1 : 1);
+}
+
+/* bring contestants over from another topic, e.g. round-one finalists into the final (a copy: round one keeps its votes) */
+function copyContestantsDialog(t) {
+  const sources = A.st.topics.filter((x) => x.id !== t.id && x.contestants.length);
+  const already = new Set(t.contestants.map((c) => c.copiedFrom).filter(Boolean));
+  const pick = sources.find((x) => x.status === 'closed') || sources[0];
+  const STATUS_TEXT = { draft: 'ยังไม่เปิดโหวต', open: 'เปิดโหวตอยู่', closed: 'ปิดโหวตแล้ว' };
+  const listHtml = (src) => {
+    const voted = src.voters > 0;
+    const tops = [3, 5, 10].filter((n) => n < src.results.length);
+    return `<div class="copy-tools">
+        <span class="small muted">${voted ? `เรียงตามคะแนน · ${STATUS_TEXT[src.status] || ''} · โหวตแล้ว ${src.voters} คน` : 'ยังไม่มีคนโหวต · เรียงตามหมายเลข'}</span>
+        <div class="copy-quick" role="group" aria-label="เลือกเร็ว">
+          ${voted ? tops.map((n) => `<button type="button" class="btn btn-sm" data-top="${n}">${n} อันดับแรก</button>`).join('') : ''}
+          <button type="button" class="btn btn-sm" data-top="all">ทั้งหมด</button></div>
+        <div class="copy-count"><span class="small" aria-live="polite" data-count></span>
+          <button type="button" class="btn btn-ghost btn-sm" data-top="0">ล้างที่เลือก</button></div></div>
+      <ul class="copy-list">${src.results.map((c) => {
+        const has = already.has(c.id);
+        const sub = has ? 'มีในหัวข้อนี้แล้ว' : voted ? `อันดับ ${c.rank} · ${c.votes} คะแนน` : '';
+        return `<li><label class="copy-row${has ? ' is-done' : ''}">
+          <input type="checkbox" name="cid" value="${c.id}" data-rank="${voted ? c.rank : 0}" ${has ? 'disabled' : ''}>
+          ${c.photo ? photoHtml(c, 44) : `<span class="copy-ph" aria-hidden="true">${icon('users')}</span>`}
+          <span class="copy-t"><span class="copy-nm"><b class="no">${esc(c.number)}</b>${esc(c.name)}</span>
+            ${sub ? `<span class="copy-sub">${sub}</span>` : ''}</span></label></li>`;
+      }).join('')}</ul>`;
+  };
+  formDialog('ดึงผู้เข้าประกวดจากหัวข้ออื่น', `
+    <p class="small muted copy-to">ใส่ใน <b>${esc(t.title)}</b> · คัดลอกชื่อและรูปมา หัวข้อเดิมกับผลโหวตเดิมยังอยู่ครบ คนที่ดึงมาเริ่มที่ 0 คะแนน</p>
+    <div class="field"><label for="cp-from">จากหัวข้อ</label>
+      <select id="cp-from" name="from" class="input">${sources.map((x) => `<option value="${x.id}"${x === pick ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select></div>
+    <div id="cp-list" class="copy-box">${listHtml(pick)}</div>
+    <p class="hint">ใช้หมายเลขเดิมถ้ายังว่าง ถ้าซ้ำจะได้หมายเลขถัดไป</p>`,
+  'ดึงผู้เข้าประกวด', async (f) => {
+    const ids = [...f.querySelectorAll('input[name=cid]:checked')].map((x) => x.value);
+    if (!ids.length) throw new Error('เลือกผู้เข้าประกวดอย่างน้อย 1 คน');
+    const r = await api('POST', `/api/admin/topics/${t.id}/contestants/copy`, { fromTopicId: f.querySelector('#cp-from').value, contestantIds: ids });
+    A.st = r; renderMain();
+    toast(`ดึงมา ${r.copied} คนแล้ว${r.skipped ? ` · ข้ามคนที่มีอยู่แล้ว ${r.skipped} คน` : ''}`);
+  }, (dlg) => {
+    dlg.classList.add('dlg-wide', 'dlg-copy');
+    const box = dlg.querySelector('#cp-list'), go = dlg.querySelector('.dlg-actions .btn-primary');
+    const count = () => {
+      const n = box.querySelectorAll('input[name=cid]:checked').length;
+      const free = box.querySelectorAll('input[name=cid]:not(:disabled)').length;
+      box.querySelector('[data-count]').textContent = `เลือกแล้ว ${n} จาก ${free} คน`;
+      box.querySelector('[data-top="0"]').hidden = !n;
+      go.textContent = n ? `ดึง ${n} คน` : 'ดึงผู้เข้าประกวด';
+      go.disabled = !n;
+    };
+    dlg.querySelector('#cp-from').addEventListener('change', (e) => { box.innerHTML = listHtml(sources.find((x) => x.id === e.target.value)); count(); });
+    box.addEventListener('change', count);
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-top]');
+      if (!b) return;
+      // "N อันดับแรก" goes by rank, so people tied on the last place all come along
+      const boxes = [...box.querySelectorAll('input[name=cid]')];
+      const n = b.dataset.top === 'all' ? Infinity : Number(b.dataset.top);
+      boxes.forEach((x, i) => { x.checked = !x.disabled && (Number(x.dataset.rank) || i + 1) <= n; });
+      count();
+    });
+    count();
+  });
 }
 
 function contestantDialog(t, c) {
