@@ -132,7 +132,15 @@ const SCREENS = [['#scHome', 'home'], ['#scBooth', 'booth'], ['#scContest', 'con
 function goScreen(name, push = true) {
   P.screen = name;
   if (name === 'booth' || name === 'contest') P.mode = name;
-  if (name === 'cform') P.mode = 'contest';
+  if (name === 'cform') {
+    P.mode = 'contest';
+    // a new entry starts from the name + department the guest gave when joining with a code (still editable here)
+    const pf = P.me?.profile;
+    if (!P.editId && pf) {
+      if (!P.cName && pf.name) P.cName = [...pf.name].slice(0, 24).join(''); // the entry form takes 24 characters
+      if (!P.cDept && pf.dept) P.cDept = pf.dept;
+    }
+  }
   if (name === 'home' && P.editId) endEdit();
   // the list of one's own entries changes when the admin approves or a topic closes: refresh it on the way in
   if (name === 'contest') loadMine().then(() => { if (P.screen === 'contest') renderContestSetup(); });

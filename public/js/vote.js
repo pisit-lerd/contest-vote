@@ -6,7 +6,7 @@ const S = {
   pub: null,          // public snapshot from server
   token: localStorage.getItem(TOKEN_KEY),
   me: null,           // { label, picks: {topicId: [cid]} }
-  view: { name: 'loading' }, // loading | join | list | topic
+  view: { name: 'loading' }, // loading | join | profile | list | topic
   drafts: {},         // topicId -> [cid] (unsaved selection)
   joinError: '',
   topicMsg: null,     // { kind, text } shown on topic view
@@ -48,7 +48,7 @@ async function join(body) {
   S.token = r.token; localStorage.setItem(TOKEN_KEY, r.token);
   await loadMe();
   if (urlCode) history.replaceState(null, '', location.pathname + (urlNext ? '?next=' + urlNext : ''));
-  if (urlNext) backToPhotoPage();
+  if (urlNext && !S.me?.needsProfile) backToPhotoPage(); // with a name/department still to give, that step comes first
 }
 
 // name mode: each attempt carries a solved puzzle (server: anti name-guessing without locking out
@@ -72,7 +72,7 @@ async function joinByName(name, onSlow) {
 }
 
 async function ensureSession() {
-  if (await loadMe()) { if (urlNext) return backToPhotoPage(); S.view = { name: 'list' }; return render(); }
+  if (await loadMe()) { if (urlNext && !S.me.needsProfile) return backToPhotoPage(); S.view = { name: 'list' }; return render(); }
   const mode = S.pub.event.accessMode;
   if (mode === 'open') { await join({}); S.view = { name: 'list' }; return render(); }
   if (mode === 'code' && urlCode) {
@@ -128,6 +128,10 @@ function render() {
   $('#bar').hidden = true;
   renderCheerFab();
   if (v.name === 'join') return renderJoin();
+  // code mode: name + department are asked once, before anything else (the server refuses votes until then)
+  if ((S.me?.needsProfile || v.name === 'profile') && $('#profile-form')?.contains(document.activeElement)) return; // a live update while typing
+  if (S.me?.needsProfile) return renderProfile(true);
+  if (v.name === 'profile') return renderProfile(false);
   if (v.name === 'list') return renderList();
   if (v.name === 'topic') {
     const t = topicById(v.id);
@@ -199,6 +203,60 @@ function renderJoin() {
       }
     });
   });
+}
+
+/* code mode: "ข้อมูลของคุณ" — name + department, required once before voting, editable later from the list.
+ * A name the admin gave (email list) is shown read-only; only the department is asked then. */
+let profileErr = '';
+function renderProfile(required) {
+  const p = S.me.profile || { name: '', dept: '' };
+  const deps = S.pub.entries?.departments || [];
+  const draft = S.profileDraft || { name: p.name || localStorage.getItem(NICK_KEY) || '', dept: p.dept || '' };
+  const err = profileErr ? `<p class="field-error" id="pf-err" role="alert">${icon('alert')}<span>${esc(profileErr)}</span></p>` : '';
+  const nameField = p.fixedName
+    ? `<div class="field"><span class="label">ชื่อ</span><p class="pf-fixed">${esc(p.name)}</p><p class="hint">ผู้จัดตั้งชื่อนี้ไว้ให้แล้ว</p></div>`
+    : `<div class="field"><label for="pf-name">ชื่อ-นามสกุล หรือชื่อเล่น</label>
+        <input id="pf-name" class="input" maxlength="40" autocomplete="name" enterkeyhint="next" value="${esc(draft.name)}" placeholder="เช่น มายด์ สมใจ"></div>`;
+  const deptField = deps.length
+    ? `<div class="field"><label for="pf-dept">แผนก</label>
+        <select id="pf-dept" class="input"><option value="">— เลือกแผนก —</option>${deps.map((d) => `<option value="${esc(d)}"${d === draft.dept ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select></div>`
+    : `<div class="field"><label for="pf-dept">แผนก</label>
+        <input id="pf-dept" class="input" maxlength="24" autocomplete="organization-title" enterkeyhint="done" value="${esc(draft.dept)}" placeholder="เช่น Customer Service"></div>`;
+  $('#app').innerHTML = `
+    <form class="card join profile-form" id="profile-form" novalidate>
+      ${required ? '<p class="pf-step">อีกขั้นเดียวก็เริ่มโหวตได้</p>' : ''}
+      <h2>ข้อมูลของคุณ</h2>
+      <p class="hint">${required ? 'กรอกครั้งเดียวก่อนเริ่มโหวต ' : ''}ผู้จัดใช้ดูว่าใครมาร่วมงานบ้าง · ไม่ขึ้นจอใหญ่ และไม่มีใครเห็นว่าคุณโหวตใคร</p>
+      ${nameField}${deptField}${err}
+      <button class="btn btn-primary btn-block" type="submit">${required ? 'เริ่มโหวต' : 'บันทึก'}</button>
+      ${required ? '' : '<button class="btn btn-ghost btn-block" type="button" id="pf-cancel">ยกเลิก</button>'}
+    </form>`;
+  const keep = () => { S.profileDraft = { name: $('#pf-name')?.value ?? draft.name, dept: $('#pf-dept').value }; };
+  $('#pf-name')?.addEventListener('input', keep);
+  $('#pf-dept').addEventListener('input', keep);
+  $('#pf-dept').addEventListener('change', keep);
+  $('#pf-cancel')?.addEventListener('click', () => { S.profileDraft = null; profileErr = ''; go({ name: 'list' }, false); });
+  $('#profile-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = ($('#pf-name')?.value ?? '').trim(), dept = $('#pf-dept').value.trim();
+    if (!p.fixedName && !name) { profileErr = 'กรุณากรอกชื่อ'; keep(); renderProfile(required); $('#pf-name').focus(); return; }
+    if (!dept) { profileErr = 'กรุณาเลือกแผนก'; keep(); renderProfile(required); $('#pf-dept').focus(); return; }
+    const btn = e.submitter || $('#profile-form .btn-primary');
+    busy(btn, async () => {
+      try {
+        const r = await api('PUT', '/api/me/profile', { name, dept }, { 'X-Voter-Token': S.token });
+        S.me.profile = r.profile; S.me.needsProfile = r.needsProfile; S.profileDraft = null; profileErr = '';
+        if (r.profile?.name && !r.profile.fixedName) localStorage.setItem(NICK_KEY, r.profile.name);
+        if (urlNext) return backToPhotoPage();
+        toast(required ? 'พร้อมโหวตแล้ว' : 'บันทึกข้อมูลแล้ว');
+        go({ name: 'list' }, false);
+      } catch (err2) {
+        if (err2.status === 401) { localStorage.removeItem(TOKEN_KEY); S.token = null; S.me = null; S.view = { name: 'join' }; return render(); }
+        profileErr = err2.message; keep(); renderProfile(required);
+      }
+    });
+  });
+  if (!matchMedia('(pointer: coarse)').matches) ($('#pf-name') || $('#pf-dept')).focus();
 }
 
 function statusBadge(t) {
@@ -374,7 +432,7 @@ function renderTopic(t) {
 
 /* ---------- cheers: emoji and short text that float over the big screen (not kept) ---------- */
 
-const cheerOn = () => S.pub && S.token && S.view.name !== 'join' && S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text);
+const cheerOn = () => S.pub && S.token && S.view.name !== 'join' && S.view.name !== 'profile' && !S.me?.needsProfile && S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text);
 function renderCheerFab() {
   const fab = $('#cheer-fab');
   fab.hidden = !cheerOn();
@@ -516,7 +574,10 @@ function meHtml() {
   }
   const nick = localStorage.getItem(NICK_KEY) || '';
   const show = localStorage.getItem(SHOWCODE_KEY) === '1';
-  const name = S.me.fixedName
+  const pf = S.me.profile;
+  const name = pf // code mode: the name + department given at the start, editable here
+    ? `<button class="me-name me-profile" id="pf-edit" aria-label="แก้ชื่อและแผนก"><span>สวัสดี <b>${esc(pf.name)}</b>${pf.dept ? ` <span class="me-dept">· ${esc(pf.dept)}</span>` : ''}</span>${icon('pencil')}</button>`
+    : S.me.fixedName
     ? `<p class="me-name fixed">สวัสดี <b>${esc(S.me.fixedName)}</b></p>` // set by the admin (email list): not editable
     : editingNick
     ? `<form class="me-edit" id="nick-form"><label class="visually-hidden" for="nick">ชื่อของคุณ</label>
@@ -537,6 +598,7 @@ function bindMe() {
   if (editingNick && meTyping) { const i = $('#nick'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   $('#nick')?.addEventListener('focus', () => { meTyping = true; });
   $('#nick')?.addEventListener('blur', () => { setTimeout(() => { meTyping = !!document.activeElement && document.activeElement.id === 'nick'; }, 0); });
+  $('#pf-edit')?.addEventListener('click', () => { S.profileDraft = null; profileErr = ''; go({ name: 'profile' }); });
   const eye = $('#me-eye');
   if (eye) eye.addEventListener('click', () => {
     localStorage.setItem(SHOWCODE_KEY, localStorage.getItem(SHOWCODE_KEY) === '1' ? '0' : '1');

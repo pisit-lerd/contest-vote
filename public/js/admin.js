@@ -511,6 +511,7 @@ function tabSettings() {
         ${st.codes.total || st.desk?.codes || st.desk?.handed ? `<button class="btn btn-danger" data-act="del-codes">${icon('trash')}ลบรหัสทั้งหมด</button>` : ''}
       </div>
     </section>
+    ${peopleCard(st)}
     <section class="card panel" id="desk-box">
       <h2>จุดลงทะเบียนหน้างาน <span class="muted small">(ไม่บังคับ)</span></h2>
       <p class="hint">แทนการแจกบัตรกระดาษหรือส่งอีเมล: เปิดหน้านี้บนแท็บเล็ตหรือโน้ตบุ๊กที่โต๊ะลงทะเบียน (ไม่ใช่จอใหญ่) จอแสดง QR สำหรับรับบัตร แขกสแกนแล้วกด "รับบัตร" บนมือถือ จะได้บัตรโหวตพร้อมปุ่มบันทึกเป็นรูป QR บนจอเปลี่ยนเองหลังมีคนรับ และทุกนาทีถ้าไม่มีใครรับ · จอไม่แสดงรหัสโหวต · คนที่สแกนไม่ได้ให้ใช้บัตรกระดาษสำรอง</p>
@@ -571,6 +572,42 @@ function tabSettings() {
       <p class="small muted">ลบโหวตทุกหัวข้อและรายชื่อคนที่เข้าโหวต (หัวข้อ ผู้เข้าประกวด และรหัสโหวตยังอยู่) ใช้ตอนซ้อมเสร็จแล้วจะเริ่มงานจริง ย้อนกลับไม่ได้ — ดาวน์โหลด CSV เก็บไว้ก่อน</p>
       <div class="row"><button class="btn btn-danger" data-act="reset">${icon('trash')}ล้างผลโหวตทั้งหมด</button></div>
     </section>`;
+}
+
+/* ---------- settings: who joined with a code (name + department) ----------
+ * Counts come with the admin state; the list itself loads on demand. Nothing here says how anyone voted. */
+const HOW_TH = { card: 'บัตร', desk: 'โต๊ะลงทะเบียน', email: 'อีเมล' };
+const PEOPLE_MAX = 300;
+function peopleCard(st) {
+  const c = st.participants || { joined: 0, filled: 0 }, p = A.people;
+  const n = (x) => x.toLocaleString('th-TH');
+  return `<section class="card panel" id="people-box">
+    <div class="row" style="justify-content:space-between"><h2>ผู้เข้าร่วม</h2>
+      <div class="row">${p ? `<button class="btn btn-sm" data-act="people-load">${icon('refresh')}โหลดใหม่</button>` : ''}
+        <a class="btn btn-sm" href="/api/admin/participants.csv" download>${icon('download')}CSV</a></div></div>
+    ${errBanner('people')}
+    <div class="row" style="gap:var(--sp-6)">
+      <div><p class="small muted">เข้าด้วยรหัสแล้ว</p><p class="stat">${n(c.joined)}</p></div>
+      <div><p class="small muted">กรอกชื่อและแผนกแล้ว</p><p class="stat">${n(c.filled)}</p></div>
+    </div>
+    ${p ? `${p.byDept.length ? `<ul class="people-depts">${p.byDept.map((d) => `<li><span>${esc(d.dept)}</span><b>${n(d.n)}</b></li>`).join('')}</ul>` : ''}
+      <div class="field"><label for="people-q">ค้นหาชื่อหรือแผนก</label>
+        <input id="people-q" class="input" type="search" value="${esc(A.peopleQ || '')}" placeholder="พิมพ์ชื่อหรือแผนก" autocomplete="off"></div>
+      <div id="people-list">${peopleListHtml()}</div>`
+    : `<button class="btn" data-act="people-load">${icon('users')}ดูรายชื่อ</button>`}
+    <p class="hint">แขกที่เข้าด้วยรหัสกรอกชื่อและแผนกเองก่อนเริ่มโหวต (ชื่อที่ผู้จัดตั้งไว้ในรายชื่ออีเมลแก้ไม่ได้) ระบบตรวจไม่ได้ว่าเป็นชื่อจริง · ไม่มีข้อมูลว่าใครโหวตใคร · เป็นข้อมูลส่วนบุคคล ลบได้ด้วย "ล้างผลโหวตทั้งหมด" หลังจบงาน</p>
+  </section>`;
+}
+function peopleListHtml() {
+  const q = (A.peopleQ || '').trim().toLowerCase();
+  const all = A.people?.list || [];
+  const list = q ? all.filter((x) => `${x.name} ${x.dept}`.toLowerCase().includes(q)) : all;
+  if (!list.length) return `<p class="small muted">${all.length ? 'ไม่พบชื่อที่ค้นหา' : 'ยังไม่มีใครเข้าด้วยรหัส'}</p>`;
+  return `<ul class="people-list">${list.slice(0, PEOPLE_MAX).map((x) => `<li>
+      <span class="pl-name">${x.name ? esc(x.name) : '<span class="muted">ยังไม่กรอก</span>'}</span>
+      <span class="pl-dept">${x.dept ? esc(x.dept) : '–'}</span>
+      <span class="pl-meta small muted">${HOW_TH[x.how] || ''} · ${fmtTime(x.joinedAt)}</span></li>`).join('')}</ul>
+    ${list.length > PEOPLE_MAX ? `<p class="hint">แสดง ${PEOPLE_MAX} จาก ${list.length.toLocaleString('th-TH')} คน พิมพ์ค้นหาเพื่อดูคนอื่น หรือดาวน์โหลด CSV</p>` : ''}`;
 }
 
 /* ---------- settings: codes by email ---------- */
@@ -864,6 +901,8 @@ function entryArea(id) {
 /* ---------- events ---------- */
 
 function bind(main) {
+  const pq = main.querySelector('#people-q');
+  if (pq) pq.addEventListener('input', () => { A.peopleQ = pq.value; const l = $('#people-list'); if (l) l.innerHTML = peopleListHtml(); });
   const cw = main.querySelector('#cheer-words-box');
   if (cw) cw.addEventListener('toggle', () => { A.cheerWordsOpen = cw.open; });
   main.querySelectorAll('[data-go-tab]').forEach((b) => b.addEventListener('click', () => {
@@ -954,6 +993,9 @@ async function onAct(e) {
   const t = id && findT(id);
   const area = A.tab === 'screen' ? 'screen' : 't-' + id;
   switch (a) {
+    case 'people-load':
+      act(b, 'people', async () => { A.people = await api('GET', '/api/admin/participants'); }, null);
+      break;
     case 'bt-del': {
       const types = (A.st.bonusTypes || []).filter((x) => x.id !== b.dataset.bid);
       act(b, 'bonus-types', () => api('PUT', '/api/admin/bonus-types', { types }), 'ลบประเภทแล้ว');
@@ -1128,7 +1170,7 @@ async function onAct(e) {
     case 'reset': {
       const ok = await confirmDialog({
         title: 'ล้างผลโหวตทั้งหมด?',
-        body: `โหวต ${A.st.ballotCount.toLocaleString('th-TH')} รายการจากทุกหัวข้อ และคะแนนพิเศษทั้งหมด จะหายไป ย้อนกลับไม่ได้`,
+        body: `โหวต ${A.st.ballotCount.toLocaleString('th-TH')} รายการจากทุกหัวข้อ คะแนนพิเศษทั้งหมด และรายชื่อผู้เข้าร่วม (ชื่อ/แผนก) จะหายไป ย้อนกลับไม่ได้`,
         confirmLabel: 'ล้างผลโหวต', cancelLabel: 'เก็บไว้', typeToConfirm: 'ล้างผล',
       });
       if (ok) act(b, 'reset', () => api('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }), 'ล้างผลโหวตแล้ว');

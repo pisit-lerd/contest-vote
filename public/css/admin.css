@@ -250,3 +250,16 @@ dialog.dlg-copy .dlg-actions { position: sticky; bottom: 0; margin: 0 calc(-1 * 
   .intake { padding: var(--sp-3); }
   .in-toggle { flex: 1 1 100%; }
 }
+/* settings: who joined with a code */
+.people-depts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.people-depts li { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 4px 4px 4px 12px; border-radius: 999px; background: var(--color-surface-2); border: 1px solid var(--color-border); font-size: var(--fs-14); }
+.people-depts b { min-width: 28px; padding: 2px 8px; border-radius: 999px; background: var(--color-surface); text-align: center; }
+.people-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); max-height: 60vh; overflow: auto; }
+.people-list li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); }
+.pl-name { font-weight: 600; overflow-wrap: anywhere; }
+.pl-dept { overflow-wrap: anywhere; }
+.pl-meta { white-space: nowrap; }
+@media (max-width: 560px) {
+  .people-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .pl-meta { grid-column: 1 / -1; }
+}
