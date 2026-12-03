@@ -1671,6 +1671,44 @@ app.post('/api/admin/topics/:id/contestants', (req, res) => {
   res.json(c);
 });
 
+/* copy contestants from another topic (e.g. round-one finalists into the final). A copy, not a move: the source
+ * topic and its votes stay as they are, and the copy starts at 0 votes. Each copy gets its own photo file, so deleting
+ * it in one topic never removes the picture from the other. */
+function copyPhoto(url) {
+  if (!url || !url.startsWith('/uploads/')) return null;
+  const src = path.join(UPLOAD_DIR, path.basename(url));
+  if (!fs.existsSync(src)) return null;
+  const name = crypto.randomBytes(8).toString('hex') + path.extname(src);
+  fs.copyFileSync(src, path.join(UPLOAD_DIR, name));
+  return '/uploads/' + name;
+}
+app.post('/api/admin/topics/:id/contestants/copy', (req, res) => {
+  const topic = findTopic(req.params.id);
+  if (!topic) return fail(res, 404, 'ไม่พบหัวข้อนี้');
+  const b = req.body || {};
+  const from = findTopic(String(b.fromTopicId || ''));
+  if (!from) return fail(res, 400, 'เลือกหัวข้อที่จะดึงผู้เข้าประกวดมา');
+  if (from === topic) return fail(res, 400, 'เลือกหัวข้ออื่นที่ไม่ใช่หัวข้อนี้');
+  if (!Array.isArray(b.contestantIds) || !b.contestantIds.length) return fail(res, 400, 'เลือกผู้เข้าประกวดอย่างน้อย 1 คน');
+  const want = new Set(b.contestantIds.map(String));
+  const have = new Set(topic.contestants.map((c) => c.copiedFrom).filter(Boolean));
+  const picked = from.contestants.filter((c) => want.has(c.id) && !have.has(c.id));
+  if (!picked.length) return fail(res, 409, 'ผู้เข้าประกวดที่เลือกอยู่ในหัวข้อนี้แล้ว');
+  // keep each number that is still free in this topic; the clashing ones then get the next numbers after the highest
+  const used = new Set(topic.contestants.map((c) => c.number));
+  const keep = new Set();
+  for (const c of picked) if (!used.has(c.number)) { used.add(c.number); keep.add(c); }
+  let next = [...used].reduce((m, n) => Math.max(m, parseInt(n, 10) || 0), 0);
+  for (const c of picked) {
+    let number = c.number;
+    if (!keep.has(c)) { do next++; while (used.has(String(next))); number = String(next); used.add(number); }
+    topic.contestants.push({ id: newId('c'), number, name: c.name, photo: copyPhoto(c.photo), copiedFrom: c.id });
+  }
+  topic.contestants.sort((x, y) => x.number.localeCompare(y.number, 'th', { numeric: true }));
+  changed();
+  res.json({ ...adminState(), copied: picked.length, skipped: want.size - picked.length });
+});
+
 app.put('/api/admin/topics/:id/contestants/:cid', (req, res) => {
   const topic = findTopic(req.params.id);
   const c = topic && topic.contestants.find((x) => x.id === req.params.cid);
