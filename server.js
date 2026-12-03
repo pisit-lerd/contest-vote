@@ -1121,6 +1121,7 @@ const jsonSmall = express.json({ limit: '16kb' });
 app.use((req, res, next) => {
   if (req.method === 'POST' && req.path === '/api/booth') return boothGate(req, res, next);
   if (req.method === 'POST' && req.path === '/api/entries') return entryGate(req, res, next);
+  if (req.method === 'PUT' && /^\/api\/entries\/[^/]+$/.test(req.path)) return entryEditGate(req, res, next);
   const big = req.path.startsWith('/api/admin/') && adminSession(cookies(req).admin);
   (big ? jsonBig : jsonSmall)(req, res, next);
 });
@@ -1133,6 +1134,22 @@ function entryGate(req, res, next) {
   if (site && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'ส่งประกวดได้จากหน้าถ่ายรูปของงานเท่านั้น');
   const wait = guestLimits.entryAll.wait('*');
   if (wait) return limited(res, wait, 'มีคนส่งประกวดเยอะอยู่ ลองใหม่ใน {s}');
+  jsonEntry(req, res, next);
+}
+/* a guest replacing their own entry: same checks as a new one, without needing entries open (they may edit until
+ * the topic closes voting). Before reading the photo: our own page, the owner (voter or this phone's device key), an
+ * entry that can still change, and the guest's and the room's limits. */
+function entryEditGate(req, res, next) {
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'แก้ไขได้จากหน้าถ่ายรูปของงานเท่านั้น');
+  const id = decodeURIComponent(req.path.slice('/api/entries/'.length));
+  const e = db.entries.find((x) => x.id === id);
+  const who = e && entryOwner(req, e);
+  if (!who) return fail(res, 404, 'ไม่พบรูปนี้ในรายการของคุณ');
+  if (!entryEditMode(e)) return fail(res, 409, 'แก้ไขรูปนี้ไม่ได้แล้ว (ปิดโหวตแล้ว หรือแอดมินนำออกแล้ว)');
+  const wait = Math.max(guestLimits.entryEdit.wait(who), guestLimits.entryAll.wait('*'));
+  if (wait) return limited(res, wait, 'แก้ไขถี่ไป ลองใหม่ใน {s}');
+  req.entry = e; req.entryWho = who;
   jsonEntry(req, res, next);
 }
 /* booth pictures go to Drive for every visitor, joined or not (the organisers asked for every sheet to be kept).
@@ -1374,11 +1391,11 @@ const guestLimits = {
   booth: bucket(6, 1 / 30),     // per joined voter: 6 sheets, then 2 a minute
   boothAll: bucket(30, 1 / 2),  // the whole room, joined or not: 30 sheets, then 30 a minute
   entry: bucket(3, 1 / 120),    // per guest (joined voter, or this phone's device key): 3 tries, then 1 every 2 minutes
+  entryEdit: bucket(3, 1 / 120), // per guest, replacing their own entries: 3, then 1 every 2 minutes
   entryAll: bucket(30, 1 / 5),  // the whole room, joined or not: 30, then 12 a minute
 };
 setInterval(() => { for (const l of Object.values(guestLimits)) l.sweep(); }, 60 * 1000).unref();
-const ENTRY_PENDING_PER_VOTER = 2;
-const ENTRY_TOTAL_PER_VOTER = 5;
+const ENTRY_TOTAL_PER_VOTER = 5; // tries in all (a rejected or removed entry frees the one slot, up to this many)
 const ENTRY_PENDING_MAX = 300;
 const ENTRY_MAX = 1000; // every entry kept, any status: caps disk use now that entering needs no sign-in
 const DRIVE_MAX_BUSY = 4; // uploads to Google Drive at the same time
@@ -1420,12 +1437,37 @@ function entriesAutoTopic() {
 }
 /** an approved entry is visible to guests only once its topic is open for voting */
 const entryLive = (e) => e.status === 'approved' && findTopic(e.topicId)?.status === 'open';
+const contestantName = (e) => `${e.name} (${e.dept}) · ${e.concept}`.slice(0, 120);
+/** the contestant an approved entry became, while it still exists */
+const entryContestant = (e) => findTopic(e.topicId)?.contestants.find((c) => c.id === e.contestantId) || null;
+/** an entry that still counts as the guest's one entry: waiting, or a contestant that still exists */
+const entryActive = (e) => e.status === 'pending' || (e.status === 'approved' && !!entryContestant(e));
+/** how a guest's edit applies, or null when the entry can no longer change:
+ *  replace = still waiting for the admin, swapped in place · now = live contestant updated at once ("ขึ้นทันที") ·
+ *  review = kept aside until the admin approves the change ("รอแอดมินอนุมัติ"); the old photo stays meanwhile */
+function entryEditMode(e) {
+  if (e.status === 'pending') return 'replace';
+  if (e.status !== 'approved' || findTopic(e.topicId)?.status === 'closed' || !entryContestant(e)) return null;
+  return db.event.entriesAuto === false ? 'review' : 'now';
+}
+/** puts a guest's new photo and text on an approved entry and its contestant (votes and special points stay) */
+function applyEntryChange(e, ch) {
+  const c = entryContestant(e);
+  removePhoto(c.photo);
+  if (e.photo !== c.photo) removePhoto(e.photo); // the admin may have given the contestant another photo
+  Object.assign(e, { name: ch.name, dept: ch.dept, concept: ch.concept, photo: ch.photo });
+  Object.assign(c, { name: contestantName(e), photo: ch.photo });
+}
+/** staged changes whose contestant is gone (contestant or topic deleted): their photos go too */
+function dropOrphanChanges() {
+  for (const e of db.entries) if (e.change && !entryContestant(e)) { removePhoto(e.change.photo); delete e.change; }
+}
 /** adds an entry to a topic as the next number; its photo becomes the contestant's photo */
 function entryToContestant(e, topic) {
   const top = topic.contestants.reduce((m, c) => Math.max(m, parseInt(c.number, 10) || 0), 0);
   let n = top + 1;
   while (topic.contestants.some((c) => c.number === String(n))) n++;
-  const c = { id: newId('c'), number: String(n), name: `${e.name} (${e.dept}) · ${e.concept}`.slice(0, 120), photo: e.photo };
+  const c = { id: newId('c'), number: String(n), name: contestantName(e), photo: e.photo };
   topic.contestants.push(c);
   topic.contestants.sort((a, b) => a.number.localeCompare(b.number, 'th', { numeric: true }));
   Object.assign(e, { status: 'approved', topicId: topic.id, contestantId: c.id });
@@ -1437,7 +1479,20 @@ const DEVICE_RE = /^[a-f0-9]{32}$/;
 const entryDevice = (req) => { const d = String(req.get('x-entry-device') || ''); return DEVICE_RE.test(d) ? d : null; };
 /** this guest's entries: those of the joined voter and those sent from this phone */
 const entriesOf = (v, device) => db.entries.filter((e) => (v && e.voterId === v.id) || (device && e.device === device));
-const entryForGuest = (e) => ({ id: e.id, name: e.name, concept: e.concept, status: e.status, live: entryLive(e) });
+/** the owner's key for limits ("v:<voter>" or "d:<device>"), or null when this request does not own the entry */
+function entryOwner(req, e) {
+  const v = voterFromReq(req), device = entryDevice(req);
+  if (v && e.voterId === v.id) return 'v:' + v.id;
+  if (device && e.device === device) return 'd:' + device;
+  return null;
+}
+/** what the owner's own page sees (only ever sent to the owner); a staged change stays out of it */
+const entryForGuest = (e) => ({
+  id: e.id, name: e.name, dept: e.dept, concept: e.concept, photo: (e.status === 'approved' && entryContestant(e)?.photo) || e.photo || null,
+  status: e.status, live: entryLive(e), active: entryActive(e), edit: entryEditMode(e), changePending: !!e.change, changeRejected: !!e.changeRejected,
+  // the owner's own waiting text, so editing again starts from it (the staged photo stays out)
+  change: e.change ? { name: e.change.name, dept: e.change.dept, concept: e.change.concept } : null,
+});
 
 app.get('/api/entries/mine', (req, res) => {
   const v = voterFromReq(req), device = entryDevice(req);
@@ -1454,7 +1509,8 @@ app.post('/api/entries', (req, res) => {
   if (!name || !dept || !concept) return fail(res, 400, 'กรุณากรอกชื่อ แผนก และ Concept ให้ครบ');
   if (db.event.departments.length && !db.event.departments.includes(dept)) return fail(res, 400, 'กรุณาเลือกแผนกจากรายการ');
   const mine = entriesOf(v, device);
-  if (mine.filter((e) => e.status === 'pending').length >= ENTRY_PENDING_PER_VOTER) return fail(res, 409, 'คุณมีรูปรอแอดมินตรวจอยู่แล้ว รอผลก่อนแล้วค่อยส่งใหม่');
+  // one entry per guest: while one is waiting or in a topic, changes go through editing it (PUT /api/entries/:id)
+  if (mine.some(entryActive)) return fail(res, 409, 'ส่งประกวดได้คนละ 1 รูป ถ้าจะเปลี่ยนรูปให้กด “แก้ไข / เปลี่ยนรูป” ที่รูปที่ส่งไปแล้ว');
   if (mine.length >= ENTRY_TOTAL_PER_VOTER) return fail(res, 409, `ส่งประกวดได้ไม่เกิน ${ENTRY_TOTAL_PER_VOTER} ครั้งต่อคน`);
   if (db.entries.filter((e) => e.status === 'pending').length >= ENTRY_PENDING_MAX) return fail(res, 409, 'มีรูปรอตรวจเยอะมาก รอแอดมินสักครู่แล้วลองใหม่');
   if (db.entries.length >= ENTRY_MAX) return fail(res, 409, 'รับรูปประกวดครบจำนวนแล้ว');
@@ -1475,6 +1531,32 @@ app.post('/api/entries', (req, res) => {
       .catch((err) => console.error('ส่งรูปประกวดไป Google Drive ไม่สำเร็จ:', err.message));
   }
   res.json({ ok: true, entry: entryForGuest(e) });
+});
+
+/* a guest replaces their own entry: photo, name, department and concept (the gate above checked owner and limits) */
+app.put('/api/entries/:id', (req, res) => {
+  const e = req.entry, mode = e && entryEditMode(e);
+  if (!mode) return fail(res, 409, 'แก้ไขรูปนี้ไม่ได้แล้ว (ปิดโหวตแล้ว หรือแอดมินนำออกแล้ว)');
+  const b = req.body || {};
+  const name = oneLine(b.name, 24), dept = oneLine(b.dept, 24), concept = oneLine(b.concept, 32);
+  if (!name || !dept || !concept) return fail(res, 400, 'กรุณากรอกชื่อ แผนก และ Concept ให้ครบ');
+  if (db.event.departments.length && !db.event.departments.includes(dept)) return fail(res, 400, 'กรุณาเลือกแผนกจากรายการ');
+  guestLimits.entryEdit.take(req.entryWho); guestLimits.entryAll.take('*');
+  const p = savePhoto(b.photo, 1024 * 1024);
+  if (p.error) return fail(res, 400, p.error);
+  const ch = { name, dept, concept, photo: p.url };
+  if (e.change) { removePhoto(e.change.photo); delete e.change; }
+  delete e.changeRejected;
+  if (mode === 'replace') { removePhoto(e.photo); Object.assign(e, ch); }
+  else if (mode === 'now') applyEntryChange(e, ch);
+  else e.change = { ...ch, at: new Date().toISOString() }; // "รอแอดมินอนุมัติ": nothing public changes yet
+  changed();
+  if (GDRIVE) {
+    fs.promises.readFile(path.join(UPLOAD_DIR, path.basename(p.url)))
+      .then((buf) => sniffImage(buf) === 'jpg' && sendToDrive(buf, `contest-${fileSafe(name)}-${fileSafe(dept)}-${stamp()}.jpg`, 'contest'))
+      .catch((err) => console.error('ส่งรูปประกวดไป Google Drive ไม่สำเร็จ:', err.message));
+  }
+  res.json({ ok: true, outcome: mode, entry: entryForGuest(e) });
 });
 
 /* ----- admin ----- */
@@ -1651,6 +1733,7 @@ app.delete('/api/admin/topics/:id', (req, res) => {
   db.topics = db.topics.filter((t) => t !== topic);
   delete db.ballots[topic.id];
   delete db.bonus[topic.id];
+  dropOrphanChanges();
   if (db.screen.topicId === topic.id) db.screen = { topicId: null, mode: 'hidden', revealStep: 0, introIndex: 0 };
   changed();
   res.json({ ok: true });
@@ -1824,6 +1907,7 @@ app.delete('/api/admin/topics/:id/contestants/:cid', (req, res) => {
   topic.contestants = topic.contestants.filter((x) => x !== c);
   removePhoto(c.photo);
   if (db.bonus[topic.id]) db.bonus[topic.id] = db.bonus[topic.id].filter((b) => b.contestantId !== c.id);
+  dropOrphanChanges();
   const ballots = db.ballots[topic.id] || {};
   for (const [vid, picks] of Object.entries(ballots)) {
     const left = picks.filter((id) => id !== c.id);
@@ -2098,9 +2182,37 @@ app.post('/api/admin/entries/:id/reject', (req, res) => {
   changed();
   res.json(adminState());
 });
+/* a guest's change to an approved entry, kept aside in "รอแอดมินอนุมัติ" mode */
+function changedEntry(res, id) {
+  const e = db.entries.find((x) => x.id === id);
+  if (!e) { fail(res, 404, 'ไม่พบรายการนี้'); return null; }
+  if (!e.change) { fail(res, 409, 'รายการนี้ไม่มีรูปใหม่รอตรวจ'); return null; }
+  return e;
+}
+app.post('/api/admin/entries/:id/change/approve', (req, res) => {
+  const e = changedEntry(res, req.params.id);
+  if (!e) return;
+  if (!entryContestant(e)) {
+    removePhoto(e.change.photo); delete e.change; changed();
+    return fail(res, 409, 'ผู้เข้าประกวดนี้ถูกนำออกแล้ว');
+  }
+  applyEntryChange(e, e.change);
+  delete e.change;
+  changed();
+  res.json(adminState());
+});
+app.post('/api/admin/entries/:id/change/reject', (req, res) => {
+  const e = changedEntry(res, req.params.id);
+  if (!e) return;
+  removePhoto(e.change.photo);
+  delete e.change;
+  e.changeRejected = true; // the guest's page says the new photo was not accepted
+  changed();
+  res.json(adminState());
+});
 app.delete('/api/admin/entries', (req, res) => {
   // clear the list after the event (approved photos stay with their contestants)
-  for (const e of db.entries) if (e.status === 'pending') removePhoto(e.photo);
+  for (const e of db.entries) { if (e.status === 'pending') removePhoto(e.photo); if (e.change) removePhoto(e.change.photo); }
   db.entries = [];
   changed();
   res.json(adminState());

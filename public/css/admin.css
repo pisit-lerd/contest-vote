@@ -218,3 +218,11 @@ dialog.dlg-copy .dlg-actions { position: sticky; bottom: 0; margin: 0 calc(-1 * 
 }
 /* the admin's own note on a topic (never public) */
 .t-remark { margin: var(--sp-1) 0 0; font-size: var(--fs-14); color: var(--color-text-muted); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* a guest's change to an approved entry, waiting for the admin ("รอแอดมินอนุมัติ") */
+.entry-row.has-change { border-color: var(--color-warning); }
+.entry-change { flex-basis: 100%; display: grid; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--radius-control); background: var(--color-surface); border: 1px dashed var(--color-warning); }
+.entry-change p { margin: 0; }
+.ec-pair { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.ec-pair figure { margin: 0; display: grid; justify-items: center; gap: 2px; }
+.ec-pair figcaption { font-size: var(--fs-14); color: var(--color-text-muted); }
+.ec-arrow { font-size: var(--fs-20); color: var(--color-text-muted); }

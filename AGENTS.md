@@ -91,7 +91,11 @@ Each line below fixes a real problem found by a security check. Keep it working,
   node's `crypto` (no Google library); the key and folder are never sent to a page, and the key file stays out of git
   and the image (`.gitignore`, `.dockerignore`). Guest entries
   follow the admin's choice: "ขึ้นทันที" adds them to the chosen topic at once (the organisers want them on Live
-  Score straight away); "รอแอดมินอนุมัติ", or no topic picked, keeps them private until approved.
+  Score straight away); "รอแอดมินอนุมัติ", or no topic picked, keeps them private until approved. A guest may replace
+  their own entry (`PUT /api/entries/:id`) until its topic closes voting, even with entries closed: the gate checks
+  same-site, the owner (voter or device key) and the room's and guest's limits before reading the body, then the same
+  1 MB, content and department checks apply. In "รอแอดมินอนุมัติ" mode a change to an approved entry is kept on the entry
+  (`change`) and stays private (old photo and name stay public) until the admin approves it.
 - **Old card links keep working.** `/?c=…` redirects to `/vote?c=…`.
 - **Pages work without the live stream.** First state comes from a plain request and pages poll when the stream is
   blocked (Cloudflare Quick Tunnels carry no Server-Sent Events).
