@@ -90,13 +90,13 @@ table.results td.num, table.results th.num { text-align: right; font-variant-num
 .cheer-row.is-hidden .cheer-v { text-decoration: line-through; color: var(--color-text-muted); }
 
 /* theme: curtain bar on top, cream page */
-.a-top { background: var(--curtain); border-bottom: 0; color: var(--color-primary-fg); box-shadow: 0 10px 24px -16px rgba(60, 15, 0, .8); }
+.a-top { background: var(--curtain); border-bottom: 0; color: var(--color-primary-fg); box-shadow: 0 10px 24px -16px rgba(var(--shadow-rgb), .8); }
 .a-top h1 { font-family: var(--font-display); font-weight: 500; }
-.a-top .tab { color: rgba(255, 248, 240, .78); }
-.a-top .tab:hover { color: #fff8f0; }
-.a-top .tab[aria-selected="true"] { color: #fff8f0; border-bottom-color: #fff8f0; }
-.a-top .conn-dot { color: #fff8f0; }
-.a-top .btn-ghost { color: #fff8f0; }
+.a-top .tab { color: #FFFFFF; } /* full white: lighter tints fall under 4.5:1 on the brightest curtain stripe */
+.a-top .tab:hover { color: var(--color-cream); }
+.a-top .tab[aria-selected="true"] { color: var(--color-cream); border-bottom-color: var(--color-cream); }
+.a-top .conn-dot { color: var(--color-cream); }
+.a-top .btn-ghost { color: var(--color-cream); }
 
 /* guest costume entries */
 .entry-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
