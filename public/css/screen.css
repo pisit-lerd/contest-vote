@@ -463,3 +463,16 @@ body.stage {
 @media (orientation: portrait) and (max-width: 820px) {
   body.stage .snd-btn { position: relative; right: auto; bottom: auto; display: grid; margin: -2vh auto 5vh; opacity: 1; }
 }
+
+/* special points (e.g. garlands) shown apart from votes: "โหวต 12 · พวงมาลัย 30" under a total */
+.rk-votes { display: inline-flex; flex-direction: column; align-items: flex-end; gap: .4vh; }
+.rk-split { font-size: .95vw; color: var(--stage-muted); white-space: nowrap; }
+.rk-1 .rk-split { font-size: 1.2vw; }
+.rk-list .v { display: grid; justify-items: end; line-height: 1.1; }
+.rk-list .v small { font-size: .8vw; font-weight: 500; color: var(--stage-muted); white-space: nowrap; }
+.place .psplit { font-size: 1.2vw; color: var(--stage-muted); }
+@media (orientation: portrait) and (max-width: 820px) {
+  .rk-split, .rk-1 .rk-split { font-size: 3vw; }
+  .rk-list .v small { font-size: 2.6vw; }
+  .place .psplit { font-size: 3vw; }
+}

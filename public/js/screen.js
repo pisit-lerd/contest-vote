@@ -287,25 +287,28 @@ function intro(it) {
 const gridCols = (n) => (n <= 5 ? 5 : n <= 12 ? 6 : n <= 21 ? 7 : 10);
 
 // live scores as a ranking: 1st large, 2nd and 3rd beside it, everyone else as a numbered list.
-// The page re-sorts from the counts on every update (ties share a place; nobody is placed on 0 votes).
+// The page re-sorts from the counts on every update (ties share a place; nobody is placed on 0 points).
+// counts are totals (votes + special points); s.bonus has the special points of those who have any, shown apart.
 function live(topic) {
   rankSig = '';
   return header(topic) + `<div class="rank" id="rank"></div>`;
 }
 let rankSig = '';
 const fmtN = (n) => n.toLocaleString('th-TH');
-function rankHtml(topic, counts, voters) {
-  const list = topic.contestants.map((c) => ({ ...c, n: counts[c.id] || 0 }))
+function rankHtml(topic, counts, voters, bonus = {}, bonusLabel = '') {
+  const list = topic.contestants.map((c) => ({ ...c, n: counts[c.id] || 0, b: bonus[c.id] || 0 }))
     .sort((a, b) => b.n - a.n || (parseInt(a.number, 10) || 0) - (parseInt(b.number, 10) || 0) || String(a.number).localeCompare(String(b.number)));
   if (!list.length) return '<p class="empty-stage">ยังไม่มีผู้เข้าประกวด</p>';
   const max = Math.max(1, list[0].n);
   list.forEach((c) => { c.place = c.n ? 1 + list.filter((o) => o.n > c.n).length : 0; });
   const pic = (c) => (c.photo ? `<img src="${esc(c.photo)}" alt="">` : `<span class="rk-ph">${esc(c.number)}</span>`);
   const badge = (c) => `<span class="rk-badge">${c.place || '–'}</span>`;
+  // "โหวต 12 · พวงมาลัย 30" under the total, only for someone who has special points
+  const split = (c) => (c.b ? `<span class="rk-split">โหวต ${fmtN(c.n - c.b)} · ${esc(bonusLabel)} ${fmtN(c.b)}</span>` : '');
   const card = (c, i) => `<article class="rk-card rk-${i + 1}${c.place === 1 ? ' lead' : ''}" data-id="${c.id}">
       <div class="rk-photo">${pic(c)}${badge(c)}</div>
       <div class="rk-info"><span class="rk-name"><b>${esc(c.number)}</b> ${esc(c.name)}</span>
-        <span class="rk-votes"><b>${fmtN(c.n)}</b> คะแนน</span></div>
+        <span class="rk-votes"><span><b>${fmtN(c.n)}</b> คะแนน</span>${split(c)}</span></div>
       <div class="rk-track"><i style="width:${(c.n / max) * 100}%"></i></div></article>`;
   const top = list.slice(0, 3), rest = list.slice(3);
   return `<div class="rk-first">${card(top[0], 0)}</div>
@@ -313,7 +316,7 @@ function rankHtml(topic, counts, voters) {
     <div class="rk-side">
       <div class="rk-count"><span class="n" id="voters">${fmtN(voters || 0)}</span><span class="t">คนโหวตแล้ว</span></div>
       ${rest.length ? `<ol class="rk-list${rest.length > 7 ? ' two' : ''}" style="--rows:${rest.length > 7 ? Math.ceil(rest.length / 2) : rest.length}">${rest.map((c) => `<li data-id="${c.id}"><span class="rk-pos">${c.place || '–'}</span>
-        <span class="rk-mini">${pic(c)}</span><span class="nm"><b>${esc(c.number)}</b> ${esc(c.name)}</span><span class="v">${fmtN(c.n)}</span></li>`).join('')}</ol>` : '<div class="rk-list-empty"></div>'}
+        <span class="rk-mini">${pic(c)}</span><span class="nm"><b>${esc(c.number)}</b> ${esc(c.name)}</span><span class="v">${fmtN(c.n)}${c.b ? `<small>+${fmtN(c.b)} ${esc(bonusLabel)}</small>` : ''}</span></li>`).join('')}</ol>` : '<div class="rk-list-empty"></div>'}
       <aside class="rk-qr"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span><b>สแกนเพื่อโหวต</b>${esc(state.voteUrl)}</span></aside>
     </div>`;
 }
@@ -326,7 +329,9 @@ function reveal(topic, s) {
     const revealedYet = place > 3 - s.revealStep;
     let inner;
     if (shown) {
-      inner = `<div class="ppl">${shown.winners.map((w) => `<div class="person">${photoHtml(w, 160)}<span class="pname">${esc(w.number)} · ${esc(w.name)}</span></div>`).join('')}</div>
+      // with special points, each winner shows where the total came from
+      const split = (w) => (w.bonus ? `<span class="psplit">โหวต ${w.votes} · ${esc(s.bonusLabel || 'คะแนนพิเศษ')} ${w.bonus}</span>` : '');
+      inner = `<div class="ppl">${shown.winners.map((w) => `<div class="person">${photoHtml(w, 160)}<span class="pname">${esc(w.number)} · ${esc(w.name)}</span>${split(w)}</div>`).join('')}</div>
         <span class="pvotes">${shown.votes} คะแนน${shown.winners.length > 1 ? ' · คะแนนเท่ากัน' : ''}</span>`;
     } else if (revealedYet || place > size) {
       inner = revealedYet ? '<span class="q">—</span><span class="pvotes">ไม่มีผู้ได้อันดับนี้</span>' : '<span class="q">?</span>';
@@ -350,11 +355,11 @@ function patch(topic, s) {
   }
   const rank = $('#rank');
   if (rank && s.mode === 'live' && s.counts) {
-    const next = JSON.stringify(s.counts);
+    const next = JSON.stringify([s.counts, s.bonus || {}, s.bonusLabel || '']);
     if (next !== rankSig) {
-      const before = rankSig ? JSON.parse(rankSig) : null;
+      const before = rankSig ? JSON.parse(rankSig)[0] : null;
       rankSig = next;
-      rank.innerHTML = rankHtml(topic, s.counts, s.voters);
+      rank.innerHTML = rankHtml(topic, s.counts, s.voters, s.bonus, s.bonusLabel);
       fitRankList();
       lastVoters = s.voters;
       // whoever just got a vote pulses once
