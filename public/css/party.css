@@ -211,8 +211,8 @@ body.noscroll{overflow:hidden}
 .fr[aria-checked="true"]{border-color:var(--cyan);box-shadow:0 0 0 2px var(--cyan) inset}
 .fr[aria-checked="true"] span{color:var(--fg);font-weight:600}
 
-.field input{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:16px}
-.field input:focus{border-color:var(--cyan);outline:none}
+.field input,.field select{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:16px;font-family:inherit;color:inherit}
+.field input:focus,.field select:focus{border-color:var(--cyan);outline:none}
 .field .hint{font-size:12px;color:var(--muted);margin-top:6px}
 
 .actions{display:flex;flex-wrap:wrap;gap:10px}
@@ -555,8 +555,8 @@ h1,h2,h3,h4,.screen-top h2,.result-title,.home-title,.voter-head h3,.gal-head h3
 .fr{background:#fff;border:0;border-radius:18px;box-shadow:var(--shadow)}
 .fr[aria-checked="true"]{box-shadow:0 0 0 3px var(--cyan),0 18px 30px -20px rgba(178,74,26,.8)}
 .fr span{color:var(--muted)}
-.field input{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;color:var(--fg)}
-.field input:focus{border-color:var(--cyan);box-shadow:0 0 0 4px rgba(178,74,26,.15)}
+.field input,.field select{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;color:var(--fg)}
+.field input:focus,.field select:focus{border-color:var(--cyan);box-shadow:0 0 0 4px rgba(178,74,26,.15)}
 .steps li{background:#fff;border:0;box-shadow:var(--shadow);border-radius:16px;color:var(--muted)}
 .steps li.cur{box-shadow:0 0 0 2px var(--cyan),var(--shadow);color:var(--fg)}
 .steps li.cur .n{background:var(--cyan);border-color:var(--cyan);color:#fff}

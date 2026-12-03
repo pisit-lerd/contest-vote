@@ -201,7 +201,8 @@ async function photoPageChecks() {
   assert.equal((await entry({})).status, 409, 'entries closed by default');
   ok(await req('PUT', '/api/admin/event', { entriesOpen: true }));
   assert.equal(ok(await req('GET', '/api/state')).entries.open, true);
-  assert.equal((await entry({}, {})).status, 401);
+  assert.equal((await entry({}, {})).status, 400, 'no voter and no device key');
+  assert.equal((await entry({}, { ...H, 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'other sites cannot send entries');
   assert.equal((await entry({ concept: ' ' })).status, 400);
   assert.equal((await entry({ photo: 'data:image/png;base64,' + Buffer.from('<html><script>alert(1)</script></html>').toString('base64') })).status, 400, 'fake image refused');
   const e1 = ok(await entry({ name: 'มายด์\n<b>x</b>' })).entry;
@@ -236,6 +237,33 @@ async function photoPageChecks() {
   ok(await req('DELETE', '/api/admin/entries'));
   assert.equal(ok(await req('GET', '/api/admin/state')).entries.length, 0);
   assert.ok(fs.existsSync(path.join(DATA, 'uploads', path.basename(added.photo))), 'approved photo stays with its contestant');
+
+  // no sign-in needed to enter: a guest who has not joined is counted by the device key their phone keeps
+  const D = { 'X-Entry-Device': crypto.randomBytes(16).toString('hex') };
+  assert.equal((await entry({ name: 'แขก' }, { 'X-Entry-Device': 'short' })).status, 400, 'bad device key refused');
+  assert.equal((await entry({ photo: 'data:image/jpeg;base64,' + Buffer.alloc(1100 * 1024, 1).toString('base64') }, D)).status, 400, 'over 1 MB refused');
+  const a1 = ok(await entry({ name: 'แขก' }, D)).entry;
+  assert.equal(a1.status, 'pending');
+  ok(await entry({ name: 'แขกสอง' }, D));
+  assert.equal((await entry({ name: 'แขกสาม' }, D)).status, 409, 'at most 2 waiting per phone too');
+  assert.deepEqual(ok(await req('GET', '/api/entries/mine', undefined, D)).entries.map((e) => e.name), ['แขก', 'แขกสอง']);
+  assert.deepEqual(ok(await req('GET', '/api/entries/mine')).entries, [], 'nothing without a key');
+  st = ok(await req('GET', '/api/admin/state'));
+  assert.ok(st.entries.some((e) => e.id === a1.id) && !st.entries.some((e) => 'device' in e), 'admin sees it, without the device key');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('แขกสอง'), 'waiting entry stays private');
+  ok(await req('DELETE', '/api/admin/entries'));
+
+  // departments: the admin sets the list, guests must pick from it; an empty list lets them type
+  assert.deepEqual(ok(await req('GET', '/api/state')).entries.departments, []);
+  assert.equal((await req('PUT', '/api/admin/event', { departments: 'IT' })).status, 400, 'a list only');
+  assert.equal((await req('PUT', '/api/admin/event', { departments: Array.from({ length: 101 }, (_, i) => 'd' + i) })).status, 400, 'at most 100');
+  ok(await req('PUT', '/api/admin/event', { departments: ['CS', ' IT\n', 'CS', '', 'Marketing'] }));
+  assert.deepEqual(ok(await req('GET', '/api/state')).entries.departments, ['CS', 'IT', 'Marketing'], 'trimmed, one line, no repeats');
+  const D2 = { 'X-Entry-Device': crypto.randomBytes(16).toString('hex') };
+  assert.equal((await entry({ name: 'นอกรายการ', dept: 'Finance' }, D2)).status, 400, 'department not on the list refused');
+  ok(await entry({ name: 'ในรายการ', dept: 'IT' }, D2));
+  ok(await req('PUT', '/api/admin/event', { departments: [] }));
+  ok(await req('DELETE', '/api/admin/entries'));
 
   // "ขึ้นทันที": with a target topic picked, an entry joins it at once and shows on the voting page / Live Score
   assert.equal((await req('PUT', '/api/admin/event', { entriesTopicId: 'nope' })).status, 400, 'unknown topic refused');

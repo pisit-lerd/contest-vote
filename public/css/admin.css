@@ -122,3 +122,8 @@ table.results td.num, table.results th.num { text-align: right; font-variant-num
   table.results .rbar { min-width: 36px; }
   table.results th, table.results td { padding: var(--sp-2) var(--sp-1); }
 }
+/* departments for the costume entry form */
+.dept-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.dept-list .badge { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px 2px 2px var(--sp-3); font-size: var(--fs-14); }
+.dept-list .icon-btn { min-height: 28px; min-width: 28px; padding: 2px; }
+.dept-add { display: grid; gap: var(--sp-3); }

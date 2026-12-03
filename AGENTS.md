@@ -81,8 +81,10 @@ Each line below fixes a real problem found by a security check. Keep it working,
   short single-line text, no links, blocked words, per-guest and room-wide limits, no sender identity sent anywhere.
 - **Names given by the admin are fixed.** The server never accepts a name from a phone; a self-set name stays in that
   phone's storage.
-- **Booth pictures and entries go through the server.** `/api/entries` needs a joined guest and gets the big body
-  limit only after the session checks out. `/api/booth` is open to every visitor (the organisers want every saved sheet
+- **Booth pictures and entries go through the server.** `/api/entries` is open to every visitor (the organisers want
+  no sign-in to enter; only voting needs one): before reading the body it needs entries open, refuses cross-site
+  requests and checks the room-wide limit, then takes at most 1 MB per photo and 1,000 entries in all. A joined guest is
+  limited per voter, anyone else per the device key the page keeps in the phone's storage. `/api/booth` is open to every visitor (the organisers want every saved sheet
   in Drive; the page sends a sheet only when the guest presses "บันทึกรูป"), so before reading the body it needs Drive on, refuses cross-site requests and checks the room-wide limit;
   JPEG only, checked by content. Drive uploads use a service account (`GDRIVE_KEY_FILE`, `GDRIVE_FOLDER_ID`) signed with
   node's `crypto` (no Google library); the key and folder are never sent to a page, and the key file stays out of git
@@ -105,4 +107,6 @@ State these to users instead of hiding them:
 - The cheer word list cannot catch every spelling; an admin watches the cheer card during the intro.
 - Docker Desktop shows every phone as one address, so per-address limits count the whole room together.
 - Anyone who can open the landing page can send booth pictures into the Drive folder, up to the room-wide limit.
-- In "ขึ้นทันที" mode a joined guest's costume photo appears before anyone checks it; an admin removes unsuitable ones.
+- In "ขึ้นทันที" mode a guest's costume photo appears before anyone checks it; an admin removes unsuitable ones.
+- Anyone who can open the landing page can send costume entries without signing in. The per-guest limit uses a key
+  in the phone's storage, so clearing it starts again; only the room-wide limit and the 1,000-entry cap hold.

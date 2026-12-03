@@ -254,9 +254,11 @@ or "บันทึกรูป" (save) when Drive is set up.
   limit. Check the folder after the event.
 
 **Costume entries ("ส่งประกวดชุด").** Closed until the admin presses "เปิดรับรูป" in the "รูปประกวดชุดจากแขก" card on
-the topics tab. Then a joined guest takes one picture in the IG frame (or picks one from the phone's photo library with
-"เลือกรูปจากคลังภาพ"; the frame crops it to fit), types name, department and concept (they
-appear on the frame), and sends it. In the same card the admin picks the topic guest entries join
+the topics tab. Then any guest, joined or not (only voting needs a sign-in), takes one picture in the IG frame (or picks one from the phone's photo library with
+"เลือกรูปจากคลังภาพ"; the frame crops it to fit), types name, picks a department and types the concept (they
+appear on the frame), and sends it. The departments come from "แผนกสำหรับส่งประกวดชุด" on the admin's settings tab
+(add several at once, separated by commas or new lines; up to 100). The server refuses a department not on that list;
+with no departments set, guests type their own. In the same card the admin picks the topic guest entries join
 ("รูปจากแขกเข้าหัวข้อ") and what happens when one arrives:
 - "ขึ้นทันที" (the default once a topic is picked): the entry becomes the next contestant in that topic straight
   away, so it is on the voting page and, when that topic is on the big screen, on Live Score. The topic must be open
@@ -266,7 +268,7 @@ appear on the frame), and sends it. In the same card the admin picks the topic g
 
 Contestants made from entries are named `name (department) · concept`. The guest sees the status on the photo page
 ("รอเปิดโหวต" while the topic is not open yet). While entries are open, the big screen's lobby (the QR page) shows a short
-"ส่งประกวดชุด (Best Costume)" how-to under the event name. Each guest can have 2 entries waiting and 5 in total. Pictures sent while
+"ส่งประกวดชุด (Best Costume)" how-to under the event name. Each guest can have 2 entries waiting and 5 in total, counted per joined voter or, for a guest who has not joined, per phone (a random key kept in the phone's storage, so clearing it starts again). The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
 Drive is set up also go to Drive when they are JPEG. Names and departments are personal data in `db.json`,
 like the rest; "ล้างรายการนี้" clears the list after the event (approved contestants stay).
 

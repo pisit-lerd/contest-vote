@@ -6,24 +6,41 @@
 const F = window.Frames;
 const TOKEN_KEY = 'cv_token';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DEVICE_KEY = 'cv_entry_device';
 const P = {
-  pub: null, token: localStorage.getItem(TOKEN_KEY), me: null,
+  pub: null, token: localStorage.getItem(TOKEN_KEY), me: null, mine: [],
   screen: 'home', mode: 'booth', frame: 'beneat', n: 3, shape: 'strip',
   cName: '', cDept: '', cConcept: '', contestShot: null, contestFrom: 'camera', submitting: false,
 };
 const authHeaders = () => (P.token ? { 'X-Voter-Token': P.token } : {});
+/* costume entries need no sign-in: a random key kept on this phone ties its entries together (limits, status) */
+function deviceKey() {
+  let k = null;
+  try { k = localStorage.getItem(DEVICE_KEY); } catch {}
+  if (!/^[a-f0-9]{32}$/.test(k || '')) {
+    k = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem(DEVICE_KEY, k); } catch {}
+  }
+  return k;
+}
+const entryHeaders = () => ({ ...authHeaders(), 'X-Entry-Device': deviceKey() });
 
 function say(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(say.t); say.t = setTimeout(() => t.classList.remove('show'), 2800);
 }
-const joinUrl = (next) => '/vote?next=' + next;
 
 /* ---------- session (same token as the voting page) ---------- */
 async function loadMe() {
-  if (!P.token) { P.me = null; return; }
-  try { P.me = await api('GET', '/api/me', undefined, authHeaders()); }
-  catch (e) { if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); P.token = null; P.me = null; } }
+  if (P.token) {
+    try { P.me = await api('GET', '/api/me', undefined, authHeaders()); }
+    catch (e) { if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); P.token = null; P.me = null; } }
+  } else P.me = null;
+  await loadMine();
+}
+/* entries sent from this phone, joined or not */
+async function loadMine() {
+  try { P.mine = (await api('GET', '/api/entries/mine', undefined, entryHeaders())).entries || []; } catch {}
 }
 
 /* ---------- live event data: name, topics, whether entries / Drive are on ---------- */
@@ -146,11 +163,10 @@ function renderBoothSetup() {
   drawAll();
 }
 
-/* contest needs: entries open (admin), and a joined guest (the server ties each entry to a voter) */
+/* contest needs only entries open (admin); no sign-in (only voting needs one) */
 function contestBlock() {
   if (!P.pub) return { title: 'กำลังเชื่อมต่อ…', text: '' };
   if (!P.pub.entries.open) return { title: 'ยังไม่เปิดรับสมัครประกวดชุด', text: 'แอดมินจะเปิดให้ส่งรูปเมื่อถึงเวลา ระหว่างนี้ไปถ่ายรูปสนุกๆ ได้เลย' };
-  if (!P.token) return { title: 'ลงชื่อเข้างานก่อนส่งประกวด', text: 'ใช้รหัสบนบัตรหรือชื่อของคุณ แล้วระบบจะพากลับมาหน้านี้', join: 'contest' };
   return null;
 }
 const ENTRY_STATUS = { pending: 'รอแอดมินตรวจ', approved: 'ขึ้นให้โหวตแล้ว', rejected: 'ไม่ผ่านการตรวจ' };
@@ -163,10 +179,9 @@ function renderContestSetup() {
   if (block) {
     const d = document.createElement('div'); d.className = 'note';
     const st = document.createElement('strong'); st.textContent = block.title; d.append(st, document.createTextNode(block.text));
-    if (block.join) { const a = document.createElement('a'); a.className = 'btn primary'; a.href = joinUrl(block.join); a.textContent = 'ลงชื่อเข้างาน'; a.style.marginTop = '12px'; a.style.display = 'table'; d.append(a); }
     parts.push(d);
   }
-  const mine = P.me?.entries || [];
+  const mine = P.mine;
   if (mine.length) {
     const d = document.createElement('div'); d.className = 'note';
     const st = document.createElement('strong'); st.textContent = 'รูปที่คุณส่งแล้ว'; d.append(st);
@@ -176,6 +191,20 @@ function renderContestSetup() {
   msg.append(...parts); msg.hidden = !parts.length;
   drawAll();
 }
+/* "แผนก": a dropdown of the admin's departments; with none set, the guest types it */
+function renderDeptChoice() {
+  const ds = P.pub?.entries.departments || [], sel = $('#fDeptSel'), inp = $('#fDept');
+  sel.hidden = !ds.length; inp.hidden = !!ds.length;
+  $('#fDeptLabel').htmlFor = ds.length ? 'fDeptSel' : 'fDept';
+  if (!ds.length) return;
+  const key = JSON.stringify(ds);
+  if (sel.dataset.key !== key) {
+    sel.dataset.key = key;
+    sel.replaceChildren(new Option('— เลือกแผนก —', ''), ...ds.map((d) => new Option(d, d)));
+  }
+  if (!ds.includes(P.cDept)) P.cDept = ''; // a typed or removed department no longer counts
+  if (sel.value !== P.cDept) sel.value = P.cDept;
+}
 function renderContestForm() {
   renderFlow($('#formFlow'), flowContest(), 2);
   const fr = $('#formRetake');
@@ -183,6 +212,7 @@ function renderContestForm() {
   fr.querySelector('small').textContent = P.contestFrom === 'gallery' ? 'เปิดคลังภาพอีกครั้ง' : 'เปิดกล้อง กดถ่ายเมื่อพร้อม แล้วนับถอยหลัง 5 วินาที';
   $('#formNote').textContent = !autoEntries() ? 'รูปจะไปรอให้แอดมินตรวจก่อน ผ่านแล้วจึงขึ้นให้โหวต'
     : liveEntries() ? 'กดส่งแล้วรูปจะขึ้นหน้าโหวตและ Live Score ทันที' : 'กดส่งแล้วรูปจะเก็บไว้ในหัวข้อประกวด และขึ้น Live Score เมื่อเปิดโหวต';
+  renderDeptChoice();
   for (const [id, k] of [['#fName', 'cName'], ['#fDept', 'cDept'], ['#fConcept', 'cConcept']]) { const el = $(id); if (el.value !== P[k]) el.value = P[k]; }
   $('#submitContest').disabled = !(P.cName.trim() && P.cDept.trim() && P.cConcept.trim()) || P.submitting;
   drawAll();
@@ -525,7 +555,7 @@ async function submitContest() {
   const shot = P.contestShot;
   const photo = F.smallDataURL(F.compose(720 / 1080, F.CONTEST_FRAME, [shot], contestCaption(), 1, 'strip'));
   try {
-    const r = await api('POST', '/api/entries', { name, dept, concept, photo }, authHeaders());
+    const r = await api('POST', '/api/entries', { name, dept, concept, photo }, entryHeaders());
     const added = r.entry && r.entry.status === 'approved', live = added && r.entry.live;
     const doneSrc = F.compose(0.6, F.CONTEST_FRAME, [shot], contestCaption(), 1, 'strip').toDataURL('image/jpeg', 0.88);
     P.contestShot = null; P.cName = P.cDept = P.cConcept = '';
@@ -539,7 +569,6 @@ async function submitContest() {
       actions: [{ label: 'กลับหน้าแรก', sub: 'ถ่ายรูปต่อหรือไปโหวต', icon: 'home', kind: 'main', fn: goHome }],
     });
   } catch (e) {
-    if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); P.token = null; }
     say(e.message || 'ส่งไม่สำเร็จ ลองอีกครั้ง');
   } finally {
     P.submitting = false; $('#submitContest').textContent = 'ส่งประกวด';
@@ -601,6 +630,7 @@ function bind() {
   for (const [id, k] of [['#fName', 'cName'], ['#fDept', 'cDept'], ['#fConcept', 'cConcept']]) {
     $(id).addEventListener('input', (e) => { P[k] = e.target.value; renderContestForm(); });
   }
+  $('#fDeptSel').addEventListener('change', (e) => { P.cDept = e.target.value; renderContestForm(); });
   $('#submitContest').addEventListener('click', submitContest);
   $('#formRetake').addEventListener('click', retakeContest);
   $('#pickContest').addEventListener('click', pickContestPhoto);
@@ -626,7 +656,7 @@ async function boot() {
       P.joining = false;
     }
     renderHome();
-    if (P.screen === 'contest' || P.screen === 'booth') renderScreen();
+    if (['contest', 'booth', 'cform'].includes(P.screen)) renderScreen();
   });
 }
 boot();

@@ -502,6 +502,8 @@ function tabSettings() {
       <div class="row end"><button class="btn btn-primary">บันทึกข้อมูลงาน</button></div>
     </form>
 
+    ${deptCard()}
+
     <section class="card panel" id="mode-box">
       <h2>วิธีเข้าโหวต</h2>
       ${errBanner('mode')}
@@ -682,6 +684,25 @@ function mailTestDialog() {
   });
 }
 
+/* departments guests pick from on the costume entry form ("ส่งประกวดชุด"); none = guests type their own */
+function deptCard() {
+  const ds = A.st.event.departments || [];
+  return `<section class="card panel" id="dept-box">
+    <h2>แผนกสำหรับส่งประกวดชุด</h2>
+    ${errBanner('dept')}
+    <p class="hint">แขกเลือกแผนกจากรายการนี้ตอนส่งรูปประกวด · ถ้าไม่มีแผนกเลย แขกจะพิมพ์แผนกเอง</p>
+    ${ds.length ? `<ul class="dept-list">
+      ${ds.map((d, i) => `<li class="badge badge-closed">${esc(d)}
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" data-act="dept-del" data-i="${i}" aria-label="ลบแผนก ${esc(d)}">${icon('trash')}</button></li>`).join('')}
+    </ul>` : '<p class="small muted">ยังไม่มีแผนก</p>'}
+    <form class="dept-add" data-form="dept-add" novalidate>
+      <div class="field"><label for="dept-new">เพิ่มแผนก (ใส่หลายแผนกได้ คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่)</label>
+        <textarea id="dept-new" name="text" class="input" rows="2" placeholder="Customer Service, Marketing, IT"></textarea></div>
+      <div class="row end"><button class="btn btn-primary">เพิ่มแผนก</button></div>
+    </form>
+  </section>`;
+}
+
 /* ---------- events ---------- */
 
 function bind(main) {
@@ -743,6 +764,10 @@ function onSubmit(e) {
     }, 'สร้างหัวข้อแล้ว');
   } else if (kind === 'event') {
     act(btn, 'event', () => api('PUT', '/api/admin/event', { name: v.name, publicUrl: v.publicUrl }), 'บันทึกข้อมูลงานแล้ว');
+  } else if (kind === 'dept-add') {
+    const add = String(v.text || '').split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+    if (!add.length) return;
+    act(btn, 'dept', () => api('PUT', '/api/admin/event', { departments: [...(A.st.event.departments || []), ...add] }), 'เพิ่มแผนกแล้ว');
   } else if (kind === 'codes') {
     act(btn, 'codes', () => api('POST', '/api/admin/codes', { count: Number(v.count) }), 'สร้างรหัสแล้ว');
   } else if (kind === 'roster') {
@@ -770,6 +795,12 @@ async function onAct(e) {
   const t = id && findT(id);
   const area = A.tab === 'screen' ? 'screen' : 't-' + id;
   switch (a) {
+    case 'dept-del': {
+      const ds = [...(A.st.event.departments || [])];
+      ds.splice(Number(b.dataset.i), 1);
+      act(b, 'dept', () => api('PUT', '/api/admin/event', { departments: ds }), 'ลบแผนกแล้ว');
+      break;
+    }
     case 'toggle':
       A.openTopics.has(id) ? A.openTopics.delete(id) : A.openTopics.add(id); saveOpen(); renderMain(); break;
     case 'close-in':

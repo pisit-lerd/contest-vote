@@ -72,7 +72,8 @@ const TRUST_PROXY = parseTrustProxy(process.env.TRUST_PROXY);
 function emptyDb() {
   return {
     // entriesAuto: guest costume entries join entriesTopicId straight away (no approval step)
-    event: { name: 'งานเลี้ยงปีใหม่', accessMode: 'code', publicUrl: '', entriesOpen: false, entriesAuto: true, entriesTopicId: null },
+    // departments: the choices for "แผนก" on the costume entry form (empty = guests type it)
+    event: { name: 'งานเลี้ยงปีใหม่', accessMode: 'code', publicUrl: '', entriesOpen: false, entriesAuto: true, entriesTopicId: null, departments: [] },
     screen: { topicId: null, mode: 'hidden', revealStep: 0, introIndex: 0 }, // mode: hidden | intro | live | reveal
     topics: [],
     voters: {},   // id -> { id, kind, key, label, createdAt }   (name mode: key = "r:<rosterId>")
@@ -99,6 +100,8 @@ if (fs.existsSync(DB_FILE)) {
   try { db = Object.assign(emptyDb(), JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); }
   catch (e) { console.error('อ่าน db.json ไม่ได้:', e.message); process.exit(1); }
 }
+if (!Array.isArray(db.event.departments)) db.event.departments = []; // db.json from before the department list
+const DEPT_MAX = 100;
 
 let saveTimer = null;
 function save() {
@@ -848,7 +851,7 @@ function voterState() {
     voteUrl: voteUrl(),
     booth: { drive: !!GDRIVE },
     // live: the auto topic is open, so a new entry shows at once (otherwise it waits for voting to open)
-    entries: { open: !!db.event.entriesOpen, auto: !!entriesAutoTopic(), live: entriesAutoTopic()?.status === 'open' },
+    entries: { open: !!db.event.entriesOpen, auto: !!entriesAutoTopic(), live: entriesAutoTopic()?.status === 'open', departments: db.event.departments },
     topics: db.topics
       .filter((t) => t.status !== 'draft')
       .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, contestants: t.contestants.map(pub) })),
@@ -907,7 +910,7 @@ function adminState() {
     roster: { count: db.roster.length, unlistedWithVotes },
     voterCount: Object.keys(db.voters).length,
     ballotCount: totalBallots(),
-    entries: [...db.entries].reverse().map(({ voterId, ...e }) => e),
+    entries: [...db.entries].reverse().map(({ voterId, device, ...e }) => e),
     drive: GDRIVE ? { email: GDRIVE.email, ...GDRIVE.status } : null,
     now: Date.now(),
   };
@@ -1079,15 +1082,27 @@ app.use((req, res, next) => {
 });
 
 // big bodies (photos) only for signed-in admin routes; public routes get a small limit
-// (and for the two guest photo routes, only once the voter's session checks out)
+// (the two guest photo routes pass their own gate first)
 const jsonBig = express.json({ limit: '4mb' });
+const jsonEntry = express.json({ limit: '1500kb' }); // a costume photo is at most 1 MB (base64 adds a third)
 const jsonSmall = express.json({ limit: '16kb' });
 app.use((req, res, next) => {
   if (req.method === 'POST' && req.path === '/api/booth') return boothGate(req, res, next);
-  const big = (req.path.startsWith('/api/admin/') && adminSession(cookies(req).admin))
-    || (req.method === 'POST' && req.path === '/api/entries' && voterFromReq(req));
+  if (req.method === 'POST' && req.path === '/api/entries') return entryGate(req, res, next);
+  const big = req.path.startsWith('/api/admin/') && adminSession(cookies(req).admin);
   (big ? jsonBig : jsonSmall)(req, res, next);
 });
+/* costume entries are open to every visitor, joined or not (the organisers want no sign-in to enter; only voting
+ * needs one). Before reading the photo: entries must be open, the request must come from our own page, and the
+ * whole room must be under its limit. */
+function entryGate(req, res, next) {
+  if (!db.event.entriesOpen) return fail(res, 409, 'ตอนนี้ยังไม่เปิดรับสมัครประกวดชุด');
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'ส่งประกวดได้จากหน้าถ่ายรูปของงานเท่านั้น');
+  const wait = guestLimits.entryAll.wait('*');
+  if (wait) return limited(res, wait, 'มีคนส่งประกวดเยอะอยู่ ลองใหม่ใน {s}');
+  jsonEntry(req, res, next);
+}
 /* booth pictures go to Drive for every visitor, joined or not (the organisers asked for every sheet to be kept).
  * Before reading a big body: Drive must be on, the request must come from our own page (no other site can make
  * a visitor's browser upload), and the whole room must be under its limit. */
@@ -1262,7 +1277,7 @@ app.get('/api/me', (req, res) => {
   // a name the admin gave this person (roster, or the email list) is fixed: the phone shows it and offers no edit
   const r = v.kind === 'code' && db.codes[v.key]?.mail ? recipientById(db.codes[v.key].mail) : null;
   const fixedName = v.kind === 'name' ? label : r ? (r.name || r.email) : null;
-  const entries = db.entries.filter((e) => e.voterId === v.id).map((e) => ({ id: e.id, name: e.name, concept: e.concept, status: e.status, live: entryLive(e) }));
+  const entries = db.entries.filter((e) => e.voterId === v.id).map(entryForGuest);
   res.json({ label, fixedName, picks, entries });
 });
 
@@ -1326,13 +1341,14 @@ app.post('/api/cheer', (req, res) => {
 const guestLimits = {
   booth: bucket(6, 1 / 30),     // per joined voter: 6 sheets, then 2 a minute
   boothAll: bucket(30, 1 / 2),  // the whole room, joined or not: 30 sheets, then 30 a minute
-  entry: bucket(3, 1 / 120),    // per voter: 3 tries, then 1 every 2 minutes
-  entryAll: bucket(30, 1 / 5),
+  entry: bucket(3, 1 / 120),    // per guest (joined voter, or this phone's device key): 3 tries, then 1 every 2 minutes
+  entryAll: bucket(30, 1 / 5),  // the whole room, joined or not: 30, then 12 a minute
 };
 setInterval(() => { for (const l of Object.values(guestLimits)) l.sweep(); }, 60 * 1000).unref();
 const ENTRY_PENDING_PER_VOTER = 2;
 const ENTRY_TOTAL_PER_VOTER = 5;
 const ENTRY_PENDING_MAX = 300;
+const ENTRY_MAX = 1000; // every entry kept, any status: caps disk use now that entering needs no sign-in
 const DRIVE_MAX_BUSY = 4; // uploads to Google Drive at the same time
 let driveBusy = 0;
 
@@ -1384,23 +1400,38 @@ function entryToContestant(e, topic) {
   return c;
 }
 
+/** a random key the photo page keeps in this phone's storage: ties entries to a guest who has not joined */
+const DEVICE_RE = /^[a-f0-9]{32}$/;
+const entryDevice = (req) => { const d = String(req.get('x-entry-device') || ''); return DEVICE_RE.test(d) ? d : null; };
+/** this guest's entries: those of the joined voter and those sent from this phone */
+const entriesOf = (v, device) => db.entries.filter((e) => (v && e.voterId === v.id) || (device && e.device === device));
+const entryForGuest = (e) => ({ id: e.id, name: e.name, concept: e.concept, status: e.status, live: entryLive(e) });
+
+app.get('/api/entries/mine', (req, res) => {
+  const v = voterFromReq(req), device = entryDevice(req);
+  res.json({ entries: v || device ? entriesOf(v, device).map(entryForGuest) : [] });
+});
+
 app.post('/api/entries', (req, res) => {
-  const v = voterFromReq(req);
-  if (!v) return fail(res, 401, 'กรุณาลงชื่อเข้างานก่อน');
-  if (!db.event.entriesOpen) return fail(res, 409, 'ตอนนี้ยังไม่เปิดรับสมัครประกวดชุด');
+  // no sign-in needed: a joined guest is counted by voter, anyone else by the device key their phone sent
+  const v = voterFromReq(req), device = entryDevice(req);
+  if (!v && !device) return fail(res, 400, 'เปิดหน้านี้ใหม่แล้วลองส่งอีกครั้ง');
+  const who = v ? 'v:' + v.id : 'd:' + device;
   const b = req.body || {};
   const name = oneLine(b.name, 24), dept = oneLine(b.dept, 24), concept = oneLine(b.concept, 32);
   if (!name || !dept || !concept) return fail(res, 400, 'กรุณากรอกชื่อ แผนก และ Concept ให้ครบ');
-  const mine = db.entries.filter((e) => e.voterId === v.id);
+  if (db.event.departments.length && !db.event.departments.includes(dept)) return fail(res, 400, 'กรุณาเลือกแผนกจากรายการ');
+  const mine = entriesOf(v, device);
   if (mine.filter((e) => e.status === 'pending').length >= ENTRY_PENDING_PER_VOTER) return fail(res, 409, 'คุณมีรูปรอแอดมินตรวจอยู่แล้ว รอผลก่อนแล้วค่อยส่งใหม่');
   if (mine.length >= ENTRY_TOTAL_PER_VOTER) return fail(res, 409, `ส่งประกวดได้ไม่เกิน ${ENTRY_TOTAL_PER_VOTER} ครั้งต่อคน`);
   if (db.entries.filter((e) => e.status === 'pending').length >= ENTRY_PENDING_MAX) return fail(res, 409, 'มีรูปรอตรวจเยอะมาก รอแอดมินสักครู่แล้วลองใหม่');
-  const wait = Math.max(guestLimits.entry.wait(v.id), guestLimits.entryAll.wait('*'));
+  if (db.entries.length >= ENTRY_MAX) return fail(res, 409, 'รับรูปประกวดครบจำนวนแล้ว');
+  const wait = Math.max(guestLimits.entry.wait(who), guestLimits.entryAll.wait('*'));
   if (wait) return limited(res, wait, 'ส่งถี่ไป ลองใหม่ใน {s}');
-  guestLimits.entry.take(v.id); guestLimits.entryAll.take('*');
-  const p = savePhoto(b.photo);
+  guestLimits.entry.take(who); guestLimits.entryAll.take('*');
+  const p = savePhoto(b.photo, 1024 * 1024);
   if (p.error) return fail(res, 400, p.error);
-  const e = { id: newId('e'), voterId: v.id, name, dept, concept, photo: p.url, status: 'pending', createdAt: new Date().toISOString() };
+  const e = { id: newId('e'), voterId: v ? v.id : null, device: v ? null : device, name, dept, concept, photo: p.url, status: 'pending', createdAt: new Date().toISOString() };
   db.entries.push(e);
   const auto = entriesAutoTopic();
   if (auto) entryToContestant(e, auto); // "ขึ้นทันที": straight onto the voting page and Live Score
@@ -1411,7 +1442,7 @@ app.post('/api/entries', (req, res) => {
       .then((buf) => sniffImage(buf) === 'jpg' && sendToDrive(buf, `contest-${fileSafe(name)}-${fileSafe(dept)}-${stamp()}.jpg`, 'contest'))
       .catch((err) => console.error('ส่งรูปประกวดไป Google Drive ไม่สำเร็จ:', err.message));
   }
-  res.json({ ok: true, entry: { id: e.id, name, concept, status: e.status, live: entryLive(e) } });
+  res.json({ ok: true, entry: entryForGuest(e) });
 });
 
 /* ----- admin ----- */
@@ -1466,6 +1497,12 @@ app.put('/api/admin/event', (req, res) => {
   }
   if (b.entriesOpen !== undefined) db.event.entriesOpen = b.entriesOpen === true;
   if (b.entriesAuto !== undefined) db.event.entriesAuto = b.entriesAuto === true;
+  if (b.departments !== undefined) {
+    if (!Array.isArray(b.departments)) return fail(res, 400, 'รายชื่อแผนกไม่ถูกต้อง');
+    const list = [...new Set(b.departments.map((d) => oneLine(d, 24)).filter(Boolean))];
+    if (list.length > DEPT_MAX) return fail(res, 400, `ใส่แผนกได้ไม่เกิน ${DEPT_MAX} แผนก`);
+    db.event.departments = list;
+  }
   if (b.entriesTopicId !== undefined) {
     const id = b.entriesTopicId === null || b.entriesTopicId === '' ? null : String(b.entriesTopicId);
     if (id && !findTopic(id)) return fail(res, 400, 'ไม่พบหัวข้อนี้');
@@ -1592,11 +1629,11 @@ function sniffImage(buf) {
   return null;
 }
 
-function savePhoto(dataUrl) {
+function savePhoto(dataUrl, max = 3 * 1024 * 1024) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m) return { error: 'ไฟล์รูปไม่ถูกต้อง ใช้ JPG, PNG หรือ WEBP' };
   const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 3 * 1024 * 1024) return { error: 'รูปใหญ่เกิน 3 MB' };
+  if (buf.length > max) return { error: `รูปใหญ่เกิน ${Math.round(max / 1024 / 1024)} MB` };
   const ext = sniffImage(buf);
   if (!ext) return { error: 'ไฟล์นี้ไม่ใช่รูป JPG, PNG หรือ WEBP จริง ลองเลือกรูปอื่น' };
   const name = crypto.randomBytes(8).toString('hex') + '.' + ext;
