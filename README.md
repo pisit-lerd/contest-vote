@@ -275,13 +275,17 @@ so anyone can download them. Without a file the pages stay silent where it would
 **Photo booth ("ถ่ายรูปสนุกๆ").** Guests pick one of 8 frames, a tall strip or a wide sheet, and 1–4 pictures. The
 camera opens with a "กดถ่าย" (shutter) button: nothing is taken until the guest presses it (or Space / Enter on a
 keyboard), then it counts 3-2-1 and takes that picture, once per picture (5-4-3-2-1 for the costume photo, to step
-back into frame). Then it shows the finished sheet with "บันทึกลงเครื่อง" (save to this phone),
-or "บันทึกรูป" (save) when Drive is set up.
+back into frame). Then it shows the finished sheet with one **"บันทึกรูป"** (save) button, the same whether or not
+Drive is set up; it changes in place to "กำลังบันทึก…", "บันทึกแล้ว" or, if the copy failed, "ลองอีกครั้ง" (with
+"เก็บลงเครื่องอย่างเดียว" to keep it on the phone only), followed by "ถ่ายอีกแผ่น" (another sheet) and the home
+button. The page never tells guests where pictures are copied. On phones the setup screen keeps "เริ่มถ่าย" in a bar
+fixed to the bottom, and the page leaves room under the last choice so nothing sits under that bar.
 
 - A camera inside the page needs https (or `localhost`). Over plain `http://<ip>:3000` phones do not allow it, so the
   page opens the phone's own camera app once for each picture instead. Everything else works the same.
 - With Google Drive set up (below), a sheet goes to the Drive folder only when the guest presses "บันทึกรูป", which
-  also saves it to the phone, whether the guest has joined or not. A guest unhappy with a sheet just retakes it and
+  also saves it to the phone, whether the guest has joined or not. Guests are not told about Drive; the button looks
+  the same either way. A guest unhappy with a sheet just retakes it and
   nothing is sent. Each sheet is sent once (pressing again only saves to the phone again, unless the upload failed).
   The phone sends it to this server, which checks it is a real JPEG under 3 MB, refuses
   requests from other websites, keeps the whole room under 30 sheets a minute (joined guests also have their own
@@ -302,17 +306,24 @@ topics tab carries the number of photos waiting, so waiting work is visible with
 photos were per topic appear in a card above the topics (approve those into a topic picked there); the Google Drive
 status is a row in the settings tab, and "ล้างรายการรูปจากแขก" is in its "โซนอันตราย". Any guest, joined or not (only voting needs a sign-in), presses
 "ส่งประกวดชุด"; with more than one topic taking photos they pick the topic first (a draft topic taking photos shows
-guests only its title). They take one picture in the IG frame (or pick one from the phone's photo library with
-"เลือกรูปจากคลังภาพ"; the frame crops it to fit), type name, pick a department and type the concept (they appear on
-the frame), and send it. The departments come from "แผนกสำหรับส่งประกวดชุด" on the admin's settings tab (add several
+guests only its title). The contest screen shows **one card per topic**: a topic not entered yet has
+"ส่งรูปเข้าหัวข้อนี้" (send a photo to this topic) and one line on what happens next; a topic already entered shows
+the guest's photo, name, department, concept, a status pill (รอแอดมินตรวจ, เข้าประกวดแล้ว, ขึ้นโหวตแล้ว, ปิดโหวตแล้ว)
+and "แก้ไข / เปลี่ยนรูป" in the same card. They take one picture in the IG frame (or pick one from the phone's photo
+library with "เลือกรูปจากคลังภาพ"; the frame crops it to fit), then **check the framed picture and fill in the details
+on the same screen**: name, department and concept (the caption on the frame updates as they type; a joined guest's
+name and department are filled in, still editable), with "ถ่ายใหม่" / "รูปอื่น" beside the picture, and send it with
+"ส่งประกวด". Missing fields are flagged only after that press. The departments come from "แผนกสำหรับส่งประกวดชุด" on the admin's settings tab (add several
 at once, separated by commas or new lines; up to 100). The server refuses a department not on that list; with no
 departments set, guests type their own. Deleting a topic deletes its guest entries too. An old `db.json` from before
 per-topic photos moves the old global setting onto the topic it pointed at; other topics start closed.
 
-**Editing an entry.** Under "รูปที่คุณส่งแล้ว" on the contest screen, each of the guest's own entries has
-"แก้ไข / เปลี่ยนรูป" while it can still change: a waiting entry at any time, an approved one until its topic closes
-voting (this works even after "ปิดรับรูป"). The guest takes or picks a new photo and checks name, department and
-concept (filled in from before). What happens follows that topic's setting: a waiting entry is replaced in place;
+**Editing an entry.** On the contest screen, the card of each topic the guest entered has "แก้ไข / เปลี่ยนรูป"
+while it can still change: a waiting entry at any time, an approved one until its topic closes
+voting (this works even after "ปิดรับรูป"). While editing, a sticky "กำลังแก้ไขรูป" bar at the top names the topic
+and entry and has "ยกเลิก" (cancel); the old and new photos show side by side, with one line on what the edit will do.
+The guest takes or picks a new photo and checks name, department and concept (filled in from before), then presses
+"บันทึกการแก้ไข". What happens follows that topic's setting: a waiting entry is replaced in place;
 "ขึ้นทันที" puts the new photo and name on the contestant at once; "รอแอดมินอนุมัติ" keeps the old photo on show and
 lists the change in the topic's "รับรูปจากแขก" section with old and new pictures, "ใช้รูปใหม่" or "ไม่อนุมัติ" (the guest then sees
 that the new photo was not accepted). Once the topic closes voting the server refuses "ใช้รูปใหม่" too, like the

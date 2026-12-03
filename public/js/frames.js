@@ -543,6 +543,12 @@ async function fileToPhoto(file) {
 window.Frames = {
   FRAMES, CONTEST_FRAME, frameDims, drawFrame, compose, smallDataURL, fileToPhoto, loadImg,
   setTitle(t) { EVENT_TITLE = String(t || ''); },
+  /* where each shot sits on a sheet (sheet units): the camera draws a dashed guide around the next one */
+  slots(id, n, shape = "strip") {
+    const [fw, h] = frameDims(shape, n), prevW = W;
+    W = fw;
+    try { return slotsFor(LAYOUT[id] || LAYOUT.beneat, n, h, shape); } finally { W = prevW; }
+  },
   async loadArt() { try { [LOGO, ICON] = await Promise.all([loadImg('/img/beneat-logo.png'), loadImg('/img/beneat-icon.png')]); } catch {} },
   /* sizes a canvas to a sheet at `scale` and returns a context already scaled to sheet units */
   sizeCanvas(c, dims, scale) {
