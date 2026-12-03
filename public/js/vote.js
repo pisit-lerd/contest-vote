@@ -1,32 +1,43 @@
 'use strict';
 // Voter page: join (per access mode) → topic list → pick contestants → save. Changes allowed until topic closes.
+// Every rule (picks per topic, closed topics, profile first, cheers) is enforced by the server; this page only
+// mirrors it so guests see why something cannot be done.
 
 const TOKEN_KEY = 'cv_token';
 const S = {
   pub: null,          // public snapshot from server
   token: localStorage.getItem(TOKEN_KEY),
-  me: null,           // { label, picks: {topicId: [cid]} }
-  view: { name: 'loading' }, // loading | join | profile | list | topic
+  me: null,           // { label, picks: {topicId: [cid]}, profile, needsProfile }
+  view: { name: 'loading' }, // loading | join | profile (edit in place on the list) | list | topic {id, change}
   drafts: {},         // topicId -> [cid] (unsaved selection)
   joinError: '',
-  topicMsg: null,     // { kind, text } shown on topic view
-  saving: false,
+  topicMsg: null,     // { kind, text } banner on the topic view
+  topicWarn: '',      // "already picked N" — shown in the bottom bar, where the finger is
+  sendErr: '',        // the last send failed: shown in the bottom bar with a retry
+  sending: false,
+  justSaved: null,    // topic id saved a moment ago (success screen says "บันทึกโหวตแล้ว")
 };
 const urlCode = new URLSearchParams(location.search).get('c');
 const urlSig = new URLSearchParams(location.search).get('s'); // signed QR on newer cards
 // came from the photo page (/?#booth, /#contest), which needs a joined guest: go back there once joined
 const urlNext = ['booth', 'contest'].includes(new URLSearchParams(location.search).get('next')) ? new URLSearchParams(location.search).get('next') : null;
 const backToPhotoPage = () => { location.replace('/#' + urlNext); return true; };
+const coarse = () => matchMedia('(pointer: coarse)').matches;
 
 $('#offline-icon').innerHTML = icon('wifiOff');
 Bgm.enable($('#bgmBtn')); // background music carried over from the landing page
 $('#back').innerHTML = icon('chevronLeft') + '<span>หัวข้อทั้งหมด</span>';
 $('#back').addEventListener('click', () => go({ name: 'list' }));
-window.addEventListener('popstate', () => { S.view = history.state?.view || { name: 'list' }; render(); });
+window.addEventListener('popstate', () => {
+  const v = $('dialog.viewer[open]');
+  if (v) { v.dataset.popped = '1'; v.close(); return; } // back closes the large photo, not the page
+  S.view = history.state?.view || { name: 'list' }; resetTopicUi(); render();
+});
 
+function resetTopicUi() { S.topicMsg = null; S.topicWarn = ''; S.sendErr = ''; }
 function go(view, push = true) {
-  S.view = view; S.topicMsg = null;
-  if (push) history.pushState({ view }, '');
+  S.view = view; resetTopicUi();
+  if (push) history.pushState({ view }, ''); else history.replaceState({ view }, '');
   render(); window.scrollTo(0, 0);
 }
 
@@ -38,10 +49,11 @@ async function loadMe() {
     S.me = await api('GET', '/api/me', undefined, { 'X-Voter-Token': S.token });
     return true;
   } catch (e) {
-    if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); S.token = null; S.me = null; return false; }
+    if (e.status === 401) { forget(); return false; }
     throw e;
   }
 }
+function forget() { localStorage.removeItem(TOKEN_KEY); S.token = null; S.me = null; }
 
 async function join(body) {
   const r = await api('POST', '/api/join', body);
@@ -118,6 +130,7 @@ function topicById(id) { return S.pub.topics.find((t) => t.id === id); }
 function savedPicks(t) { return (S.me?.picks[t.id] || []).filter((id) => t.contestants.some((c) => c.id === id)); }
 function draftPicks(t) { return (S.drafts[t.id] ?? savedPicks(t)).filter((id) => t.contestants.some((c) => c.id === id)); }
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+const pickedOf = (t, ids) => t.contestants.filter((c) => ids.includes(c.id)); // in ballot order
 
 function render() {
   if (!S.pub) return;
@@ -126,18 +139,19 @@ function render() {
   $('#back').hidden = v.name !== 'topic';
   $('#event-name').hidden = v.name === 'topic';
   $('#bar').hidden = true;
-  renderCheerFab();
-  if (v.name === 'join') return renderJoin();
+  $('#app').classList.remove('wide');
+  if (v.name === 'join') renderJoin();
+  // a live update while typing in the name/department form: leave the form alone
+  else if ((S.me?.needsProfile || v.name === 'profile') && $('#profile-form')?.contains(document.activeElement)) { /* keep */ }
   // code mode: name + department are asked once, before anything else (the server refuses votes until then)
-  if ((S.me?.needsProfile || v.name === 'profile') && $('#profile-form')?.contains(document.activeElement)) return; // a live update while typing
-  if (S.me?.needsProfile) return renderProfile(true);
-  if (v.name === 'profile') return renderProfile(false);
-  if (v.name === 'list') return renderList();
-  if (v.name === 'topic') {
+  else if (S.me?.needsProfile) renderProfileStep();
+  else if (v.name === 'list' || v.name === 'profile') renderList();
+  else if (v.name === 'topic') {
     const t = topicById(v.id);
-    if (!t) { S.view = { name: 'list' }; return renderList(); }
-    return renderTopic(t);
+    if (!t) { S.view = { name: 'list' }; renderList(); } else renderTopic(t);
   }
+  document.body.classList.toggle('has-bar', !$('#bar').hidden);
+  renderDock();
 }
 
 function renderFatal(msg) {
@@ -146,363 +160,601 @@ function renderFatal(msg) {
   $('#reload').addEventListener('click', () => location.reload());
 }
 
+const errHtml = (id, msg) => (msg ? `<p class="field-error" id="${id}" role="alert">${icon('alert')}<span>${esc(msg)}</span></p>` : '');
+const invalid = (id, msg) => (msg ? `aria-invalid="true" aria-describedby="${id}"` : '');
+// small otter beside the title (the eyes follow the typing; see buddy.js)
+const cardHead = (title, sub) => `<div class="vc-head"><div class="bd-slot" aria-hidden="true"></div><div class="vc-title">${sub || ''}<h2>${title}</h2></div></div>`;
+// keep the field in view above the phone keyboard
+const keepInView = (el) => el && el.addEventListener('focus', () => { if (coarse()) setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300); });
+
+/* ---------- 1 · join ---------- */
+
 function renderJoin() {
   const mode = S.pub.event.accessMode;
-  // always open: the event starts with the contestant intro (cheering) before any topic opens for voting
-  const err = S.joinError ? `<p class="field-error" id="join-err">${icon('alert')}<span>${esc(S.joinError)}</span></p>` : '';
+  const e = S.joinError;
   const field = mode === 'code'
-    ? `<div class="field"><label for="j-in">รหัสบนบัตร</label>
-        <input id="j-in" class="input code-input" inputmode="text" autocapitalize="characters" autocomplete="off" maxlength="12" value="${esc(urlCode || '')}" ${S.joinError ? 'aria-invalid="true" aria-describedby="join-err"' : ''}>
-        <p class="hint">ดูรหัสบนบัตรที่ได้รับ หรือสแกน QR บนบัตรเพื่อเข้าได้เลย</p>${err}</div>`
+    ? `<div class="field"><label for="j-in">รหัส 8 ตัวบนบัตร</label>
+        <input id="j-in" class="input code-input" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="12" enterkeyhint="go" placeholder="เช่น K7QM2XPA" value="${esc(urlCode || '')}" ${invalid('join-err', e)}>
+        ${errHtml('join-err', e)}</div>`
     : `<div class="field"><label for="j-in">ชื่อ-นามสกุล หรือรหัสพนักงาน</label>
-        <input id="j-in" class="input" autocomplete="name" maxlength="80" ${S.joinError ? 'aria-invalid="true" aria-describedby="join-err"' : ''}>
-        <p class="hint">พิมพ์ตามรายชื่อพนักงานของงานนี้ ถ้าเปลี่ยนเครื่องให้ใช้ชื่อหรือรหัสเดิม จะเห็นโหวตเดิมของคุณ</p>${err}</div>`;
+        <input id="j-in" class="input" autocomplete="name" maxlength="80" enterkeyhint="go" ${invalid('join-err', e)}>
+        ${errHtml('join-err', e)}
+        <p class="hint">พิมพ์ตามรายชื่อของงาน เปลี่ยนเครื่องก็ใช้ชื่อเดิมได้ จะเห็นโหวตเดิมของคุณ</p></div>`;
   $('#app').innerHTML = `
-    <div class="buddy" id="buddy"><div class="bd-slot" aria-hidden="true"></div>
-    <form class="card join" id="join-form" novalidate>
-      <h2>${mode === 'code' ? 'กรอกรหัสเพื่อเข้าร่วมกิจกรรม' : 'บอกเราว่าคุณคือใคร'}</h2>
-      <p class="hint">ใช้ตลอดงาน: ส่งเชียร์ขึ้นจอตอนแนะนำผู้เข้าประกวด และโหวตเมื่อผู้จัดเปิดโหวต</p>
+    <form class="card vcard buddy" id="join-form" novalidate>
+      ${cardHead(mode === 'code' ? 'เข้าร่วมงาน' : 'บอกเราว่าคุณคือใคร', '')}
+      <p class="hint vc-sub">ใช้ตลอดงาน: เชียร์ขึ้นจอ และโหวต</p>
       ${field}
-      <button class="btn btn-primary btn-block" type="submit">เข้าร่วม</button>
-      ${mode === 'code' ? `<div class="or-pic"><span class="or">หรือ</span>
-        <label class="btn btn-block pic-btn" for="j-pic">${icon('image')}เปิดจากรูปบัตรที่บันทึกไว้</label>
-        <input id="j-pic" type="file" accept="image/*" class="visually-hidden">
-        <p class="hint">เลือกรูปบัตร รูปแคปหน้าจอ หรือรูปถ่ายบัตรกระดาษ ระบบอ่าน QR ในเครื่องนี้ ไม่ได้ส่งรูปออกไปไหน</p></div>` : ''}
-    </form></div>`;
+      <button class="btn btn-primary btn-block btn-lg" type="submit" id="j-go">เข้าร่วม</button>
+      ${mode === 'name' ? `<div class="pow" id="pow" hidden><div class="pow-bar" aria-hidden="true"><i id="pow-fill"></i></div>
+        <p class="hint">ระบบกันคนสุ่มชื่อ ใช้เวลาไม่กี่วินาที อย่าปิดหน้านี้</p></div>` : ''}
+      ${mode === 'code' ? `<div class="divider">ไม่อยากพิมพ์?</div>
+        <div class="pic-wrap"><label class="btn btn-secondary btn-block pic-btn" for="j-pic">${icon('image')}<span>ใช้รูปบัตรที่บันทึกไว้</span></label>
+        <input id="j-pic" type="file" accept="image/*" class="visually-hidden"></div>
+        <p class="hint center">รูปบัตร รูปแคปหน้าจอ หรือรูปถ่ายบัตรกระดาษ · อ่าน QR ในเครื่องนี้เท่านั้น ไม่ส่งรูปออกไป</p>` : ''}
+    </form>`;
+  // the subtitle sits under the title on wide cards, beside the otter
+  $('.vc-title').append($('.vc-sub'));
   const input = $('#j-in');
-  Buddy.attach($('#buddy'), input);
-  if (!urlCode && !matchMedia('(pointer: coarse)').matches) input.focus(); // phones: no keyboard popping over the picture button
+  Buddy.attach($('#join-form'), input);
+  keepInView(input);
+  if (!urlCode && !coarse()) input.focus(); // phones: no keyboard popping over the picture button
   const pic = $('#j-pic');
   if (pic) pic.addEventListener('change', () => {
     const f = pic.files[0]; pic.value = '';
     if (!f) return;
     const lbl = $('.pic-btn');
     busy(lbl, async () => {
-      const old = lbl.innerHTML; lbl.innerHTML = 'กำลังอ่าน QR…';
+      const old = lbl.innerHTML; lbl.innerHTML = '<span class="spin" aria-hidden="true"></span>กำลังอ่าน QR…';
       try {
         const card = await readCardPicture(f);
         await join(card);
-        await Buddy.cheer($('#buddy'));
+        await Buddy.cheer($('#join-form'));
         S.joinError = ''; go({ name: 'list' }, false);
       } catch (err2) { S.joinError = err2.message; renderJoin(); }
       finally { if (lbl.isConnected) lbl.innerHTML = old; }
     });
   });
   if (mode === 'name') prefetchPow();
-  $('#join-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const btn = e.submitter || $('#join-form button');
+  $('#join-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = $('#j-go');
+    const val = input.value;
+    if (!val.trim()) { S.joinError = mode === 'code' ? 'กรอกรหัสบนบัตร' : 'กรอกชื่อของคุณ'; renderJoin(); $('#j-in').focus(); return; }
     busy(btn, async () => {
+      let stop = () => {};
       try {
-        if (mode === 'code') await join({ code: input.value });
-        else await joinByName(input.value, () => { btn.textContent = 'กำลังตรวจสอบ… อาจใช้เวลาสักครู่'; });
-        await Buddy.cheer($('#buddy'));
+        if (mode === 'code') {
+          btn.innerHTML = '<span class="spin" aria-hidden="true"></span>กำลังตรวจรหัส…';
+          await join({ code: val });
+        } else {
+          await joinByName(val, () => { stop(); stop = powProgress(btn); });
+        }
+        stop();
+        await Buddy.cheer($('#join-form'));
         S.joinError = ''; go({ name: 'list' }, false);
       } catch (err2) {
-        S.joinError = err2.message; const val = input.value; renderJoin(); $('#j-in').value = val; $('#j-in').focus();
+        stop();
+        S.joinError = err2.message; renderJoin(); $('#j-in').value = val; $('#j-in').focus();
       }
     });
   });
 }
 
-/* code mode: "ข้อมูลของคุณ" — name + department, required once before voting, editable later from the list.
- * A name the admin gave (email list) is shown read-only; only the department is asked then. */
-let profileErr = '';
-function renderProfile(required) {
+// name mode: the puzzle gives no progress of its own, so the bar eases towards full while it runs
+function powProgress(btn) {
+  const box = $('#pow'); const fill = $('#pow-fill');
+  if (!box || !fill) return () => {};
+  box.hidden = false;
+  const t0 = Date.now();
+  const tick = () => {
+    const s = (Date.now() - t0) / 1000;
+    fill.style.width = (8 + 87 * (1 - Math.exp(-s / 4))).toFixed(1) + '%';
+    btn.innerHTML = `<span class="spin" aria-hidden="true"></span>กำลังตรวจสอบ… ${Math.floor(s)} วินาที`;
+  };
+  tick();
+  const id = setInterval(tick, 250);
+  return () => clearInterval(id);
+}
+
+/* ---------- 1b · code mode: "ข้อมูลของคุณ" ----------
+ * Name + department, required once before voting (the server refuses votes and cheers until then), and editable
+ * later in place from "สวัสดี name · dept ✎". A name the admin gave (email list) is read-only. */
+let profileErr = { name: '', dept: '', all: '' };
+const noErr = () => ({ name: '', dept: '', all: '' });
+
+function profileFields() {
   const p = S.me.profile || { name: '', dept: '' };
   const deps = S.pub.entries?.departments || [];
   const draft = S.profileDraft || { name: p.name || localStorage.getItem(NICK_KEY) || '', dept: p.dept || '' };
-  const err = profileErr ? `<p class="field-error" id="pf-err" role="alert">${icon('alert')}<span>${esc(profileErr)}</span></p>` : '';
   const nameField = p.fixedName
-    ? `<div class="field"><span class="label">ชื่อ</span><p class="pf-fixed">${esc(p.name)}</p><p class="hint">ผู้จัดตั้งชื่อนี้ไว้ให้แล้ว</p></div>`
+    ? `<div class="field"><span class="label">ชื่อ</span><p class="pf-fixed">${icon('lock')}<span>${esc(p.name)}</span></p><p class="hint">ผู้จัดตั้งชื่อนี้ไว้ให้แล้ว แก้ไม่ได้</p></div>`
     : `<div class="field"><label for="pf-name">ชื่อ-นามสกุล หรือชื่อเล่น</label>
-        <input id="pf-name" class="input" maxlength="40" autocomplete="name" enterkeyhint="next" value="${esc(draft.name)}" placeholder="เช่น มายด์ สมใจ"></div>`;
+        <input id="pf-name" class="input" maxlength="40" autocomplete="name" enterkeyhint="next" value="${esc(draft.name)}" placeholder="เช่น มายด์ สมใจ" ${invalid('pf-name-err', profileErr.name)}>
+        ${errHtml('pf-name-err', profileErr.name)}</div>`;
   const deptField = deps.length
     ? `<div class="field"><label for="pf-dept">แผนก</label>
-        <select id="pf-dept" class="input"><option value="">— เลือกแผนก —</option>${deps.map((d) => `<option value="${esc(d)}"${d === draft.dept ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select></div>`
+        <select id="pf-dept" class="input" ${invalid('pf-dept-err', profileErr.dept)}><option value="">— เลือกแผนก —</option>${deps.map((d) => `<option value="${esc(d)}"${d === draft.dept ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>
+        ${errHtml('pf-dept-err', profileErr.dept)}</div>`
     : `<div class="field"><label for="pf-dept">แผนก</label>
-        <input id="pf-dept" class="input" maxlength="24" autocomplete="organization-title" enterkeyhint="done" value="${esc(draft.dept)}" placeholder="เช่น Customer Service"></div>`;
-  $('#app').innerHTML = `
-    <form class="card join profile-form" id="profile-form" novalidate>
-      ${required ? '<p class="pf-step">อีกขั้นเดียวก็เริ่มโหวตได้</p>' : ''}
-      <h2>ข้อมูลของคุณ</h2>
-      <p class="hint">${required ? 'กรอกครั้งเดียวก่อนเริ่มโหวต ' : ''}ผู้จัดใช้ดูว่าใครมาร่วมงานบ้าง · ไม่ขึ้นจอใหญ่ และไม่มีใครเห็นว่าคุณโหวตใคร</p>
-      ${nameField}${deptField}${err}
-      <button class="btn btn-primary btn-block" type="submit">${required ? 'เริ่มโหวต' : 'บันทึก'}</button>
-      ${required ? '' : '<button class="btn btn-ghost btn-block" type="button" id="pf-cancel">ยกเลิก</button>'}
-    </form>`;
-  const keep = () => { S.profileDraft = { name: $('#pf-name')?.value ?? draft.name, dept: $('#pf-dept').value }; };
+        <input id="pf-dept" class="input" maxlength="24" autocomplete="organization-title" enterkeyhint="done" value="${esc(draft.dept)}" placeholder="เช่น Customer Service" ${invalid('pf-dept-err', profileErr.dept)}>
+        ${errHtml('pf-dept-err', profileErr.dept)}</div>`;
+  return { p, deps, html: nameField + deptField + errHtml('pf-err', profileErr.all) };
+}
+const PRIVACY = '<p class="hint">ผู้จัดใช้ดูว่าใครมาร่วมงานบ้าง · ไม่ขึ้นจอใหญ่ และไม่มีใครเห็นว่าคุณโหวตใคร</p>';
+
+function renderProfileStep() {
+  const { html } = profileFields();
+  const nextLabel = urlNext === 'contest' ? 'ถัดไป · กลับไปส่งรูปประกวด' : urlNext === 'booth' ? 'ถัดไป · กลับไปถ่ายรูป' : 'เริ่มโหวต';
+  const cheering = S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text);
+  $('#app').innerHTML = `<div class="stack">
+    ${urlNext ? `<div class="banner banner-info">${icon('image')}<span>มาจากหน้าถ่ายรูป · กรอกเสร็จแล้วพากลับไป${urlNext === 'contest' ? 'ส่งรูปประกวด' : 'ถ่ายรูป'}ต่อ</span></div>` : ''}
+    ${cheering ? `<div class="banner banner-warning" role="status">${icon('megaphone')}<span><b>จอใหญ่กำลังแนะนำตัว</b><br>กรอกชื่อและแผนกก่อน แล้วแถบเชียร์จะขึ้นที่ล่างจอทันที</span></div>` : ''}
+    <form class="card vcard buddy profile-form" id="profile-form" novalidate>
+      <span class="stepchip">${icon('check')}รหัสถูกต้อง · อีกขั้นเดียว</span>
+      ${cardHead('ข้อมูลของคุณ', '')}
+      ${html}
+      <button class="btn btn-primary btn-block btn-lg" type="submit">${nextLabel}</button>
+      ${PRIVACY}
+    </form></div>`;
+  Buddy.attach($('#profile-form'), $('#pf-name') || $('#pf-dept'));
+  bindProfile(true);
+  if (!coarse()) ($('#pf-name') || $('#pf-dept')).focus();
+}
+
+// the "สวัสดี …" card opened into a form, in place on the list
+function profileEditHtml() {
+  const { html } = profileFields();
+  const show = localStorage.getItem(SHOWCODE_KEY) === '1';
+  const code = S.me.label ? `<div class="pf-code"><span class="small muted">รหัสบัตร</span> <span class="mono">${show ? esc(fmtCode(S.me.label)) : '••••-••••'}</span>
+      <button type="button" class="btn btn-ghost icon-btn" id="me-eye" aria-pressed="${show}" aria-label="${show ? 'ซ่อนรหัส' : 'แสดงรหัส'}">${icon(show ? 'eyeOff' : 'eye')}</button>
+      <span class="grow"></span><button type="button" class="lnk" id="switch">ไม่ใช่คุณ?</button></div>` : '';
+  return `<form class="card vcard profile-form editing" id="profile-form" novalidate>
+    <div class="pf-edit-head"><h2>แก้ข้อมูลของคุณ</h2><button type="button" class="btn btn-ghost icon-btn" id="pf-x" aria-label="ยกเลิก ปิดการแก้ไข">${icon('x')}</button></div>
+    ${html}
+    <div class="two-btn"><button type="button" class="btn" id="pf-cancel">ยกเลิก</button><button class="btn btn-primary" type="submit">บันทึก</button></div>
+    ${code}${PRIVACY}</form>`;
+}
+
+function bindProfile(required) {
+  const p = S.me.profile || {};
+  const keep = () => { S.profileDraft = { name: $('#pf-name')?.value ?? (S.profileDraft?.name || ''), dept: $('#pf-dept').value }; };
   $('#pf-name')?.addEventListener('input', keep);
   $('#pf-dept').addEventListener('input', keep);
   $('#pf-dept').addEventListener('change', keep);
-  $('#pf-cancel')?.addEventListener('click', () => { S.profileDraft = null; profileErr = ''; go({ name: 'list' }, false); });
+  keepInView($('#pf-name')); keepInView($('#pf-dept'));
+  const cancel = () => { S.profileDraft = null; profileErr = noErr(); history.back(); };
+  $('#pf-cancel')?.addEventListener('click', cancel);
+  $('#pf-x')?.addEventListener('click', cancel);
+  const again = () => (required ? renderProfileStep() : renderList());
   $('#profile-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const name = ($('#pf-name')?.value ?? '').trim(), dept = $('#pf-dept').value.trim();
-    if (!p.fixedName && !name) { profileErr = 'กรุณากรอกชื่อ'; keep(); renderProfile(required); $('#pf-name').focus(); return; }
-    if (!dept) { profileErr = 'กรุณาเลือกแผนก'; keep(); renderProfile(required); $('#pf-dept').focus(); return; }
-    const btn = e.submitter || $('#profile-form .btn-primary');
+    const errs = noErr();
+    if (!p.fixedName && !name) errs.name = 'กรอกชื่อหรือชื่อเล่นของคุณ';
+    if (!dept) errs.dept = (S.pub.entries?.departments || []).length ? 'เลือกแผนกของคุณ' : 'กรอกแผนกของคุณ';
+    if (errs.name || errs.dept) { profileErr = errs; keep(); again(); (errs.name ? $('#pf-name') : $('#pf-dept')).focus(); return; }
+    const btn = $('#profile-form button[type="submit"]');
     busy(btn, async () => {
+      btn.innerHTML = '<span class="spin" aria-hidden="true"></span>กำลังบันทึก…';
       try {
         const r = await api('PUT', '/api/me/profile', { name, dept }, { 'X-Voter-Token': S.token });
-        S.me.profile = r.profile; S.me.needsProfile = r.needsProfile; S.profileDraft = null; profileErr = '';
+        S.me.profile = r.profile; S.me.needsProfile = r.needsProfile; S.profileDraft = null; profileErr = noErr();
         if (r.profile?.name && !r.profile.fixedName) localStorage.setItem(NICK_KEY, r.profile.name);
         if (urlNext) return backToPhotoPage();
         toast(required ? 'พร้อมโหวตแล้ว' : 'บันทึกข้อมูลแล้ว');
-        go({ name: 'list' }, false);
+        if (required) go({ name: 'list' }, false); else history.back();
       } catch (err2) {
-        if (err2.status === 401) { localStorage.removeItem(TOKEN_KEY); S.token = null; S.me = null; S.view = { name: 'join' }; return render(); }
-        profileErr = err2.message; keep(); renderProfile(required);
+        if (err2.status === 401) { forget(); S.view = { name: 'join' }; return render(); }
+        profileErr = { ...noErr(), all: err2.message }; keep(); again();
       }
     });
   });
-  if (!matchMedia('(pointer: coarse)').matches) ($('#pf-name') || $('#pf-dept')).focus();
 }
 
-function statusBadge(t) {
-  return t.status === 'open'
-    ? `<span class="badge badge-open">เปิดโหวต</span>`
-    : `<span class="badge badge-closed">${icon('lock')}ปิดโหวตแล้ว</span>`;
-}
+/* ---------- 2 · topic list ---------- */
+
 const ruleText = (t) => (t.maxVotes === 1 ? 'เลือก 1 คน' : `เลือกได้ ${t.maxVotes} คน`);
 const openTodo = () => S.pub.topics.filter((t) => t.status === 'open' && !savedPicks(t).length);
-
 const topicNo = (t) => `หัวข้อที่ ${S.pub.topics.indexOf(t) + 1} จาก ${S.pub.topics.length}`;
-const thumb = (c, cls = '') => `<span class="ph ${cls}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy">` : esc(c.number)}${c.photo ? `<b>${esc(c.number)}</b>` : ''}</span>`;
-const stripHtml = (t, max = 5) => {
-  const more = t.contestants.length - max;
-  // the last cell carries "+N" over its photo, so the strip never runs off the card
-  const cells = t.contestants.slice(0, max).map((c, i) => (i === max - 1 && more > 0
-    ? thumb(c).replace(/<\/span>$/, `<span class="more">+${more + 1}</span></span>`) : thumb(c)));
-  return `<span class="strip" aria-hidden="true">${cells.join('')}</span>`;
-};
-const mineHtml = (t, picks) => `<span class="mine">${t.contestants.filter((c) => picks.includes(c.id))
-  .map((c) => `<span class="p"><span class="tick" aria-hidden="true">${icon('check')}</span>${c.photo ? thumb(c) : ''}<span class="num"><span class="sr">หมายเลข </span>${esc(c.number)}</span><span class="nm">${esc(c.name)}</span></span>`).join('')}</span>`;
+const pill = (t) => (t.status !== 'open' ? `<span class="pill pill-closed">${icon('lock')}ปิดแล้ว</span>`
+  : isFresh(t) ? '<span class="pill pill-new">เพิ่งเปิด</span>' : '<span class="pill pill-open">เปิดอยู่</span>');
+/* time left before the server closes the topic */
+const deadlineHtml = (t) => (t.status === 'open' && t.closesAt
+  ? `<span class="dl">ปิดใน <b data-deadline="${t.closesAt}" data-done="กำลังปิด…">${fmtLeft(t.closesAt - serverNow())}</b></span>` : '');
+const numsText = (picks) => picks.map((c) => esc(c.number)).join(', ');
+const chipsHtml = (picks) => `<span class="pickchips">${picks.map((c) => `<span class="pc">${avatar(c, 28)}<b>${esc(c.number)}</b><span>${esc(c.name)}</span></span>`).join('')}</span>`;
+// a contestant's photo, or the first letter of the name when there is none (the number is shown beside it already,
+// as on the big screen). Images are lazy and sized up front so rows do not jump.
+const initialOf = (name) => ((String(name).match(/[ก-ฮA-Za-z0-9]/) || [String(name).trim().charAt(0) || '?'])[0]).toUpperCase();
+const avatar = (c, size, cls = '') => (c.photo
+  ? `<img class="av ${cls}" src="${esc(c.photo)}" alt="" width="${size}" height="${size}" loading="lazy" decoding="async">`
+  : `<span class="av av-ph ${cls}" aria-hidden="true">${esc(initialOf(c.name))}</span>`);
+const nextCard = (t, small) => `<button class="nextcard" data-go="${t.id}"><span><small>${small}</small><b>${esc(t.title)}</b></span>${icon('chevronRight')}</button>`;
 
-// Shown before the first topic opens and between topics.
-// while the big screen introduces contestants, point at the cheer button instead of "just wait"
+// while the big screen introduces contestants, point at the cheer bar instead of "just wait"
 const waitText = (rest) => (S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text)
-  ? 'กดปุ่ม "เชียร์ขึ้นจอ" ด้านล่าง ส่ง emoji หรือข้อความให้กำลังใจขึ้นจอใหญ่ได้เลย · ' + rest
-  : 'ช่วงแนะนำผู้เข้าประกวดจะมีปุ่มเชียร์ขึ้นมาให้กด · ' + rest);
-const waitingHtml = (title, text) => `<div class="waiting" role="status"><h2>${title}</h2><p>${text}</p>
-  <span class="live">หน้านี้อัปเดตเอง ไม่ต้องโหลดใหม่</span></div>`;
+  ? 'ส่ง emoji หรือข้อความให้กำลังใจขึ้นจอใหญ่ได้จากแถบเชียร์ด้านล่าง · ' + rest
+  : 'ช่วงแนะนำผู้เข้าประกวดจะมีแถบเชียร์ขึ้นมาให้กด · ' + rest);
+const waitingHtml = (title, text) => `<section class="card waiting" role="status"><span class="pill pill-open">หน้านี้อัปเดตเอง</span>
+  <h2>${title}</h2><p>${text}</p></section>`;
 
-function tallyHtml() {
+function progressHtml() {
   const open = S.pub.topics.filter((t) => t.status === 'open');
   if (!open.length) return '';
   const done = open.filter((t) => savedPicks(t).length).length;
   const todo = openTodo();
-  const segs = open.map((t) => `<span class="${savedPicks(t).length ? 'on' : ''}"></span>`).join('');
-  return `<section class="tally" aria-label="ความคืบหน้า">
-    <div class="row1"><b>โหวตแล้ว ${done} จาก ${open.length} หัวข้อ</b><span>${todo.length ? `เหลืออีก ${todo.length}` : 'ครบแล้ว'}</span></div>
+  const segs = open.map((t) => `<i class="${savedPicks(t).length ? 'on' : ''}"></i>`).join('');
+  return `<section class="card prog" aria-label="ความคืบหน้า">
+    <div class="prog-top"><h2>โหวตแล้ว ${done} จาก ${open.length} หัวข้อ</h2><span class="small muted">${todo.length ? `เหลืออีก ${todo.length}` : 'ครบแล้ว'}</span></div>
     <div class="segs" aria-hidden="true">${segs}</div>
-    ${todo.length ? `<button class="btn btn-primary next-btn" data-go="${todo[0].id}"><span>โหวตหัวข้อถัดไป: ${esc(todo[0].title)}</span>${icon('chevronRight')}</button>`
-      : '<p class="done">เปลี่ยนใจได้จนกว่าหัวข้อจะปิด · รอลุ้นประกาศผลบนจอใหญ่</p>'}</section>`;
+    ${todo.length ? nextCard(todo[0], done ? 'ถัดไป' : 'เริ่มที่')
+      : '<p class="small muted">เปลี่ยนใจได้จนกว่าหัวข้อจะปิด · รอลุ้นประกาศผลบนจอใหญ่</p>'}</section>`;
 }
 
-/* time left before the server closes the topic */
-const deadlineChip = (t) => (t.status === 'open' && t.closesAt
-  ? `<span class="dl-chip">ปิดใน <b data-deadline="${t.closesAt}" data-done="กำลังปิด…">${fmtLeft(t.closesAt - serverNow())}</b></span>` : '');
-function cardHtml(t) {
-  const picks = savedPicks(t);
-  const kind = t.status !== 'open' ? 'closed' : picks.length ? 'voted' : 'todo';
-  const state = kind === 'closed' ? '<span>ปิดรับโหวตแล้ว</span>' : isFresh(t) ? '<span class="new-chip">เพิ่งเปิด</span>' : '<span class="live">เปิดโหวตอยู่</span>';
-  const body = picks.length ? mineHtml(t, picks) : stripHtml(t);
-  const foot = kind === 'closed' && !picks.length ? 'คุณไม่ได้โหวตหัวข้อนี้' : `${ruleText(t)} · ${t.contestants.length} คนเข้าประกวด`;
-  const go = kind === 'todo' ? `<span class="go">โหวต${icon('chevronRight')}</span>` : kind === 'voted' ? `<span class="go">เปลี่ยนใจ${icon('chevronRight')}</span>` : icon('chevronRight');
-  return `<li><button class="t-card ${kind}" data-id="${t.id}">
-    <span class="t-top"><span>${topicNo(t)}</span>${state}</span>${deadlineChip(t)}
-    <span class="t-title">${esc(t.title)}</span>${body}
-    <span class="t-foot"><span>${foot}</span>${go}</span></button></li>`;
+function rowHtml(t) {
+  const picks = pickedOf(t, savedPicks(t));
+  const kind = t.status !== 'open' ? 'closed' : picks.length ? 'done' : 'todo';
+  const mine = picks.length === 1 ? `คุณเลือก <b>${esc(picks[0].number)}</b> · ${esc(picks[0].name)}` : `คุณเลือก <b>${numsText(picks)}</b>`;
+  const sub = kind === 'todo' ? `${pill(t)}<span>${ruleText(t)} · ${t.contestants.length} คน</span>${deadlineHtml(t)}`
+    : kind === 'done' ? `<span class="mine">${icon('check')}<span>${mine}</span></span>${deadlineHtml(t)}`
+    : picks.length ? `<span>${mine}</span>` : '<span>คุณไม่ได้โหวตหัวข้อนี้</span>';
+  const goTxt = kind === 'todo' ? `โหวต${icon('chevronRight')}` : kind === 'done' ? `เปลี่ยนใจ${icon('chevronRight')}` : icon('lock');
+  return `<li><button class="trow ${kind}" data-id="${t.id}"${kind === 'done' ? ' data-change="1"' : ''}>
+    <span class="tt">${esc(t.title)}</span><span class="ts">${sub}</span><span class="go">${goTxt}</span></button></li>`;
 }
 
 function renderList() {
   const topics = S.pub.topics;
-  const me = meHtml()
-    + (S.pub.event.accessMode === 'open' ? `<div class="banner banner-info" style="margin-bottom:var(--sp-4)">${icon('alert')}<span>รอบนี้โหวตได้โดยไม่ต้องยืนยันตัวตน จึงกันการโหวตซ้ำไม่ได้ ผลโหวตใช้เพื่อความสนุกเท่านั้น</span></div>` : '');
+  const editing = S.view.name === 'profile' && S.pub.event.accessMode === 'code' && !!S.me?.profile;
+  const head = editing ? profileEditHtml() : whoHtml();
+  let body;
   if (!topics.length) {
-    $('#app').innerHTML = me + waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอเริ่มกิจกรรม', waitText('เมื่อผู้จัดเปิดโหวต รายชื่อและรูปผู้เข้าประกวดจะขึ้นตรงนี้ทันที'));
+    body = waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอเริ่มกิจกรรม', waitText('เมื่อผู้จัดเปิดโหวต รายชื่อและรูปผู้เข้าประกวดจะขึ้นตรงนี้ทันที'));
   } else {
     const todo = openTodo();
     const voted = topics.filter((t) => t.status === 'open' && savedPicks(t).length);
     const closed = topics.filter((t) => t.status === 'closed');
-    const section = (title, list) => (list.length ? `<h2 class="section-title">${title} (${list.length})</h2><ul class="t-list">${list.map(cardHtml).join('')}</ul>` : '');
-    $('#app').innerHTML = me + tallyHtml()
-      + (todo.length || voted.length ? '' : waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอหัวข้อถัดไป', waitText('ตอนนี้ไม่มีหัวข้อที่เปิดโหวต เมื่อผู้จัดเปิดหัวข้อใหม่จะขึ้นตรงนี้ทันที')))
+    const section = (title, list) => (list.length ? `<h2 class="section-title">${title} (${list.length})</h2><ul class="t-rows">${list.map(rowHtml).join('')}</ul>` : '');
+    body = progressHtml()
+      + (todo.length || voted.length ? '' : waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอหัวข้อถัดไป', waitText('ผู้จัดเปิดหัวข้อใหม่เมื่อไร จะขึ้นตรงนี้ทันที')))
       + section('รอคุณโหวต', todo) + section('โหวตแล้ว', voted) + section('ปิดรับโหวตแล้ว', closed);
   }
-  $('#app').querySelectorAll('.t-card[data-id]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.id })));
+  $('#app').innerHTML = `<div class="stack">${head}<div class="stack list-body"${editing ? ' inert aria-hidden="true"' : ''}>${body}</div></div>`;
+  $('#app').querySelectorAll('.trow[data-id]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.id, change: !!b.dataset.change })));
   $('#app').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.go })));
-  const sw = $('#switch');
-  if (sw) sw.addEventListener('click', () => { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(NICK_KEY); S.token = null; S.me = null; S.drafts = {}; S.joinError = ''; go({ name: 'join' }, false); });
+  $('#switch')?.addEventListener('click', () => {
+    forget(); localStorage.removeItem(NICK_KEY); S.drafts = {}; S.joinError = ''; S.profileDraft = null; go({ name: 'join' }, false);
+  });
+  if (editing) bindProfile(false);
   bindMe();
 }
 
-// After saving: the chosen numbers, large, with the name small underneath. No photo needed here.
-const pickedBig = (t, picks) => `<p class="picked-big"><span class="lbl">คุณเลือกหมายเลข</span>${t.contestants.filter((c) => picks.includes(c.id))
-  .map((c) => `<span class="pk"><b>${esc(c.number)}</b><span>${esc(c.name)}</span></span>`).join('')}</p>`;
+/* ---------- 3 · pick, 4 · saved / change of mind ---------- */
 
-// Full-size photo: the grid crops to 4:5, but a costume is judged as a whole.
+// Full-size photo: the row shows a small square crop, but a costume is judged as a whole.
+// Esc and the phone's back button close it; focus goes back to the photo that opened it.
 function showPhoto(c, from) {
   const dlg = document.createElement('dialog');
   dlg.className = 'viewer';
-  dlg.innerHTML = `<div class="viewer-in"><img src="${esc(c.photo)}" alt="หมายเลข ${esc(c.number)} ${esc(c.name)}">
-    <p><b>หมายเลข ${esc(c.number)}</b> ${esc(c.name)}</p><button class="btn" data-close>${icon('x')}ปิดรูป</button></div>`;
+  dlg.setAttribute('aria-label', `รูปหมายเลข ${c.number} ${c.name}`);
+  dlg.innerHTML = `<div class="viewer-in"><img src="${esc(c.photo)}" alt="หมายเลข ${esc(c.number)} ${esc(c.name)}" decoding="async">
+    <p><b>หมายเลข ${esc(c.number)}</b> ${esc(c.name)}</p><button class="btn btn-lg" data-close>${icon('x')}ปิดรูป</button></div>`;
   document.body.append(dlg);
-  const close = () => { dlg.close(); };
-  dlg.addEventListener('close', () => { dlg.remove(); from?.focus(); });
-  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) close(); });
+  history.pushState({ view: S.view, photo: true }, '');
+  dlg.addEventListener('close', () => {
+    if (!dlg.dataset.popped && history.state?.photo) history.back();
+    dlg.remove(); from?.focus();
+  });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
   dlg.showModal();
+  dlg.querySelector('[data-close]').focus();
 }
 
 function renderTopic(t) {
   const open = t.status === 'open';
   const saved = savedPicks(t);
+  if (open && saved.length && !S.view.change) return renderDone(t, saved);
+  const changing = open && saved.length > 0;
   const draft = draftPicks(t);
   const single = t.maxVotes === 1;
-  const withPhotos = t.contestants.some((c) => c.photo);
-  const rule = single ? 'เลือกได้ 1 คน' : `เลือกได้สูงสุด ${t.maxVotes} คน`;
+  const full = !single && draft.length >= t.maxVotes;
+  const rule = single ? 'เลือก 1 คน' : `เลือกได้สูงสุด ${t.maxVotes} คน`;
   let msg = S.topicMsg;
   if (!open) msg = { kind: 'info', text: saved.length ? 'หัวข้อนี้ปิดโหวตแล้ว ด้านล่างคือที่คุณเลือกไว้' : 'หัวข้อนี้ปิดโหวตแล้ว คุณไม่ได้โหวตหัวข้อนี้' };
-  let msgHtml = msg ? `<div class="banner banner-${msg.kind}" style="margin-bottom:var(--sp-4)">${icon(msg.kind === 'success' ? 'check' : msg.kind === 'info' ? 'lock' : 'alert')}<span>${esc(msg.text)}</span></div>` : '';
-  if (msg && msg.kind === 'success' && msg.saved) {
-    const next = openTodo().find((x) => x.id !== t.id);
-    msgHtml = `<div class="saved" role="status"><span class="big">${icon('check')}</span><h2>${esc(msg.text)}</h2>${pickedBig(t, saved)}
-      ${next ? `<button class="btn btn-primary" data-go="${next.id}"><span>โหวตหัวข้อถัดไป: ${esc(next.title)}</span>${icon('chevronRight')}</button>`
-        : `<p>ครบทุกหัวข้อที่เปิดแล้ว · รอลุ้นประกาศผลบนจอใหญ่</p><button class="btn" data-go="">${icon('chevronLeft')}<span>กลับไปหน้ารวม</span></button>`}</div>`;
-  }
-  $('#app').innerHTML = `
-    <div class="topic-head"><p class="kicker"><span>${topicNo(t)}</span>${open ? '<span class="live">เปิดโหวตอยู่</span>' : '<span>ปิดรับโหวตแล้ว</span>'}</p>${deadlineChip(t)}<h2>${esc(t.title)}</h2>
-      <p class="muted">${rule} · ${withPhotos ? 'แตะรูปเพื่อเลือก ปุ่มมุมรูปใช้ดูรูปใหญ่' : 'แตะชื่อเพื่อเลือก'}</p></div>
+  const msgHtml = msg ? `<div class="banner banner-${msg.kind}" role="status">${icon(msg.kind === 'success' ? 'check' : msg.kind === 'info' ? 'lock' : 'alert')}<span>${esc(msg.text)}</span></div>` : '';
+  const was = (c) => (changing && saved.includes(c.id) ? ' <span class="was-t">ที่โหวตไว้</span>' : '');
+  const cls = (c) => `choice${changing && saved.includes(c.id) ? ' was' : ''}${full && !draft.includes(c.id) ? ' dim' : ''}`;
+  $('#app').innerHTML = `<div class="stack">
+    <div class="topic-head"><p class="kicker"><span class="tno">${topicNo(t)}</span>${pill(t)}${deadlineHtml(t)}</p><h2>${esc(t.title)}</h2>
+      <p class="muted small">${changing ? 'กำลังเปลี่ยนใจ · ที่โหวตไว้มีป้าย “ที่โหวตไว้”' : `${rule} · แตะแถวเพื่อเลือก${t.contestants.some((c) => c.photo) ? ' · แตะรูปเพื่อดูรูปใหญ่' : ''}`}</p></div>
     ${msgHtml}
-    <ul class="choices${withPhotos ? ' grid' : ''}" role="group" aria-label="${esc(t.title)}">
-      ${t.contestants.map((c) => (withPhotos ? `<li><button class="choice" data-id="${c.id}" aria-pressed="${draft.includes(c.id)}" ${open ? '' : 'disabled'}>
-        <span class="pic">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy">` : `<span class="none">ไม่มีรูป</span>`}
-          <span class="bno"><span class="sr">หมายเลข </span>${esc(c.number)}</span></span>
-        <span class="cap"><span class="name">${esc(c.name)}</span><span class="mark">${icon('check')}</span></span></button>
-        ${c.photo ? `<button class="zoom" data-zoom="${c.id}" aria-label="ดูรูปใหญ่ หมายเลข ${esc(c.number)} ${esc(c.name)}">${icon('expand')}</button>` : ''}</li>`
-      : `<li><button class="choice" data-id="${c.id}" aria-pressed="${draft.includes(c.id)}" ${open ? '' : 'disabled'}>
+    <ul class="choices" role="group" aria-label="${esc(t.title)}">
+      ${t.contestants.map((c) => `<li><button class="${cls(c)}" data-id="${c.id}" aria-pressed="${draft.includes(c.id)}" ${open ? '' : 'disabled'}>
         <span class="bno"><span class="sr">หมายเลข </span>${esc(c.number)}</span>
-        <span class="grow"><span class="name">${esc(c.name)}</span></span>
-        <span class="mark">${icon('check')}</span></button></li>`)).join('')}
-    </ul>`;
+        <span class="thumb">${c.photo ? '' : avatar(c, 64)}</span>
+        <span class="grow"><span class="name">${esc(c.name)}${was(c)}</span></span>
+        <span class="mark${single ? '' : ' sq'}">${icon('check')}</span></button>
+        ${c.photo ? `<button class="zoom" data-zoom="${c.id}" aria-label="ดูรูปใหญ่ หมายเลข ${esc(c.number)} ${esc(c.name)}">${avatar(c, 80)}<span class="zi">${icon('expand')}</span></button>` : ''}</li>`).join('')}
+    </ul></div>`;
 
-  $('#app').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go ? { name: 'topic', id: b.dataset.go } : { name: 'list' })));
   $('#app').querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
     const c = t.contestants.find((x) => x.id === b.dataset.zoom);
     if (c) showPhoto(c, b);
   }));
   $('#app').querySelectorAll('.choice').forEach((b) => b.addEventListener('click', () => {
+    if (S.sending) return;
     const id = b.dataset.id;
     let next = draftPicks(t);
     if (next.includes(id)) next = next.filter((x) => x !== id);
     else if (single) next = [id];
     else if (next.length >= t.maxVotes) {
-      S.topicMsg = { kind: 'warning', text: `เลือกครบ ${t.maxVotes} คนแล้ว แตะคนที่เลือกไว้เพื่อเอาออกก่อน` };
-      return renderTopic(t);
+      S.topicWarn = `ครบ ${t.maxVotes} คนแล้ว แตะคนที่เลือกไว้เพื่อเอาออกก่อน`;
+      return renderTopic(t), refocus(id);
     } else next = [...next, id];
-    S.drafts[t.id] = next; S.topicMsg = null;
-    renderTopic(t);
+    S.drafts[t.id] = next; S.topicWarn = ''; S.sendErr = ''; S.topicMsg = null;
+    renderTopic(t); refocus(id);
   }));
 
-  if (!open) return;
-  const changedSel = !same(draft, saved);
-  let label = saved.length ? 'บันทึกการเปลี่ยนแปลง' : 'ส่งโหวต';
-  if (changedSel && draft.length === 0) label = 'ถอนโหวตหัวข้อนี้';
-  const status = !changedSel
-    ? (saved.length ? 'โหวตแล้ว เปลี่ยนใจได้จนกว่าหัวข้อจะปิด' : `ยังไม่ได้เลือก · ${rule}`)
-    : `เลือกแล้ว ${draft.length}${single ? '' : `/${t.maxVotes}`} คน · ยังไม่ได้บันทึก`;
+  if (open) renderBar(t, { saved, draft, single, changing, rule });
+}
+// re-rendering replaces the buttons: keep keyboard focus on the one just pressed
+const refocus = (id) => { const b = $(`.choice[data-id="${id}"]`); if (b && document.activeElement === document.body) b.focus({ preventScroll: true }); };
+
+function renderBar(t, { saved, draft, single, changing, rule }) {
   const bar = $('#bar');
   bar.hidden = false;
-  bar.innerHTML = `<div class="wrap"><p class="status">${status}</p>
-    <button class="btn btn-primary btn-block" id="save" ${changedSel ? '' : 'disabled'}>${label}</button></div>`;
-  $('#save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
-    try {
-      const r = await api('POST', '/api/vote', { topicId: t.id, picks: draft }, { 'X-Voter-Token': S.token });
-      S.me.picks[t.id] = r.picks; delete S.drafts[t.id];
-      S.topicMsg = r.picks.length ? { kind: 'success', saved: true, text: 'บันทึกโหวตแล้ว' } : { kind: 'success', text: 'ถอนโหวตหัวข้อนี้แล้ว' };
-    } catch (err) {
-      if (err.status === 401) { S.token = null; localStorage.removeItem(TOKEN_KEY); return ensureSession(); }
-      S.topicMsg = { kind: 'error', text: err.message + ' — ที่เลือกไว้ยังอยู่ กดบันทึกอีกครั้งได้' };
-    }
-    const cur = topicById(t.id);
-    if (cur && S.view.name === 'topic') { renderTopic(cur); if (S.topicMsg?.saved) window.scrollTo(0, 0); }
-  }));
+  const changed = !same(draft, saved);
+  const picks = pickedOf(t, draft);
+  const warn = S.topicWarn ? `<p class="bar-warn" role="status">${icon('alert')}<span>${esc(S.topicWarn)}</span></p>` : '';
+  const err = S.sendErr ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>ส่งไม่สำเร็จ · ${esc(S.sendErr)} · ที่เลือกไว้ยังอยู่ กดส่งอีกครั้งได้</span></div>` : '';
+  const sendBtn = (label, extra = '') => `<button class="btn btn-vote btn-block btn-lg${extra}" id="save" ${S.sending ? 'disabled aria-busy="true"' : ''}>${S.sending ? '<span class="spin" aria-hidden="true"></span>กำลังส่ง…' : label}</button>`;
+  const undo = '<button class="btn btn-ghost btn-block" id="undo">ยกเลิก ใช้ของเดิม</button>';
+  let html;
+  if (!changing && !draft.length) {
+    html = `<p class="bar-hint">${icon('chevronUp')}<span>ยังไม่ได้เลือก · ${rule}</span></p>`;
+  } else if (!changing) {
+    html = `<div class="bar-picks"><span class="small muted">คุณเลือก</span>${chipsHtml(picks)}<span class="small muted bar-note">ยังไม่ได้ส่ง</span></div>
+      ${warn}${err}${sendBtn((S.sendErr ? 'ส่งโหวตอีกครั้ง' : 'ส่งโหวต') + (single ? '' : ` (${draft.length}/${t.maxVotes})`))}`;
+  } else if (!changed) {
+    html = `<div class="bar-picks"><span class="small muted">โหวตไว้</span>${chipsHtml(picks)}<span class="small muted bar-note">แตะคนอื่นเพื่อเปลี่ยน</span></div>${warn}${undo}`;
+  } else {
+    const from = numsText(pickedOf(t, saved)), to = draft.length ? numsText(picks) : 'ไม่เลือกใคร';
+    html = `<p class="bar-change">เปลี่ยนจาก <b>${from}</b> เป็น <b>${to}</b> · ยังไม่ได้บันทึก</p>
+      ${warn}${err}${draft.length ? sendBtn(S.sendErr ? 'บันทึกอีกครั้ง' : 'บันทึกการเปลี่ยนใจ') : sendBtn('ถอนโหวตหัวข้อนี้', ' btn-danger-solid')}${undo}`;
+  }
+  bar.innerHTML = `<div class="wrap bar-in">${html}</div>`;
+  $('#undo')?.addEventListener('click', () => { delete S.drafts[t.id]; go({ name: 'topic', id: t.id }, false); });
+  $('#save')?.addEventListener('click', () => sendVote(t, draft));
 }
 
-/* ---------- cheers: emoji and short text that float over the big screen (not kept) ---------- */
-
-const cheerOn = () => S.pub && S.token && S.view.name !== 'join' && S.view.name !== 'profile' && !S.me?.needsProfile && S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text);
-function renderCheerFab() {
-  const fab = $('#cheer-fab');
-  fab.hidden = !cheerOn();
-  fab.innerHTML = icon('megaphone') + '<span>เชียร์ขึ้นจอ</span>';
-  const dlg = $('#cheer');
-  if (dlg.open) { if (!cheerOn()) dlg.close(); else syncCheerSheet(); }
+async function sendVote(t, picks) {
+  if (S.sending) return;
+  S.sending = true; S.sendErr = ''; S.topicWarn = '';
+  render();
+  try {
+    const r = await api('POST', '/api/vote', { topicId: t.id, picks }, { 'X-Voter-Token': S.token });
+    S.me.picks[t.id] = r.picks; delete S.drafts[t.id];
+    S.sending = false;
+    if (S.view.name !== 'topic' || S.view.id !== t.id) return render();
+    if (r.picks.length) { S.justSaved = t.id; go({ name: 'topic', id: t.id }, false); return; }
+    go({ name: 'topic', id: t.id }, false);
+    S.topicMsg = { kind: 'success', text: 'ถอนโหวตหัวข้อนี้แล้ว' }; render();
+  } catch (err) {
+    S.sending = false;
+    if (err.status === 401) { forget(); return ensureSession(); }
+    S.sendErr = err.status === 0 ? 'เน็ตหลุด' : err.message;
+    render();
+  }
 }
-$('#cheer-fab').addEventListener('click', openCheer);
 
-function openCheer() {
+function renderDone(t, saved) {
+  const picks = pickedOf(t, saved);
+  const next = openTodo().find((x) => x.id !== t.id);
+  const one = picks[0];
+  const big = picks.length === 1
+    ? `${one.photo ? `<button class="ok-photo" data-zoom="${one.id}" aria-label="ดูรูปใหญ่ หมายเลข ${esc(one.number)} ${esc(one.name)}">${avatar(one, 160)}</button>` : avatar(one, 96, 'ok-ph')}
+       <span class="ok-num">${esc(one.number)}</span><span class="ok-name">${esc(one.name)}</span>`
+    : chipsHtml(picks);
+  $('#app').innerHTML = `<div class="stack">
+    <section class="card done-card" role="status">
+      <span class="ok-cir">${icon('check')}</span>
+      <h2>${S.justSaved === t.id ? 'บันทึกโหวตแล้ว' : 'คุณโหวตหัวข้อนี้แล้ว'}</h2>
+      <p class="small muted">${esc(t.title)} · คุณเลือก</p>
+      ${big}${deadlineHtml(t) ? `<p class="small muted">${deadlineHtml(t)}</p>` : ''}
+    </section>
+    ${next ? nextCard(next, `หัวข้อถัดไป (${S.pub.topics.indexOf(next) + 1} จาก ${S.pub.topics.length})`)
+      : `<div class="banner banner-success">${icon('check')}<span>ครบทุกหัวข้อที่เปิดแล้ว · รอลุ้นประกาศผลบนจอใหญ่</span></div>
+         <button class="btn btn-secondary btn-block btn-lg" data-go="">${icon('chevronLeft')}<span>กลับไปหน้ารวม</span></button>`}
+    <button class="btn btn-ghost btn-block" id="change">${icon('pencil')}<span>เปลี่ยนใจ (ได้จนกว่าหัวข้อจะปิด)</span></button></div>`;
+  $('#app').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go ? { name: 'topic', id: b.dataset.go } : { name: 'list' })));
+  $('#change').addEventListener('click', () => { S.justSaved = null; go({ name: 'topic', id: t.id, change: true }); });
+  $('#app').querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => showPhoto(t.contestants.find((x) => x.id === b.dataset.zoom), b)));
+}
+
+/* ---------- 5 · cheers: a bar docked at the bottom for the whole intro ----------
+ * Emoji and short text that float over the big screen (never stored). The server checks everything
+ * (intro only, joined guest with a complete profile, fixed emoji set, blocked words, rate limits). */
+
+const cheerOn = () => S.pub && S.token && S.me && S.view.name !== 'join' && S.view.name !== 'profile' && !S.me.needsProfile
+  && S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text);
+const dock = $('#dock');
+const cool = { emoji: 0, text: 0 }; // time each kind can be sent again (after a "too fast" reply)
+let coolTimer = null;
+let dockMsgT = null;
+
+function renderDock() {
+  // the picking bar owns the bottom of the screen while choosing; the cheer bar comes back on the other views
+  const on = !!cheerOn() && $('#bar').hidden;
+  dock.hidden = !on;
+  document.body.classList.toggle('has-dock', on);
+  if (!on) { if ($('#cheer').open) $('#cheer').close(); return; }
+  if (!dock.dataset.built) buildDock();
   const c = S.pub.cheer;
-  const dlg = $('#cheer');
-  dlg.innerHTML = `<div class="cs-in">
-    <div class="cs-head"><h2 id="cheer-h">เชียร์ขึ้นจอใหญ่</h2>
-      <button class="btn btn-ghost btn-sm" id="cs-close" aria-label="ปิด">${icon('x')}</button></div>
-    <div class="cs-emoji" id="cs-emoji">${c.set.map((e) => `<button class="cs-e" data-e="${esc(e)}" aria-label="ส่ง ${esc(e)} ขึ้นจอ">${esc(e)}</button>`).join('')}</div>
-    <p class="cs-off small muted" id="cs-emoji-off" hidden>แอดมินปิดการส่ง emoji อยู่</p>
-    <form class="cs-text" id="cs-form" novalidate>
-      <label for="cs-input">ข้อความขึ้นจอ</label>
-      <div class="cs-row"><input id="cs-input" class="input" maxlength="60" autocomplete="off" enterkeyhint="send" placeholder="เช่น สู้ ๆ เบอร์ 3">
-        <button class="btn btn-primary" id="cs-send">${icon('send')}ส่ง</button></div>
-      <p class="hint"><span id="cs-count">0</span>/60 · ขึ้นจอทันทีโดยไม่แสดงชื่อ แอดมินลบได้</p>
-    </form>
-    <p class="cs-off small muted" id="cs-text-off" hidden>แอดมินปิดการส่งข้อความอยู่</p>
-    <div class="banner banner-error" id="cs-err" role="alert" hidden></div>
-    <p class="cs-ok small" id="cs-ok" role="status"></p>
-  </div>`;
-  $('#cs-close').addEventListener('click', () => dlg.close());
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-  dlg.querySelectorAll('.cs-e').forEach((b) => b.addEventListener('click', () => sendEmoji(b)));
-  const inp = $('#cs-input');
-  inp.addEventListener('input', () => { $('#cs-count').textContent = [...inp.value].length; });
-  $('#cs-form').addEventListener('submit', (e) => { e.preventDefault(); sendText(); });
-  syncCheerSheet();
-  dlg.showModal();
+  $('#dk-emo').hidden = !c.emoji; $('#dk-emo-off').hidden = !!c.emoji;
+  $('#dk-text').hidden = !c.text;
+  if ($('#cheer').open && !c.text) $('#cheer').close();
 }
-function syncCheerSheet() {
-  const c = S.pub.cheer;
-  $('#cs-emoji').hidden = !c.emoji; $('#cs-emoji-off').hidden = c.emoji;
-  $('#cs-form').hidden = !c.text; $('#cs-text-off').hidden = c.text;
+
+function buildDock() {
+  dock.dataset.built = '1';
+  dock.innerHTML = `<div class="wrap dock-in">
+    <p class="dock-hd">${icon('megaphone')}<span>เชียร์ขึ้นจอใหญ่ <span class="muted">· ไม่แสดงชื่อคุณ</span></span></p>
+    <div class="dock-emo" id="dk-emo">${S.pub.cheer.set.map((e) => `<button type="button" class="dk-e" data-e="${esc(e)}" aria-label="ส่ง ${esc(e)} ขึ้นจอ">${esc(e)}</button>`).join('')}</div>
+    <p class="small muted" id="dk-emo-off" hidden>แอดมินปิดการส่ง emoji อยู่</p>
+    <p class="dock-st" id="dk-st" role="status" aria-live="polite"></p>
+    <button type="button" class="btn btn-secondary btn-block btn-sm" id="dk-text" aria-haspopup="dialog">${icon('pencil')}พิมพ์ข้อความขึ้นจอ</button></div>`;
+  dock.querySelectorAll('.dk-e').forEach((b) => b.addEventListener('click', () => sendEmoji(b)));
+  $('#dk-text').addEventListener('click', openCheerText);
+  // the page keeps room for the bar so the last row is never hidden under it
+  if ('ResizeObserver' in window) new ResizeObserver(() => document.body.style.setProperty('--dock-h', dock.offsetHeight + 'px')).observe(dock);
 }
-function cheerError(msg) {
-  const box = $('#cs-err');
-  if (!msg) { box.hidden = true; return; }
-  box.innerHTML = `${icon('alert')}<span>${esc(msg)}</span>`; box.hidden = false;
+
+function dockStatus(text, kind = 'ok', ms = 2500) {
+  const st = $('#dk-st'); if (!st) return;
+  st.className = 'dock-st ' + kind; st.innerHTML = text ? `${icon(kind === 'ok' ? 'check' : 'alert')}<span>${esc(text)}</span>` : '';
+  clearTimeout(dockMsgT); if (text && ms) dockMsgT = setTimeout(() => { st.innerHTML = ''; }, ms);
 }
+// "ส่งถี่ไป รอ 3 วินาที" → 3
+const waitSecs = (e) => { const m = /(\d+)\s*วินาที/.exec(e.message || ''); return m ? Number(m[1]) : /นาที/.test(e.message || '') ? 60 : 3; };
+function startCool(kind, sec) {
+  cool[kind] = Date.now() + sec * 1000;
+  clearInterval(coolTimer);
+  const tick = () => {
+    const now = Date.now();
+    const e = Math.ceil((cool.emoji - now) / 1000), t = Math.ceil((cool.text - now) / 1000);
+    dock.querySelectorAll('.dk-e').forEach((b) => {
+      b.classList.toggle('cool', e > 0); b.disabled = e > 0;
+      if (e > 0) b.dataset.c = e; else delete b.dataset.c;
+    });
+    if (e > 0) dockStatus(`ส่งถี่ไป · ส่งได้อีกใน ${e} วิ`, 'wait', 0);
+    else if ($('#dk-st')?.classList.contains('wait')) dockStatus('');
+    const sb = $('#cs-send');
+    if (sb) { sb.disabled = t > 0; sb.innerHTML = t > 0 ? `รอ ${t} วิ` : `${icon('send')}ส่ง`; }
+    if (e <= 0 && t <= 0) clearInterval(coolTimer);
+  };
+  tick(); coolTimer = setInterval(tick, 250);
+}
+
 async function postCheer(body) {
-  try { await api('POST', '/api/cheer', body, { 'X-Voter-Token': S.token }); cheerError(''); return true; }
+  try { await api('POST', '/api/cheer', body, { 'X-Voter-Token': S.token }); return null; }
   catch (e) {
-    if (e.status === 401) { $('#cheer').close(); S.token = null; localStorage.removeItem(TOKEN_KEY); ensureSession(); return false; }
-    cheerError(e.message); return false;
+    if (e.status === 401) { if ($('#cheer').open) $('#cheer').close(); forget(); ensureSession(); return ''; }
+    return e;
   }
 }
 async function sendEmoji(b) {
+  if (Date.now() < cool.emoji) return;
   // a little burst on the phone right away, so tapping feels alive even before the screen shows it
   const p = document.createElement('span');
   p.className = 'cs-pop'; p.textContent = b.dataset.e;
   p.addEventListener('animationend', () => p.remove());
   b.append(p);
-  await postCheer({ emoji: b.dataset.e });
+  const err = await postCheer({ emoji: b.dataset.e });
+  if (err === null) {
+    b.classList.add('sent'); clearTimeout(b._sent); b._sent = setTimeout(() => b.classList.remove('sent'), 1500);
+    dockStatus(`${b.dataset.e} ขึ้นจอแล้ว`);
+  } else if (err) {
+    if (err.status === 429) startCool('emoji', waitSecs(err)); else dockStatus(err.message, 'err', 4000);
+  }
+}
+
+const QUICK = ['สู้ ๆ นะ!', 'ปังมาก', 'ชอบชุดนี้'];
+function openCheerText() {
+  const dlg = $('#cheer');
+  dlg.innerHTML = `<form class="cs-in" id="cs-form" novalidate>
+    <div class="cs-head"><h2 id="cheer-h">ข้อความขึ้นจอ</h2>
+      <button type="button" class="btn btn-ghost icon-btn" id="cs-close" aria-label="ปิด">${icon('x')}</button></div>
+    <div class="quick">${QUICK.map((q) => `<button type="button" class="qk">${esc(q)}</button>`).join('')}</div>
+    <div class="field"><label for="cs-input" class="visually-hidden">ข้อความขึ้นจอ</label>
+      <input id="cs-input" class="input" maxlength="60" autocomplete="off" enterkeyhint="send" placeholder="เช่น สู้ ๆ เบอร์ 3">
+      <p class="field-error" id="cs-err" role="alert" hidden></p></div>
+    <div class="cs-foot"><span class="hint"><span id="cs-count">0</span>/60 · ไม่แสดงชื่อ แอดมินลบได้</span>
+      <button class="btn btn-primary" id="cs-send">${icon('send')}ส่ง</button></div>
+  </form>`;
+  const inp = $('#cs-input');
+  const count = () => { $('#cs-count').textContent = [...inp.value].length; };
+  $('#cs-close').addEventListener('click', () => dlg.close());
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  dlg.querySelectorAll('.qk').forEach((b) => b.addEventListener('click', () => { inp.value = b.textContent; count(); textError(''); inp.focus(); }));
+  inp.addEventListener('input', () => { count(); textError(''); });
+  $('#cs-form').addEventListener('submit', (e) => { e.preventDefault(); sendText(); });
+  dlg.showModal();
+  if (Date.now() < cool.text) startCool('text', Math.ceil((cool.text - Date.now()) / 1000));
+  if (!coarse()) inp.focus();
+}
+function textError(msg) {
+  const box = $('#cs-err'), inp = $('#cs-input');
+  if (!box) return;
+  box.hidden = !msg; box.innerHTML = msg ? `${icon('alert')}<span>${esc(msg)}</span>` : '';
+  if (msg) { inp.setAttribute('aria-invalid', 'true'); inp.setAttribute('aria-describedby', 'cs-err'); }
+  else { inp.removeAttribute('aria-invalid'); inp.removeAttribute('aria-describedby'); }
 }
 async function sendText() {
   const inp = $('#cs-input');
   const v = inp.value.trim();
-  if (!v) { cheerError('พิมพ์ข้อความก่อน'); inp.focus(); return; }
+  if (!v) { textError('พิมพ์ข้อความก่อน'); inp.focus(); return; }
+  if (Date.now() < cool.text) return;
   await busy($('#cs-send'), async () => {
-    if (await postCheer({ text: v })) {
-      inp.value = ''; $('#cs-count').textContent = '0';
-      const ok = $('#cs-ok'); ok.textContent = 'ส่งขึ้นจอแล้ว'; setTimeout(() => { ok.textContent = ''; }, 2500);
+    const err = await postCheer({ text: v });
+    if (err === null) { $('#cheer').close(); dockStatus('ข้อความขึ้นจอแล้ว'); return; }
+    if (!err) return;
+    if (err.status === 429) { textError(err.message); startCool('text', waitSecs(err)); } else textError(err.message);
+    inp.focus();
+  });
+}
+
+/* ---------- who am I (top of the list) ----------
+ * Code mode: "สวัสดี name · dept ✎" opens the profile form in place (with the hidden card code and "ไม่ใช่คุณ?").
+ * Open mode: anyone can set a name for themselves; it stays on this phone only (never sent, never on the big screen). */
+const NICK_KEY = 'cv_nick';
+const SHOWCODE_KEY = 'cv_showcode';
+const fmtCode = (c) => (/^[A-Z0-9]{8}$/.test(c) ? c.slice(0, 4) + '-' + c.slice(4) : c);
+let editingNick = false;
+let meTyping = false;
+
+function whoHtml() {
+  if (!S.me) return '';
+  const mode = S.pub.event.accessMode;
+  if (mode === 'name') {
+    return `<div class="who"><span class="t">โหวตในชื่อ <b>${esc(S.me.label)}</b></span><button class="lnk" id="switch">ไม่ใช่คุณ?</button></div>`;
+  }
+  if (mode === 'code') {
+    const pf = S.me.profile;
+    if (pf) {
+      return `<button class="hello" id="pf-edit" aria-label="แก้ชื่อและแผนก: ${esc(pf.name)}${pf.dept ? ' · ' + esc(pf.dept) : ''}">
+        <span class="t">สวัสดี <b>${esc(pf.name)}</b>${pf.dept ? ` · ${esc(pf.dept)}` : ''}</span><span class="ed">${icon('pencil')}แก้</span></button>`;
     }
+    return `<div class="who"><span class="t">${S.me.fixedName ? `สวัสดี <b>${esc(S.me.fixedName)}</b>` : 'เข้าร่วมด้วยบัตรแล้ว'}</span><button class="lnk" id="switch">ไม่ใช่คุณ?</button></div>`;
+  }
+  // open mode: no identity to switch away from (a new one would just be another vote)
+  const nick = localStorage.getItem(NICK_KEY) || '';
+  const who = editingNick
+    ? `<form class="me-edit" id="nick-form"><label class="visually-hidden" for="nick">ชื่อของคุณ</label>
+        <input id="nick" class="input" value="${esc($('#nick')?.value ?? nick)}" placeholder="ชื่อที่อยากให้เรียก" autocomplete="nickname" enterkeyhint="done">
+        <button class="btn btn-primary btn-sm">บันทึก</button></form>`
+    : `<div class="who"><span class="t">คุณ: <b>${nick ? esc(nick) : 'ไม่ระบุชื่อ'}</b></span><button class="lnk" id="nick-edit">${nick ? 'แก้ชื่อ' : 'ตั้งชื่อ'}</button></div>`;
+  return `${who}<p class="who-note">${icon('alert')}<span>รอบนี้ไม่ต้องยืนยันตัวตน จึงกันการโหวตซ้ำไม่ได้ · ผลโหวตเพื่อความสนุก</span></p>`;
+}
+
+function bindMe() {
+  // a live update re-renders the list: keep typing where it was
+  if (editingNick && meTyping) { const i = $('#nick'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+  $('#nick')?.addEventListener('focus', () => { meTyping = true; });
+  $('#nick')?.addEventListener('blur', () => { setTimeout(() => { meTyping = !!document.activeElement && document.activeElement.id === 'nick'; }, 0); });
+  $('#pf-edit')?.addEventListener('click', () => { S.profileDraft = null; profileErr = noErr(); go({ name: 'profile' }); const f = $('#pf-name') || $('#pf-dept'); if (f && !coarse()) f.focus(); });
+  $('#me-eye')?.addEventListener('click', () => {
+    localStorage.setItem(SHOWCODE_KEY, localStorage.getItem(SHOWCODE_KEY) === '1' ? '0' : '1');
+    const m = $('.pf-code .mono'), show = localStorage.getItem(SHOWCODE_KEY) === '1', eye = $('#me-eye');
+    m.textContent = show ? fmtCode(S.me.label) : '••••-••••';
+    eye.setAttribute('aria-pressed', show); eye.setAttribute('aria-label', show ? 'ซ่อนรหัส' : 'แสดงรหัส'); eye.innerHTML = icon(show ? 'eyeOff' : 'eye');
+  });
+  $('#nick-edit')?.addEventListener('click', () => { editingNick = true; render(); const i = $('#nick'); i.focus(); i.select(); });
+  $('#nick-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = $('#nick').value.trim();
+    if (v) localStorage.setItem(NICK_KEY, v); else localStorage.removeItem(NICK_KEY);
+    editingNick = false; render(); $('#nick-edit')?.focus();
   });
 }
 
@@ -554,63 +806,4 @@ async function readCardPicture(file) {
   } catch { if (/^[A-Za-z0-9-]{6,14}$/.test(text)) code = text; }
   if (!code) throw new Error('QR ในรูปนี้ไม่ใช่บัตรของงานนี้ ใช้รูปบัตรโหวตที่ได้รับ');
   return { code, sig };
-}
-
-/* ---------- who am I (top of the list) ----------
- * Code mode: the code is hidden by default (people look over shoulders at a party) and an eye button shows it.
- * Anyone can set a name for themselves; it stays on this phone only (never sent, never on the big screen). */
-const NICK_KEY = 'cv_nick';
-const SHOWCODE_KEY = 'cv_showcode';
-const fmtCode = (c) => (/^[A-Z0-9]{8}$/.test(c) ? c.slice(0, 4) + '-' + c.slice(4) : c);
-let editingNick = false;
-let meTyping = false;
-
-function meHtml() {
-  if (!S.me) return '';
-  const mode = S.pub.event.accessMode;
-  if (mode === 'name') {
-    return `<div class="me"><span>โหวตในชื่อ <b>${esc(S.me.label)}</b></span>
-      <button class="btn btn-ghost btn-sm" id="switch">ไม่ใช่คุณ?</button></div>`;
-  }
-  const nick = localStorage.getItem(NICK_KEY) || '';
-  const show = localStorage.getItem(SHOWCODE_KEY) === '1';
-  const pf = S.me.profile;
-  const name = pf // code mode: the name + department given at the start, editable here
-    ? `<button class="me-name me-profile" id="pf-edit" aria-label="แก้ชื่อและแผนก"><span>สวัสดี <b>${esc(pf.name)}</b>${pf.dept ? ` <span class="me-dept">· ${esc(pf.dept)}</span>` : ''}</span>${icon('pencil')}</button>`
-    : S.me.fixedName
-    ? `<p class="me-name fixed">สวัสดี <b>${esc(S.me.fixedName)}</b></p>` // set by the admin (email list): not editable
-    : editingNick
-    ? `<form class="me-edit" id="nick-form"><label class="visually-hidden" for="nick">ชื่อของคุณ</label>
-        <input id="nick" class="input" value="${esc($('#nick')?.value ?? nick)}" placeholder="ชื่อที่อยากให้เรียก" autocomplete="nickname" enterkeyhint="done">
-        <button class="btn btn-primary btn-sm">บันทึก</button></form>`
-    : `<button class="me-name" id="nick-edit">${nick ? `สวัสดี <b>${esc(nick)}</b>` : 'ตั้งชื่อของคุณ'}${icon('pencil')}</button>`;
-  const code = mode === 'code' && S.me.label
-    ? `<span class="me-code"><span class="small muted">รหัส</span> <span class="mono" id="me-code">${show ? esc(fmtCode(S.me.label)) : '••••-••••'}</span>
-        <button class="btn btn-ghost btn-sm me-eye" id="me-eye" aria-pressed="${show}" aria-label="${show ? 'ซ่อนรหัส' : 'แสดงรหัส'}">${icon(show ? 'eyeOff' : 'eye')}</button></span>`
-    : '';
-  // open mode has no identity to switch away from (a new one would just be another vote)
-  const sw = mode === 'code' ? '<button class="btn btn-ghost btn-sm" id="switch">ไม่ใช่คุณ?</button>' : '';
-  return `<div class="me me-card">${name}${code || sw ? `<div class="me-row">${code}${sw}</div>` : ''}</div>`;
-}
-
-function bindMe() {
-  // a live update re-renders the list: keep typing where it was
-  if (editingNick && meTyping) { const i = $('#nick'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
-  $('#nick')?.addEventListener('focus', () => { meTyping = true; });
-  $('#nick')?.addEventListener('blur', () => { setTimeout(() => { meTyping = !!document.activeElement && document.activeElement.id === 'nick'; }, 0); });
-  $('#pf-edit')?.addEventListener('click', () => { S.profileDraft = null; profileErr = ''; go({ name: 'profile' }); });
-  const eye = $('#me-eye');
-  if (eye) eye.addEventListener('click', () => {
-    localStorage.setItem(SHOWCODE_KEY, localStorage.getItem(SHOWCODE_KEY) === '1' ? '0' : '1');
-    render(); $('#me-eye')?.focus();
-  });
-  const ed = $('#nick-edit');
-  if (ed) ed.addEventListener('click', () => { editingNick = true; render(); const i = $('#nick'); i.focus(); i.select(); });
-  const f = $('#nick-form');
-  if (f) f.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const v = $('#nick').value.trim();
-    if (v) localStorage.setItem(NICK_KEY, v); else localStorage.removeItem(NICK_KEY);
-    editingNick = false; render(); $('#nick-edit')?.focus();
-  });
 }
