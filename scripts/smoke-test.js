@@ -1312,6 +1312,7 @@ async function main() {
   await introCheerChecks();
   await effectsWiringChecks();
   landingWordingChecks();
+  await adminPageChecks();
   console.log('ALL PASSED');
 }
 
@@ -1397,6 +1398,25 @@ function landingWordingChecks() {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8')
     .split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n'); // code only, not comments
   for (const [f, t] of [['index.html', html], ['party.js', js]]) assert.ok(!/Drive|ไดรฟ์/.test(t), `${f}: no mention of Drive for guests`);
+}
+
+/* admin page behaviour that has no API of its own (read from the page code): the typed confirm submits on Enter
+   instead of cancelling, "ลบรหัส…" is off while card votes exist (server flag first, else a guess from counts the
+   state carries), and departments longer than the server keeps are refused before saving */
+async function adminPageChecks() {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  assert.match(js, /<button type="button" value="cancel" class="btn">เก็บไว้<\/button>/, 'typed confirm: "เก็บไว้" is not the form\'s default button');
+  assert.match(js, /if \(!okBtn\.disabled\) okBtn\.click\(\)/, 'typed confirm: Enter presses the red button once the word is typed');
+  const src = js.slice(js.indexOf('function codesLocked'), js.indexOf('/** the red zone'));
+  const codesLocked = new Function(src + '; return codesLocked;')();
+  assert.equal(codesLocked({ codes: { locked: false, used: 3 }, ballotCount: 9 }), false, 'the server flag wins');
+  assert.equal(codesLocked({ codes: { locked: true, used: 0 }, ballotCount: 0 }), true, 'the server flag wins');
+  assert.equal(codesLocked({ codes: { used: 2 }, ballotCount: 4, desk: { handed: 0 } }), true, 'card used and votes exist');
+  assert.equal(codesLocked({ codes: { used: 2 }, ballotCount: 0, desk: { handed: 0 } }), false, 'no votes: codes can go');
+  const st = ok(await req('GET', '/api/admin/state'));
+  for (const v of [st.ballotCount, st.codes.used, st.desk.handed]) assert.equal(typeof v, 'number', 'admin state carries the counts the page reads');
+  assert.match(js, /data-act="del-codes" \$\{lockedCodes \? 'disabled/, '"ลบรหัส…" is disabled while locked');
+  assert.ok(js.includes('ชื่อแผนกยาวได้ไม่เกิน ${DEPT_LEN} ตัวอักษร') && /const DEPT_LEN = 24;/.test(js), 'departments over 24 characters are refused on the page');
 }
 
 main().then(() => { srv.kill(); process.exit(0); }, (e) => { console.error('FAILED:', e); srv.kill(); process.exit(1); });
