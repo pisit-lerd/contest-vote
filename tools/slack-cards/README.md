@@ -8,7 +8,10 @@ Runbook for the event day. Written so a person or an AI assistant can follow it 
 company's Slack App). One card per person, never in a channel.
 
 - The cards come from the admin page: "ดาวน์โหลดรูปบัตร (ZIP)" gives `card-001.png` … and `index.csv`
-  (เลขที่, รหัส, ไฟล์, ใช้แล้ว, ลิงก์).
+  (เลขที่, รหัส, ไฟล์, ใช้แล้ว, ลิงก์, ส่งออกเมื่อ). `index.csv` lists every card that is still valid (used ones marked
+  ใช้แล้ว) and the time the server made the list. A card cancelled in the admin page ("ยกเลิกบัตรใบนี้") is missing from
+  any list made after that, so **the tool only sends from a fresh list**: "ดาวน์โหลด index.csv ล่าสุด" on the admin
+  page, no more than 30 minutes old.
 - **Each picture is a vote right, and so is each card link.** Anyone holding it can vote with that card. The tool
   never posts to a channel. It refuses anything Slack hands back that is not a DM.
 - It hands out unused cards in order and writes down who got which card in a log. That makes it safe to run again:
@@ -103,7 +106,16 @@ The test card is a real card. The log reserves it to your email, so it is never 
 is in `people.csv`, `--send` later sends you the same card for real and uses no extra card. If it is not, the card
 stays yours. Run `--test-to` again and you get the same card, so no card is used up.
 
-**h. Send for real.** The tool asks you to type the number of people:
+**h. Download the latest list, then send for real.** Right before sending, admin page → "รหัสโหวตและบัตร" →
+"ดาวน์โหลด index.csv ล่าสุด" and put it over the old one (the pictures stay):
+
+```bash
+mv ~/Downloads/index.csv ~/event-cards/index.csv
+```
+
+The tool refuses `--send` and `--test-to` with a list older than 30 minutes (or one without "ส่งออกเมื่อ", from before
+this rule) and says so; `--allow-old-index` overrides it, only if you are sure no card was cancelled since. It asks
+you to type the number of people:
 
 ```bash
 node tools/slack-cards/send-cards.js --cards ~/event-cards --people ~/event-cards/people.csv --send
@@ -115,8 +127,27 @@ at the start, so about 4 seconds per person. 200 people take about 14 minutes. K
 **i. Check the summary and the log.** The line starting with `สรุป:` near the end says how many were sent, failed, not sent yet, or not found.
 The exit code is 0 only if everyone on the list got their card. The log is `~/event-cards/sent-log.csv`.
 
-**j. Re-run to retry.** Run the same `--send` command again. People already sent are skipped. Failed people get
-their same card. People added to `people.csv` get the next unused cards.
+**j. Re-run to retry.** Download the latest `index.csv` again (step h), then run the same `--send` command. People
+already sent are skipped. Failed people get their same card (if it was used to join meanwhile, it is not sent again).
+People added to `people.csv` get the next unused cards.
+
+**k. Import the log into the admin page.** Admin page → "นำเข้ารายชื่อผู้รับจาก Slack (sent-log.csv)…" → pick
+`~/event-cards/sent-log.csv`. The browser reads it and stores only, per card, the name, email, status and time of the
+person it went to; "ดูรายการบัตร…" then shows "ส่งให้" next to each card, and the cancel dialog says who holds it.
+Import again after every send (each import replaces the last one).
+
+**l. A card was cancelled (wrong person, lost, stolen).** Cancel it in the admin page first ("ยกเลิกบัตรใบเดียว…" or
+"ยกเลิก…" in the card list). Then:
+
+- *Sent to the wrong address:* fix `people.csv` (replace the wrong email with the right one, or delete the line).
+  Download the latest `index.csv` (step h) and run `--send` with the same log. The right person gets the next free
+  card. If the wrong address is still in `people.csv`, the dry run shows it as "(ใบใหม่ แทนใบที่ยกเลิก)": that person
+  would get a new card too, so remove them if they should not.
+- *The right person lost it, or it was stolen, and they want a new one in Slack:* download the latest `index.csv` and
+  run `--send` with the same log. The tool sees their card is missing from the list, writes a `cancelled` line for it
+  (the old number stays taken and is never given to anyone) and sends them the next free card. The dry run shows this
+  first. Or simply give them a card at the registration desk.
+- Import the log into the admin page again (step k).
 
 ## 4. Rules (ข้อบังคับ)
 
@@ -130,15 +161,17 @@ their same card. People added to `people.csv` get the next unused cards.
 5. Never export a ZIP with "รวมบัตรที่ใช้แล้ว" ticked for sending. Used cards belong to someone already.
 6. Do not hand out the same codes another way. Cards sent in Slack must not also be printed or handed out on paper.
    Desk and emailed codes are separate and never in the ZIP.
-7. Keep the same cards folder and log for every run. Card numbers stay the same in a newer ZIP, so if you need more
-   cards, unzip the new ZIP **over the same folder**, or pass the old log with `--log`. Without the log, the tool
-   cannot tell which cards were already given.
+7. Keep the same cards folder and log for every run. Card numbers stay the same in a newer ZIP and are never reused,
+   so if you need more cards, unzip the new ZIP **over the same folder**, or pass the old log with `--log`. Without
+   the log, the tool cannot tell which cards were already given. Always put the latest `index.csv` in the folder right
+   before sending; never edit it by hand.
 8. Keep the log until after the event. It is the only record of who holds which card.
 9. After the event, delete the cards folder, `people.csv`, the log and the plan.
-10. A single printed card cannot be cancelled. The admin page can only delete all printed and desk codes at once, and
-    it refuses once anyone has voted with a card. If a card went to the wrong person, or someone lost theirs, the right
-    person gets a new card from the registration desk (a desk ticket at `/checkin`; desk codes are separate). The old
-    card keeps working for whoever holds it, so ask the wrong recipient to delete it.
+10. If a card went to the wrong person, or is lost or stolen, cancel that one card in the admin page
+    ("ยกเลิกบัตรใบเดียว…": its code and QR stop working at once, anyone who joined with it is signed out and its votes
+    are removed), then follow step l. Do not delete all codes for this, and never send the cancelled picture again.
+    The right person gets a new card in Slack (step l) or from the registration desk (a desk ticket at `/checkin`;
+    desk codes are separate).
 11. An AI assistant must ask the owner before any real `--send` (and before `--test-to` to anyone other than the
     owner). It must not create, read, print, change or store the token, and must not change the app's scopes.
 
@@ -152,20 +185,24 @@ their same card. People added to `people.csv` get the next unused cards.
 | `บัตรไม่พอ … ขาด N ใบ` | Fewer unused cards than people | Admin page: create at least N more codes, export the ZIP again (numbering stays), unzip over the same folder, run again |
 | `Slack ให้รอ N วินาที` / `ratelimited` | Slack is slowing the tool down | Nothing: it waits and retries. If it gives up, run the same command again later |
 | A person says they did not get it | | Find their email in the log: `sent` means Slack accepted it. Ask them to check the DM from the app (search the app's name). `failed`/`pending`: run `--send` again. Not in the log: they are not in `people.csv` or were not found |
-| `ถือบัตรเลขที่ N อยู่แล้ว … ไม่มีใน index.csv นี้` | The log says this person holds a card the current ZIP does not include | Use the cards folder that has that card (or unzip a ZIP with "รวมบัตรที่ใช้แล้ว" into a separate folder only to get that one file) |
+| `ถือบัตรเลขที่ N อยู่แล้ว … ไม่มีใน index.csv นี้` | An old `index.csv` (no ส่งออกเมื่อ) does not list this person's card | Download the latest `index.csv` (step h); a fresh list tells a cancelled card from a used one |
+| `index.csv ส่งออกเมื่อ … อาจยังมีบัตรที่ยกเลิกไปแล้ว` | The list is older than 30 minutes, or has no export time | Download the latest `index.csv` (step h) and run again |
+| `บัตรเลขที่ N ของ … ยกเลิกแล้ว/ไม่อยู่ในรายการล่าสุด` | That card was cancelled in the admin page | Nothing: the person gets the next free card (step l). If they should not, remove them from `people.csv` first |
+| `บัตรใบเดิมใช้เข้าโหวตแล้ว ไม่ส่งซ้ำ` | A person whose send failed already joined with that card | Nothing to do; ask them if they need help |
 | The picture will not read on a phone | Camera or picture problem | Tap the link in the message, or type the code shown on the card on the vote page |
 
 ## 6. Files the tool reads and writes
 
 | File | Written when | Holds |
 |---|---|---|
-| `<cards>/index.csv`, `<cards>/card-*.png` | never written (read only) | the exported cards |
+| `<cards>/index.csv`, `<cards>/card-*.png` | never written (read only) | the exported cards; `index.csv` is replaced by the latest one before each send |
 | `<cards>/sent-log.csv` (or `--log <file>`) | `--test-to` and `--send`, one line before and one after each person, saved to disk at once | email, name, เลขที่, รหัส, ไฟล์, status, time (Thai time), error |
 | `<log>.plan.csv` (default `<cards>/sent-log.csv.plan.csv`) | the dry run (replaced each time) | the plan: who gets which card, who was not found |
 
 Log status: `pending` (sending started; if the run stopped there, the card stays that person's and is sent again),
 `sent`, `failed` (same card next time), `test` (the `--test-to` card, reserved to that email), `not_found` (no card
-taken). Files are created readable by your user only. The token is never written anywhere.
+taken), `cancelled` (that card was cancelled in the admin page; its number stays taken, the person may get a new
+card). Files are created readable by your user only. The token is never written anywhere.
 
 ## Options
 
@@ -177,6 +214,7 @@ taken). Files are created readable by your user only. The token is never written
 | `--test-to <email>` | send one test card to this address |
 | `--send` | send for real (asks you to type the number of people) |
 | `--yes` | skip the typed confirmation (for scripts; avoid on the day) |
+| `--allow-old-index` | send from an `index.csv` older than 30 minutes or without an export time (not recommended: a card cancelled since is still in it) |
 | `--message-file <txt>` | your own message; `{name}`, `{code}`, `{link}` are filled in. A line whose placeholder has no value (no name, no link) is left out |
 | `--no-link` | leave the card link out of the message (the picture only) |
 

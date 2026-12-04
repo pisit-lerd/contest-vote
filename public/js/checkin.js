@@ -44,7 +44,7 @@ function drawFrame(d) {
     <footer class="d-staff" aria-label="สำหรับเจ้าหน้าที่">
       <span class="d-tag">เจ้าหน้าที่</span>
       <span class="d-count">รับบัตรแล้ว <b id="handed">0</b> คน</span>
-      <span class="d-note">สแกนไม่ได้ → ให้บัตรกระดาษสำรอง</span>
+      <span class="d-note">สแกนไม่ได้ → ใช้มือถือเจ้าหน้าที่ กด “รับบัตรให้อีกคน”</span>
       <button class="btn d-skip" id="skip" type="button">${icon('refresh')}เปลี่ยน QR</button>
     </footer>
     <div class="d-done" id="done" role="status" hidden></div>`;

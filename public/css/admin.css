@@ -709,3 +709,51 @@ dialog.dlg-danger .dlg-actions { display: grid; grid-template-columns: minmax(0,
 @media (min-width: 1600px) {
   .wrap { max-width: 1520px; }
 }
+
+/* "ยกเลิกบัตรใบเดียว": type the code, see the card, confirm in red */
+dialog.dlg-revoke { width: min(480px, calc(100vw - 32px)); }
+.rc-row { display: flex; gap: var(--sp-2); }
+.rc-row .rc-input { flex: 1 1 auto; min-width: 0; font-size: var(--fs-18); letter-spacing: .08em; text-transform: uppercase; }
+.rc-row .btn { flex: none; }
+.rc-found:empty { display: none; }
+.rc-found { display: grid; gap: var(--sp-3); }
+.rc-card { display: grid; gap: 2px; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control); background: var(--color-surface-2); border: 1px solid var(--color-border); }
+.rc-card p { margin: 0; }
+.rc-k { font-weight: 600; }
+.rc-code { font-size: var(--fs-20); font-weight: 700; letter-spacing: .08em; }
+.rc-lose { margin: 0; padding-left: 1.25em; display: grid; gap: var(--sp-1); }
+dialog.dlg-revoke .dlg-actions .btn-primary:disabled { background: var(--color-surface-2); border-color: var(--color-border); color: var(--color-text-muted); box-shadow: none; }
+@media (max-width: 400px) { .rc-row { flex-wrap: wrap; } .rc-row .btn { flex: 1 1 100%; } }
+
+/* "ดูรายการบัตร": one row per card; a table on laptops and wide screens, stacked rows on phones */
+dialog.dlg-cards { width: min(1100px, calc(100vw - 32px)); }
+.cl-tools { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; }
+.cl-tools .field { flex: 1 1 240px; margin: 0; }
+.cl-count { margin: 0; }
+.cl-wrap { position: relative; max-height: max(220px, min(calc(100dvh - 390px), 680px)); overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-control); }
+.cl-wrap:focus { outline: none; }
+.cl-table { width: 100%; border-collapse: collapse; font-size: var(--fs-14); }
+.cl-table th { position: sticky; top: 0; z-index: 1; background: var(--color-surface-2); text-align: left; font-weight: 600; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.cl-table td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--color-border); vertical-align: middle; }
+.cl-table tbody tr:last-child td { border-bottom: 0; }
+.cl-no { font-variant-numeric: tabular-nums; text-align: right; width: 1%; white-space: nowrap; }
+.cl-code { font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+.cl-st, .cl-who, .cl-to { min-width: 0; }
+.cl-st .small, .cl-who .small, .cl-to .small { display: block; }
+.cl-to .small { overflow-wrap: anywhere; }
+.cl-act { width: 1%; text-align: right; white-space: nowrap; }
+@media (max-width: 700px) {
+  .cl-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .cl-table, .cl-table tbody { display: block; }
+  .cl-table tr { display: grid; grid-template-columns: auto auto 1fr auto; gap: 2px var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--color-border); }
+  .cl-table td { display: block; padding: 0; border: 0; width: auto; text-align: left; }
+  .cl-table td[colspan] { grid-column: 1 / -1; }
+  .cl-no { grid-column: 1; }
+  .cl-code { grid-column: 2; }
+  .cl-kind { grid-column: 3; }
+  .cl-act { grid-column: 4; grid-row: 1 / span 2; }
+  .cl-st, .cl-to, .cl-who { grid-column: 1 / 4; }
+  .cl-st .small { display: inline; margin-left: var(--sp-2); }
+  .cl-to:empty, .cl-who:empty { display: none; }
+  .cl-wrap { max-height: none; border: 0; }
+}

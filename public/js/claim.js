@@ -89,7 +89,7 @@ const mineBtn = (cls) => (stored() || joinedMe
   ? `<button class="btn ${cls}" id="mine">${icon('chevronLeft')}${stored() ? 'กลับไปบัตรของฉัน' : 'กลับไปหน้าโหวต'}</button>` : '');
 
 // the desk QR was used already, ran out, or was never scanned: send the guest back to the desk
-// (a phone with its own card, or signed in, gets a way back to it instead of the paper-card line)
+// (a phone with its own card, or signed in, gets a way back to it instead of the ask-staff line)
 function renderExpired(msg) {
   const mine = mineBtn('btn-primary btn-big');
   $('#app').dataset.view = 'expired';
@@ -99,7 +99,7 @@ function renderExpired(msg) {
     <div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(msg)}</span></div>
     <div class="c-art c-art-scan" aria-hidden="true"><span class="c-art-qr">${SCAN_GLYPH}</span><span class="c-art-code"></span></div>
     <p class="c-next"><b>สแกน QR ใหม่บนจอที่โต๊ะลงทะเบียน</b><span>แล้วกด “รับบัตร” ทันที</span></p>
-    ${mine ? mine : '<p class="c-paper">สแกนไม่ได้? ขอบัตรกระดาษจากเจ้าหน้าที่</p>'}`;
+    ${mine ? mine : '<p class="c-paper">สแกนไม่ได้? แจ้งเจ้าหน้าที่ เจ้าหน้าที่รับบัตรให้ด้วยมือถือของเจ้าหน้าที่ได้</p>'}`;
   $('#mine')?.addEventListener('click', backToMine);
 }
 

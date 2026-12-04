@@ -1,7 +1,7 @@
 # Instructions for AI assistants
 
 This file is for AI coding assistants (Claude Code, Codex, Cursor and similar) working in this repository.
-People should start with [README.md](README.md).
+People should start with [README.md](README.md) (Thai: [README.th.md](README.th.md)).
 
 ## What this is
 
@@ -12,6 +12,7 @@ written to `data/db.json` (photos in `data/uploads/`).
 
 | Path | What it holds |
 |---|---|
+| `README.md`, `README.th.md` | The README in English and its full Thai translation (same sections, tables and commands) |
 | `server.js` | HTTP server, API, rules, rate limits, email queue |
 | `smtp.js` | Small SMTP client for Gmail and company servers (no nodemailer) |
 | `env.js` | Loads `.env`; values from the real environment win |
@@ -46,10 +47,11 @@ Run both tests before you finish any change, and say plainly if you could not ru
 - Keep runtime dependencies to the current four (`express`, `qrcode`, `@fontsource/anuphan`, `jsqr` for reading a
   card picture on phones without a built-in QR reader). Ask before adding one.
 - Text users see on screen, in emails and in error messages is **Thai**. Code comments, docs and commit messages are
-  **English**.
+  **English**, except the Thai guides in `docs/` and `README.th.md`, the Thai twin of `README.md`.
 - Settings come from environment variables or `.env`. Never commit `.env` or `data/`.
 - Tests must not contain real or fixed passwords; generate them at run time.
-- Update `README.md` when behaviour or settings change, and the Thai guides in `docs/` when the screens, buttons or
+- Update `README.md` when behaviour or settings change. README.md and README.th.md must say the same thing; change both
+  together (commands, env names and UI labels stay as they are). Update the Thai guides in `docs/` when the screens, buttons or
   steps they describe change (their button names are quoted exactly).
 - The admin page has two layouts. At 1440 px and wider (`WIDE` in `admin.js`, kept in step with the `min-width` in
   `admin.css`) it is a control panel: topic list left, **one** opened topic right (opening another replaces it),
@@ -75,10 +77,21 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **Vote codes are long and signed.** New codes are 8 characters; QR links carry an HMAC signature.
 - **Card links are admin-only.** The signed link and QR of each printed code (`GET /api/admin/codes`, used by `/print`
   and the card ZIP) are sent only behind `requireAdmin`, never in a public state or stream. Each picture or link is a
-  vote right; the ZIP holds only printed codes (never emailed or desk codes) and only unused ones unless
-  "รวมบัตรที่ใช้แล้ว" is ticked.
+  vote right; the ZIP holds only printed codes (never emailed or desk codes) and pictures of unused ones only unless
+  "รวมบัตรที่ใช้แล้ว" is ticked (its `index.csv`, like "ดาวน์โหลด index.csv ล่าสุด", lists every valid printed card).
 - **Deleting codes ends their sessions.** Deleting printed codes (which also removes desk cards and resets the desk count) or an email recipient also removes the voters and
   sessions made with those codes, so a lost or stolen card stops working even if someone already joined with it.
+  One printed or desk card can also be cancelled on its own at any time (`DELETE /api/admin/codes/:code`,
+  "ยกเลิกบัตรใบนี้"): the code, its voters and sessions (through `dropSessions`, which resets `sessionIdx`), its votes in
+  every topic and its Slack recipient go; other cards and the desk count stay. Emailed codes are refused there.
+- **Card numbers are fixed.** Each printed card stores its number (`codes[CODE].no`, from `db.cardNo`, never reused,
+  not even after deleting all codes), so `card-NNN` in a later ZIP, the card list and the Slack log always mean the
+  same card. `index.csv` lists every valid card with the server's export time; the Slack tool sends only from a list
+  under 30 minutes old (`--allow-old-index` overrides) and never sends a card missing from it (cancelled).
+- **The card list and Slack recipients are admin-only.** `/api/admin/cards` (names guests typed, who each card was
+  sent to) and the `sentTo` import (`PUT /api/admin/cards/sent-to`: replace on import, capped rows, one line per
+  field, length caps) never reach `/api/state`, `/api/screen/state`, the streams or `/api/me`. There is no public
+  route that says whether a code exists apart from joining.
 - **Sessions per voter are capped.** Each join adds a token through `addSession`, which keeps at most 10 per voter
   and drops the oldest, so joining with one valid code in a loop cannot grow `db.sessions` and `db.json` without end.
   Any new code path that creates a session must use `addSession`; bulk changes to `db.sessions` reset `sessionIdx`.
@@ -140,6 +153,11 @@ State these to users instead of hiding them:
 - Name mode stops names that are not on the list but cannot stop impersonation.
 - "Sent" means the mail service accepted the email, not that it reached the inbox.
 - Email addresses and names are personal data stored in plain text in `data/db.json`; delete them after the event.
+  This includes the Slack recipients imported from `sent-log.csv` ("ลบรหัสโหวตทั้งหมด" removes them).
+- Cancelling a card removes its votes from every topic, closed ones too; doing it after the reveal can change the
+  results. The admin dialog says so.
+- The server does not know who a card went to in Slack until the admin imports `sent-log.csv`; the import is a
+  snapshot (import again after each send).
 - Names and departments typed by guests in code mode cannot be verified; anyone with a card can type any name. They are
   personal data in `data/db.json` too ("ล้างผลโหวตทั้งหมด" or deleting the codes removes them).
 - Someone filming the registration desk with a script could keep claiming cards; desk staff watch for it.

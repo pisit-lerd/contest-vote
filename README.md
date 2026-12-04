@@ -1,3 +1,5 @@
+English | [ภาษาไทย](README.th.md)
+
 # Contest voting for company parties
 
 A small web app for costume and performance contests at a company party. Guests join from their phones, cheer while
@@ -36,7 +38,7 @@ Guides for the people running the event are in Thai, in `docs/`:
 | [docs/event-day-checklist.md](docs/event-day-checklist.md) | the admin team | What to do before, during and after the event, step by step |
 | [docs/screen-operator-guide.md](docs/screen-operator-guide.md) | whoever runs the big screen | The "จอใหญ่" tab: lobby, intro, hidden and live scores, the reveal |
 | [docs/sales-table-sheet.md](docs/sales-table-sheet.md) | the garland sales table | Counting sales and handing totals to the admin for "คะแนนพิเศษ" |
-| [docs/checkin-guide.md](docs/checkin-guide.md) | registration-desk staff | The desk screen, reprinting and helping guests with cards (with pictures) |
+| [docs/checkin-guide.md](docs/checkin-guide.md) | registration-desk staff | The desk screen, new cards from desk tickets and helping guests with cards (with pictures) |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | the admin team | Common problems on the day and what to do |
 | [docs/guest-guide/](docs/guest-guide/) | guests | Two-page A4 handout (PDF and PNG): joining with the card picture, voting, costume entries |
 | [tools/slack-cards/README.md](tools/slack-cards/README.md) | whoever sends the cards | Sending each person their card picture in a Slack DM (English runbook) |
@@ -361,7 +363,7 @@ Everything is in `DATA_DIR` (`./data`, or the `vote-data` volume in Docker):
 
 | File | Holds |
 |---|---|
-| `db.json` | Settings, topics, contestants, codes, ballots, special points, email recipients, staff list, guest names and departments, costume entries, admin sessions, and the secret that signs card QR links |
+| `db.json` | Settings, topics, contestants, codes (with who each card went to in Slack, once imported), ballots, special points, email recipients, staff list, guest names and departments, costume entries, admin sessions, and the secret that signs card QR links |
 | `uploads/` | Contestant and costume photos |
 | `tls/` | The self-signed certificate made for `HTTPS_PORT` |
 
@@ -377,7 +379,8 @@ Everything is in `DATA_DIR` (`./data`, or the `vote-data` volume in Docker):
 1. Download the results CSV and, if needed, the participants CSV ("ผู้เข้าร่วม").
 2. Delete the data: stop the server and delete `data/` (Docker: `docker compose down -v`). To keep the app's setup
    instead, use the admin page: "ล้างผลโหวตทั้งหมด" (votes, special points, joined guests with their names and
-   departments, sessions), "ลบรหัสโหวตทั้งหมด", the email list (one by one), and "ล้างรายการรูปจากแขก".
+   departments, sessions), "ลบรหัสโหวตทั้งหมด" (also removes the Slack recipients imported from `sent-log.csv`), the
+   email list (one by one), and "ล้างรายการรูปจากแขก".
 3. Delete the Google Drive key in the Cloud Console, and check the Drive folder (anyone at the venue could send booth
    pictures into it).
 4. Delete the Slack card files kept outside the repository: the cards folder, `people.csv`, the log and the plan.
@@ -402,7 +405,8 @@ The Thai guides in [Guides](#guides) are the step-by-step version. This part is 
 1. **Before:** set the event name and entry method, create topics, add contestants (or let guests send costume
    photos), set the departments and special-point types, rehearse with real phones, then "ล้างผลโหวตทั้งหมด".
 2. **Cards:** in code mode, guests get their card as a picture in a Slack DM (see "Getting guests in"). Problems go
-   to the registration desk ("แจ้งที่จุดลงทะเบียน"), which can make a card at `/checkin`, reprint, or give a new code.
+   to the registration desk ("แจ้งที่จุดลงทะเบียน"), which gives a new card from a desk ticket at `/checkin`; a lost,
+   stolen or wrongly sent card is cancelled first with "ยกเลิกบัตรใบเดียว…".
 3. **Intro:** the big screen introduces each contestant while guests cheer from `/vote`.
 4. **Round 1:** guests vote → close the topic (by hand or with a deadline).
 5. **Next rounds:** create a new topic, "ดึงจากหัวข้ออื่น" and tick only the people going through ("3 อันดับแรก"
@@ -445,11 +449,22 @@ Create codes on the settings tab ("รหัสโหวต"), about 10% more th
 - **Card pictures (what the real event uses).** "ดาวน์โหลดรูปบัตร (ZIP)" makes one PNG per printed code in the
   admin's browser (`public/js/cardzip.js`, drawn by `public/js/cardimage.js`, the same picture a guest saves at the
   desk: event name, the signed QR, the code as ABCD-EFGH, short steps, "คนละ 1 ใบ · อย่าโพสต์หรือส่งต่อ") and
-  downloads `card-001.png` … with `index.csv` (number, code, file, used, link). Numbers follow creation order, so a card
-  keeps its number in a later ZIP. Only unused cards are included unless "รวมบัตรที่ใช้แล้ว" is ticked; emailed and
-  desk codes never are. 100 cards take a few seconds; 2,000 about half a minute and 250 MB.
+  downloads `card-001.png` … with `index.csv` (number, code, file, used, link, export time). Every printed card has a
+  fixed number (creation order), so a card keeps its number in a later ZIP; a cancelled card leaves a gap and its
+  number is never given again (not even after "ลบรหัสโหวตทั้งหมด"). Only pictures of unused cards are included unless
+  "รวมบัตรที่ใช้แล้ว" is ticked; emailed and desk codes never are. `index.csv` always lists every card that is still
+  valid (used ones marked "ใช้แล้ว") with the server's export time, so a card missing from it was cancelled. 100 cards
+  take a few seconds; 2,000 about half a minute and 250 MB.
   `tools/slack-cards/send-cards.js` then sends each person their own picture in a Slack DM, one card each, with a log
-  so it can be re-run safely ([runbook](tools/slack-cards/README.md)).
+  so it can be re-run safely ([runbook](tools/slack-cards/README.md)). Right before each send, press "ดาวน์โหลด
+  index.csv ล่าสุด" (the list only, no pictures) and put it over the `index.csv` in the cards folder: the tool refuses
+  a list older than 30 minutes, never sends a card missing from it (cancelled), and gives a person whose card was
+  cancelled the next free card.
+  After each send, "นำเข้ารายชื่อผู้รับจาก Slack (sent-log.csv)…" reads the tool's log in the admin's browser and
+  stores, per printed card, the name, email, status and time of the person it went to (sent, test, or still sending);
+  each import replaces the last one, and rows for cards that no longer exist are counted and skipped. These names and
+  emails are admin-only (the card list and the cancel dialog) and personal data in `db.json`; cancelling a card removes
+  its entry, and "ลบรหัสโหวตทั้งหมด" removes them all.
   **Each picture, and each card link in `index.csv`, is a vote right**: send privately, one per person, never in a
   group. The links are given only to the signed-in admin.
 - **Print:** "พิมพ์บัตรรหัส" opens `/print`, 21 cards per A4 sheet with corner marks (print at 100%). Each QR carries
@@ -462,10 +477,25 @@ Guests join by scanning the QR with the phone camera (from a computer screen too
 browser's reader or the bundled jsQR; the picture is not uploaded), or by typing the code. One card can be signed in
 on up to 10 phones; an 11th signs out the oldest.
 
-**Lost or stolen cards:** "ลบรหัสโหวตทั้งหมด" (in "โซนอันตราย", type "ลบรหัส") deletes printed and desk codes,
-removes desk cards and sets the desk count to 0, and signs out everyone who joined with them; emailed codes stay. It
-is refused once a card has voted (reset votes first). There is no way to cancel one printed or picture card on its
-own: deleting cancels all of them at once (emailed codes are deleted one by one in the email list).
+**Card list ("ดูรายการบัตร…"):** every printed and desk card, one row each: number (the same as `card-NNN` in the
+ZIP), code, kind, not used / joined and when, who it was sent to in Slack (after an import), and the name and
+department the guest typed, with "ยกเลิก…" per row. Search by code, number, name or email; filter all / used / not
+used. It updates by itself while open. Admin only: names never reach guests or the big screen.
+
+**Lost, stolen or sent to the wrong person: cancel one card** ("ยกเลิกบัตรใบเดียว…", next to the print button, or
+"ยกเลิก…" in the card list). Type the code on the card (with or without the dash, any case; it is also in `index.csv`
+and the Slack log). The dialog shows which card it is (number, printed or desk card), whether someone joined with it
+and the name they gave, and who it was sent to in Slack if a sent-log was imported; the red "ยกเลิกบัตรใบนี้" cancels
+it. It works at any time, also after voting started: the code, its QR link and typed code stop working at once;
+everyone who joined with it is signed out on every phone and removed with the name and department they typed; **its
+votes are taken out of every topic** (closed ones too), so the guest's new card can vote again without counting
+twice. Other cards keep their codes and numbers; the desk count stays. The guest then gets a new card from a
+registration-desk ticket (`/checkin`), or, for a wrong Slack recipient, fix `people.csv`, download the latest
+`index.csv` and run the Slack tool again. Emailed codes are removed from the email list instead.
+
+**Delete all codes:** "ลบรหัสโหวตทั้งหมด" (in "โซนอันตราย", type "ลบรหัส") deletes printed and desk codes, removes
+desk cards and sets the desk count to 0 (card numbers do not restart), clears the imported Slack recipients, and signs
+out everyone who joined with them; emailed codes stay. It is refused once a card has voted (reset votes first).
 
 **Guest details (code mode).** After joining, a guest gives a name and department once ("ข้อมูลของคุณ", department
 from "แผนกสำหรับส่งประกวดชุด" when a list is set) and presses "เริ่มโหวต". The server refuses votes and cheers until
@@ -473,7 +503,7 @@ then. A name the admin gave (email list) is shown read-only. Both can be changed
 `/vote`. "ผู้เข้าร่วม" on the settings tab counts who joined and who filled in details; "ดูรายชื่อ" lists name ·
 department · how they joined (card, desk, email) · time, with per-department counts, search and a CSV (Thai time).
 Nothing there shows how anyone voted, and names never reach the big screen or other guests. Typed names cannot be
-verified.
+verified. "ล้างผลโหวตทั้งหมด", deleting the codes, or cancelling that one card removes them.
 
 ### Email vote codes
 
@@ -510,6 +540,9 @@ In code mode: settings → "จุดลงทะเบียนหน้าง�
   name and department.
 - A phone that already has a card is never switched silently: it offers "รับบัตรให้อีกคน" (a card for someone else,
   not kept on this phone), or "ใช้บัตรใบใหม่นี้กับเครื่องนี้แทน" after a second confirm.
+- A guest whose phone cannot scan or open the page gets the card on a staff phone: scan the desk QR with the staff
+  phone and press "รับบัตรให้อีกคน", then show the guest the card or send them the picture. There are no spare paper
+  cards; every backup card comes from a desk ticket.
 - **Staff must watch the desk**: someone filming it with a script could keep taking cards. Staff see "card taken" with
   nobody there and the count jumping.
 
@@ -562,6 +595,8 @@ tab, from a phone if you like.
 - **"ประกาศผล"** works once voting is closed: reveal 3rd → 2nd → 1st with the host on a gold, silver and bronze
   podium; a tie shares the step ("เสมอ N คน"). Confetti on 1st.
 - A closed topic shows no vote QR. Long names shrink to a floor, then end in "…".
+- On the "จอใหญ่" tab the preview and status line show "โหวตแล้ว N คน"; a special-points-only round shows
+  "รอบคะแนนพิเศษ" instead.
 
 ## What guests see
 
@@ -627,6 +662,8 @@ name, department and concept on the same screen, and press "ส่งประ�
   browser. Special-points-only rounds take no votes.
 - Votes and cheers in code mode need the guest's name and department first.
 - Cheers only during the intro, from joined guests.
+- A cancelled card ("ยกเลิกบัตรใบนี้") stops working at once and its votes are removed from every topic, closed ones
+  included.
 - Hidden scores stay hidden from guests and the big screen; special points reach the big screen only in live mode and
   on the revealed podium.
 - Topics not yet open stay private except during the intro.
@@ -639,7 +676,12 @@ These are accepted, not bugs:
 - "No entry details" mode cannot stop repeat voting; name mode cannot stop impersonation.
 - "Sent" means the mail service accepted the email, not that it reached the inbox.
 - Email addresses, names and typed departments are personal data stored in plain text in `data/db.json`; delete them
-  after the event. Names typed by guests cannot be verified.
+  after the event. This includes the Slack recipients imported from `sent-log.csv` ("ลบรหัสโหวตทั้งหมด" removes
+  them). Names typed by guests cannot be verified.
+- Cancelling a card removes its votes from every topic, closed ones too; doing it after the reveal can change the
+  results. The admin dialog says so.
+- The server does not know who a card went to in Slack until the admin imports `sent-log.csv`; the import is a
+  snapshot (import again after each send).
 - Someone filming the registration desk with a script could keep claiming cards; staff watch for it.
 - The cheer word list cannot catch every spelling; an admin watches the cheer card during the intro.
 - Docker Desktop shows every phone as one address, so per-address limits count the whole room together.
