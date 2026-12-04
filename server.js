@@ -898,7 +898,9 @@ const pub = (c) => ({ id: c.id, number: c.number, name: c.name, photo: c.photo |
 function voterState() {
   return {
     event: { name: db.event.name, accessMode: db.event.accessMode },
-    cheer: { open: cheerOpen(), emoji: db.cheer.emoji, text: db.cheer.text, set: CHEER_EMOJI },
+    // now: the contestant the big screen is introducing (number and name only, and only during the intro), so the
+    // cheer bar can name who the cheers are for; the next ones stay hidden as on the screen itself
+    cheer: { open: cheerOpen(), emoji: db.cheer.emoji, text: db.cheer.text, set: CHEER_EMOJI, now: introNow() },
     voteUrl: voteUrl(),
     booth: { drive: !!GDRIVE },
     // live: the auto topic is open, so a new entry shows at once (otherwise it waits for voting to open)
@@ -1001,6 +1003,14 @@ const cheerHidden = new Set();
 
 // cheering is only open while the big screen is introducing contestants
 const cheerOpen = () => db.screen.mode === 'intro' && !!(db.screen.topicId && findTopic(db.screen.topicId));
+/** the contestant on the big screen during the intro (the same one the screen shows), else null */
+function introNow() {
+  if (!cheerOpen()) return null;
+  const cs = findTopic(db.screen.topicId).contestants;
+  if (!cs.length) return null;
+  const c = cs[Math.min(db.screen.introIndex || 0, cs.length - 1)];
+  return { number: c.number, name: c.name };
+}
 const cheerNorm = (s) => s.toLowerCase().normalize('NFC').replace(/[^a-z0-9\u0e00-\u0e7f]/g, '');
 function cheerTextError(v) {
   if (!v) return 'พิมพ์ข้อความก่อน';

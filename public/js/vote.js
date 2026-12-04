@@ -593,13 +593,16 @@ function renderDock() {
   const c = S.pub.cheer;
   $('#dk-emo').hidden = !c.emoji; $('#dk-emo-off').hidden = !!c.emoji;
   $('#dk-text').hidden = !c.text;
+  // who is on stage now (the server sends only the contestant the big screen is showing)
+  const who = c.now ? `เชียร์ หมายเลข ${c.now.number} · ${c.now.name}` : 'เชียร์ขึ้นจอใหญ่';
+  if ($('#dk-who').textContent !== who) $('#dk-who').textContent = who;
   if ($('#cheer').open && !c.text) $('#cheer').close();
 }
 
 function buildDock() {
   dock.dataset.built = '1';
   dock.innerHTML = `<div class="wrap dock-in">
-    <p class="dock-hd">${icon('megaphone')}<span>เชียร์ขึ้นจอใหญ่ <span class="muted">· ไม่แสดงชื่อคุณ</span></span></p>
+    <p class="dock-hd">${icon('megaphone')}<span><span id="dk-who"></span> <span class="muted">· ไม่แสดงชื่อคุณ</span></span></p>
     <div class="dock-emo" id="dk-emo">${S.pub.cheer.set.map((e) => `<button type="button" class="dk-e" data-e="${esc(e)}" aria-label="ส่ง ${esc(e)} ขึ้นจอ">${esc(e)}</button>`).join('')}</div>
     <p class="small muted" id="dk-emo-off" hidden>แอดมินปิดการส่ง emoji อยู่</p>
     <p class="dock-st" id="dk-st" role="status" aria-live="polite"></p>
