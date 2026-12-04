@@ -98,7 +98,7 @@ These are known and shown in the app. They are not bugs.
   name or staff ID can vote as them. Use vote codes when the result matters.
 - **"Sent" means the mail service accepted the email**, not that it reached the inbox.
 - **Admin over plain http on Wi-Fi sends the password unencrypted.** Use `HTTPS_PORT` or an https host (see the README).
-- **Personal data:** email addresses and names are stored in plain text in `data/db.json`. Delete them after the event.
+- **Personal data:** email addresses and names are stored in plain text in `data/db.json` (including the Slack recipients imported from `sent-log.csv`). Delete them after the event.
 - **Someone filming the registration desk could keep taking cards.** A new ticket appears as soon as one is used, so a
   phone pointed at the desk with a script could claim a card every few seconds. Desk staff are told to watch for
   "card taken" with nobody at the desk. The alternative, staff pressing a button for every guest, was judged not worth

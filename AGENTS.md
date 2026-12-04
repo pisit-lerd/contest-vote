@@ -63,6 +63,17 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **Vote codes are long and signed.** New codes are 8 characters; QR links carry an HMAC signature.
 - **Deleting codes ends their sessions.** Deleting printed codes (which also removes desk cards and resets the desk count) or an email recipient also removes the voters and
   sessions made with those codes, so a lost or stolen card stops working even if someone already joined with it.
+  One printed or desk card can also be cancelled on its own at any time (`DELETE /api/admin/codes/:code`,
+  "ยกเลิกบัตรใบนี้"): the code, its voters and sessions (through `dropSessions`, which resets `sessionIdx`), its votes in
+  every topic and its Slack recipient go; other cards and the desk count stay. Emailed codes are refused there.
+- **Card numbers are fixed.** Each printed card stores its number (`codes[CODE].no`, from `db.cardNo`, never reused,
+  not even after deleting all codes), so `card-NNN` in a later ZIP, the card list and the Slack log always mean the
+  same card. `index.csv` lists every valid card with the server's export time; the Slack tool sends only from a list
+  under 30 minutes old (`--allow-old-index` overrides) and never sends a card missing from it (cancelled).
+- **The card list and Slack recipients are admin-only.** `/api/admin/cards` (names guests typed, who each card was
+  sent to) and the `sentTo` import (`PUT /api/admin/cards/sent-to`: replace on import, capped rows, one line per
+  field, length caps) never reach `/api/state`, `/api/screen/state`, the streams or `/api/me`. There is no public
+  route that says whether a code exists apart from joining.
 - **Sessions per voter are capped.** Each join adds a token through `addSession`, which keeps at most 10 per voter
   and drops the oldest, so joining with one valid code in a loop cannot grow `db.sessions` and `db.json` without end.
   Any new code path that creates a session must use `addSession`; bulk changes to `db.sessions` reset `sessionIdx`.
@@ -122,6 +133,11 @@ State these to users instead of hiding them:
 - Name mode stops names that are not on the list but cannot stop impersonation.
 - "Sent" means the mail service accepted the email, not that it reached the inbox.
 - Email addresses and names are personal data stored in plain text in `data/db.json`; delete them after the event.
+  This includes the Slack recipients imported from `sent-log.csv` ("ลบรหัสโหวตทั้งหมด" removes them).
+- Cancelling a card removes its votes from every topic, closed ones too; doing it after the reveal can change the
+  results. The admin dialog says so.
+- The server does not know who a card went to in Slack until the admin imports `sent-log.csv`; the import is a
+  snapshot (import again after each send).
 - Names and departments typed by guests in code mode cannot be verified; anyone with a card can type any name. They are
   personal data in `data/db.json` too ("ล้างผลโหวตทั้งหมด" or deleting the codes removes them).
 - Someone filming the registration desk with a script could keep claiming cards; desk staff watch for it.

@@ -78,7 +78,9 @@ function emptyDb() {
     topics: [],
     voters: {},   // id -> { id, kind, key, label, createdAt }   (name mode: key = "r:<rosterId>")
     sessions: {}, // voter token -> voterId
-    codes: {},    // CODE -> { createdAt, mail?, desk? }   (mail = sent by email, desk = handed out at the check-in desk; neither is printed)
+    codes: {},    // CODE -> { createdAt, mail?, desk?, no? }   (mail = sent by email, desk = handed out at the check-in desk; neither is printed;
+                  //  no = the card's fixed number: printed cards 1, 2, 3 … in creation order, desk cards the desk count when claimed)
+    // cardNo: the last number given to a printed card (kept in db.json; set below). A cancelled card's number is never reused.
     // cheers on the big screen: switches, the admin's extra blocked words, and muted voter ids.
     // The messages themselves are never written to disk (see "cheers" below).
     cheer: { emoji: true, text: true, words: '', muted: {} },
@@ -117,6 +119,13 @@ for (const t of db.topics) if (!t.entries || typeof t.entries !== 'object') t.en
 for (const t of db.topics) if (t.status === 'closed') t.entries.open = false; // a closed topic takes no photos
 for (const t of db.topics) if (typeof t.guestVoting !== 'boolean') t.guestVoting = true; // db.json from before "ให้แขกโหวต"
 for (const t of db.topics) if (typeof t.guestNote !== 'string') t.guestNote = '';
+// printed cards keep a fixed number, so card-007 in the ZIP stays 7 after another card is cancelled.
+// db.json from before numbers: number them in creation order (the order the ZIP used until now)
+{
+  const cardList = Object.values(db.codes).filter((c) => !c.mail && !c.desk);
+  db.cardNo = Math.max(Number.isInteger(db.cardNo) ? db.cardNo : 0, ...cardList.map((c) => (Number.isInteger(c.no) ? c.no : 0)));
+  for (const c of cardList) if (!Number.isInteger(c.no)) c.no = ++db.cardNo;
+}
 const DEPT_MAX = 100;
 const DEPT_NAME_MAX = 24; // characters in one department name (the admin's list, a guest's entry and profile)
 
@@ -977,7 +986,7 @@ function adminState() {
     }),
     // printed-card codes only; emailed codes are counted under mail
     // deleteBlocked: card or desk codes have ballots, so "ลบรหัส" is refused until the votes are reset
-    codes: { total: Object.keys(db.codes).filter(isCardCode).length, used: [...usedCodes()].filter(isCardCode).length, deleteBlocked: cardCodeVotes() },
+    codes: { total: Object.keys(db.codes).filter(isCardCode).length, used: [...usedCodes()].filter(isCardCode).length, deleteBlocked: cardCodeVotes(), sentTo: Object.values(db.codes).filter((c) => c.sentTo).length },
     desk: { handed: db.desk.handed || 0, codes: Object.keys(db.codes).filter(isDeskCode).length },
     mail: mailSummary(),
     publicLink: publicLink(),
@@ -2122,7 +2131,7 @@ app.post('/api/admin/codes', (req, res) => {
   while (made < n) {
     const code = randomString(CODE_LENGTH, CODE_ALPHABET);
     if (db.codes[code]) continue;
-    db.codes[code] = { createdAt: now };
+    db.codes[code] = { createdAt: now, no: ++db.cardNo };
     made++;
   }
   changed();
@@ -2136,12 +2145,15 @@ app.get('/api/admin/codes', async (req, res) => {
   const list = await Promise.all(
     Object.keys(db.codes).filter(isCardCode).map(async (code) => ({
       code,
+      no: db.codes[code].no, // fixed card number (card-007.png): a cancelled card leaves a gap, the others keep theirs
       used: used.has(code),
       link: codeLink(base, code), // the card's signed link, for sending it as text (admin only)
       qr: req.query.qr ? await QRCode.toString(codeLink(base, code), { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }) : undefined,
     })),
   );
-  res.json({ eventName: db.event.name, voteUrl: base, codes: list });
+  // now: the server's time, written into index.csv so the Slack tool can refuse an old list (a cancelled card is
+  // simply missing from a fresh one)
+  res.json({ eventName: db.event.name, voteUrl: base, lastNo: db.cardNo, now: new Date().toISOString(), codes: list });
 });
 
 /** someone who joined with a printed or desk card has voted: those codes cannot be deleted until the votes are reset */
@@ -2151,6 +2163,7 @@ app.delete('/api/admin/codes', (req, res) => {
   // printed cards and desk cards go; emailed codes stay (they are removed one by one from the email list)
   const gone = new Set(Object.keys(db.codes).filter(isClearable));
   for (const code of gone) delete db.codes[code];
+  // db.cardNo stays: new cards get new numbers, so an old Slack log never mistakes a new card for a deleted one
   // the desk starts again from 0, and the QR on its screen now is replaced
   db.desk = { ticket: null, handed: 0 };
   // whoever already joined with a deleted card is signed out too: deleting is how lost or stolen cards are cancelled
@@ -2159,6 +2172,82 @@ app.delete('/api/admin/codes', (req, res) => {
   for (const id of voterIds) delete db.voters[id];
   changed();
   res.json(adminState());
+});
+
+/* one card at a time ("ยกเลิกบัตรใบนี้"): a printed or desk card that went to the wrong person, or was lost or stolen.
+   The code goes, so its QR link and typed code stop working; whoever joined with it is signed out and removed with the
+   name and department they typed; and, like "ลบโหวตของคนกลุ่มนี้", that card's votes are taken out of every topic, so
+   the guest's new card can vote again without being counted twice. Allowed at any time, also after voting started.
+   Other cards keep their codes and numbers; the desk count stays (it numbers the desk cards). Emailed codes are
+   removed from the email list instead. */
+function findCard(raw) {
+  const code = normCode(raw);
+  const c = code ? db.codes[code] : null;
+  if (!c) return { status: 404, error: 'ไม่พบบัตรรหัสนี้ ตรวจตัวอักษรบนบัตรอีกครั้ง (บัตรที่ยกเลิกไปแล้วจะไม่พบ)' };
+  if (c.mail) return { status: 409, error: 'รหัสนี้ส่งทางอีเมล ยกเลิกที่ส่วน "ส่งรหัสทางอีเมล" โดยลบอีเมลของคนนี้ออกจากรายการ' };
+  return { code, c, voters: Object.values(db.voters).filter((v) => v.kind === 'code' && v.key === code) };
+}
+// what the admin sees before confirming: which card, whether someone joined with it and the name they gave.
+// Nothing about the card's votes (secret ballot), only whether it was used to join.
+function cardView({ code, c, voters }) {
+  const p = voters.map(profileOf).find((x) => x && x.name) || voters.map(profileOf).find(Boolean);
+  return { code: fmtCode(code), kind: c.desk ? 'desk' : 'card', no: Number.isInteger(c.no) ? c.no : null, used: voters.length > 0, name: p?.name || '', dept: p?.dept || '', sentTo: c.sentTo || null };
+}
+// "ดูรายการบัตร": every printed and desk card with its number, whether and when someone joined with it, and the name and
+// department that guest typed. Admin only (names never go to public state or streams); nothing about votes.
+app.get('/api/admin/cards', (req, res) => {
+  const voterOf = new Map();
+  for (const v of Object.values(db.voters)) if (v.kind === 'code' && !voterOf.has(v.key)) voterOf.set(v.key, v);
+  const cards = Object.keys(db.codes).filter(isClearable).map((code) => {
+    const c = db.codes[code], v = voterOf.get(code), p = v ? profileOf(v) : null;
+    return { code: fmtCode(code), kind: c.desk ? 'desk' : 'card', no: Number.isInteger(c.no) ? c.no : null, used: !!v, joinedAt: v ? v.createdAt : null, name: p?.name || '', dept: p?.dept || '', sentTo: c.sentTo || null };
+  });
+  const order = (x) => (x.kind === 'card' ? 0 : 1);
+  cards.sort((a, b) => order(a) - order(b) || (a.no ?? Infinity) - (b.no ?? Infinity));
+  res.set('Cache-Control', 'private, no-store').json({ lastNo: db.cardNo, cards });
+});
+/* who each printed card was sent to in Slack: the admin picks the tool's sent-log.csv, the browser reads it and sends
+   only { code, no, name, email, status, time } per person. Each import replaces the last one; rows for codes that are
+   not printed cards now (cancelled, deleted, desk or emailed) are counted and left out. Admin only (the card list),
+   never in public state or streams; it goes with the card when the card is cancelled or all codes are deleted. */
+const SENT_MAX_ROWS = 5000;
+const SENT_STATUS = ['sent', 'pending', 'test'];
+app.put('/api/admin/cards/sent-to', (req, res) => {
+  const rows = (req.body || {}).rows;
+  if (!Array.isArray(rows)) return fail(res, 400, 'ไม่พบรายการส่งบัตรในไฟล์นี้');
+  if (rows.length > SENT_MAX_ROWS) return fail(res, 400, `ไฟล์ใหญ่เกินไป นำเข้าได้ไม่เกิน ${SENT_MAX_ROWS.toLocaleString('th-TH')} คน`);
+  const got = new Map();
+  let unknown = 0, bad = 0;
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') { bad++; continue; }
+    const email = oneLine(r.email, 254).toLowerCase(), name = oneLine(r.name, 80), status = oneLine(r.status, 10), at = oneLine(r.time, 40);
+    if (!EMAIL_RE.test(email) || !SENT_STATUS.includes(status)) { bad++; continue; }
+    const code = normCode(r.code), no = Number(r.no);
+    // the code must be a printed card now, and its number (when given) must match: an old log never names a new card
+    if (!isCardCode(code) || (r.no !== undefined && r.no !== '' && db.codes[code].no !== no)) { unknown++; continue; }
+    got.set(code, { name, email, status, at });
+  }
+  for (const c of Object.values(db.codes)) delete c.sentTo;
+  for (const [code, v] of got) db.codes[code].sentTo = v;
+  changed();
+  res.json({ ...adminState(), imported: got.size, unknown, bad });
+});
+app.get('/api/admin/codes/:code', (req, res) => {
+  const f = findCard(req.params.code);
+  if (f.error) return fail(res, f.status, f.error);
+  res.set('Cache-Control', 'private, no-store').json(cardView(f));
+});
+app.delete('/api/admin/codes/:code', (req, res) => {
+  const f = findCard(req.params.code);
+  if (f.error) return fail(res, f.status, f.error);
+  const card = cardView(f);
+  const ids = f.voters.map((v) => v.id);
+  for (const b of Object.values(db.ballots)) for (const id of ids) delete b[id];
+  dropSessions(ids); // resets sessionIdx
+  for (const id of ids) delete db.voters[id];
+  delete db.codes[f.code];
+  changed();
+  res.json({ ...adminState(), revoked: { code: card.code, kind: card.kind, no: card.no } });
 });
 
 /* check-in desk: a screen at the registration table shows a QR that is a one-time ticket, not a vote code.
@@ -2197,7 +2286,7 @@ app.post('/api/desk/claim', async (req, res) => {
   if (k.exp <= Date.now()) { db.desk.ticket = null; return fail(res, 410, 'QR นี้หมดอายุแล้ว สแกน QR ใหม่ที่จุดลงทะเบียน'); }
   db.desk.ticket = null; // one claim per ticket
   db.desk.handed = (db.desk.handed || 0) + 1;
-  const code = newCode({ desk: true });
+  const code = newCode({ desk: true, no: db.desk.handed });
   const voter = getOrCreateVoter('code', code, code);
   const vt = addSession(voter.id);
   changed();

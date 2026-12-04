@@ -154,13 +154,29 @@ phones keep the single-column layout, where several topics can be open at once.
      "ลบรหัสโหวตทั้งหมด" (delete all codes, in "โซนอันตราย"; type "ลบรหัส" to confirm) also removes cards taken at the registration desk and sets its "cards taken"
      count back to 0; emailed codes stay.
      One card can be signed in on up to 10 phones at a time; joining on an 11th signs out the oldest.
+     **Cancel one card** ("ยกเลิกบัตรใบเดียว…", next to the print button): for a card sent to the wrong person, or
+     lost or stolen. Type the code on the card (with or without the dash, any case; it is also in `index.csv` and the
+     Slack log). The dialog shows which card it is (number, printed or desk card), whether someone joined with it and
+     the name they gave, and who it was sent to in Slack if a sent-log was imported; then the red "ยกเลิกบัตรใบนี้"
+     cancels it. It works at any time, also after voting started: the code, its QR link and typed code stop working
+     at once; everyone who joined with it is signed out on every phone and removed with the name and department they
+     typed; **its votes are taken out of every topic** (closed ones too), so the guest's new card can vote again
+     without counting twice. Other cards keep their codes and numbers; the desk count stays. The guest then gets a new
+     card at the registration desk (or a spare printed card). Emailed codes are removed from the email list instead.
+     **Card list** ("ดูรายการบัตร…"): every printed and desk card, one row each: number (the same as `card-NNN` in the
+     ZIP), code, kind, not used / joined and when, who it was sent to in Slack (after an import, below), and the name
+     and department the guest typed, with "ยกเลิก…" per row. Search by code, number, name or email; filter all / used
+     / not used. It updates by itself while open. Admin only: names never reach guests or the big screen.
    - Send each person a card picture, for example in a private chat: press "ดาวน์โหลดรูปบัตร (ZIP)" (download card
      pictures) under the print button. The admin's browser draws one PNG per printed code (the same picture a guest
      saves from the registration desk: event name, the card's signed QR, the code as ABCD-EFGH, short steps and "คนละ 1
      ใบ · อย่าโพสต์หรือส่งต่อ") and downloads them as one ZIP, `card-001.png` … with `index.csv` (number, code, file,
-     used, link; opens in Excel) to note who got which. The link is the card's signed link (the same as its QR): it can
-     be sent as a text message instead of the picture, and one tap joins; it is a vote right just like the picture. Numbers follow the order the codes were made, so a card keeps its
-     number in a later ZIP. By default only cards not used yet are included; tick "รวมบัตรที่ใช้แล้ว" for all.
+     used, link, export time; opens in Excel) to note who got which. The link is the card's signed link (the same as its QR): it can
+     be sent as a text message instead of the picture, and one tap joins; it is a vote right just like the picture. Every printed card has a fixed number (the order
+     the codes were made), so a card keeps its number in a later ZIP; a cancelled card leaves a gap and its number is
+     never given again (not even after "ลบรหัสโหวตทั้งหมด"). By default only pictures of cards not used yet are
+     included; tick "รวมบัตรที่ใช้แล้ว" for all. `index.csv` always lists every card that is still valid (used ones
+     marked "ใช้แล้ว") with the server's export time, so a card missing from it was cancelled.
      Emailed and desk codes are never included. 100 cards take a few seconds; 2,000 about half a minute and 250 MB.
      The guest scans the QR with a phone camera (from a computer screen too), or opens the vote page, presses
      "ลงชื่อโหวต" and then "ใช้รูปบัตรที่บันทึกไว้" (use saved card picture) and picks the image, or types the code.
@@ -169,6 +185,14 @@ phones keep the single-column layout, where several topics can be open at once.
      **Sending card pictures in Slack**: `tools/slack-cards/send-cards.js` sends each person their own picture in a
      private Slack message from a company Slack App, one card per person, with a log so it can be re-run safely. See
      [tools/slack-cards/README.md](tools/slack-cards/README.md) for the setup and the event-day steps.
+     Right before each send, press "ดาวน์โหลด index.csv ล่าสุด" (the list only, no pictures) and put it over the
+     `index.csv` in the cards folder: the tool refuses a list older than 30 minutes, never sends a card missing from
+     it (cancelled), and gives a person whose card was cancelled the next free card.
+     "นำเข้ารายชื่อผู้รับจาก Slack (sent-log.csv)…" reads the tool's log in the admin's browser and stores, per printed
+     card, the name, email, status and time of the person it went to (sent, test, or still sending); each import
+     replaces the last one, and rows for cards that no longer exist are counted and skipped. Admin only (the card list
+     and the cancel dialog). These names and emails are personal data in `db.json`; cancelling a card removes its
+     entry, and "ลบรหัสโหวตทั้งหมด" removes them all.
    - Email codes. See "Email vote codes".
    - A registration desk where guests scan a screen to get a card on their phone. See "Registration desk".
 
@@ -269,7 +293,8 @@ screen while guests cheer → performances (outside this app) → open voting �
 - **"ผู้เข้าร่วม" (admin, settings tab, code mode).** Counts of guests who joined and who filled in their details; "ดูรายชื่อ"
   lists name · department · how they joined (card, desk, email) · time, with counts per department, a search box and a
   CSV download (times in Thai time, "2026-12-04 19:05:09"). Nothing there says how anyone voted, and names never reach the big screen or other guests. Typed names
-  cannot be verified. They are personal data in `db.json`; "ล้างผลโหวตทั้งหมด" (or deleting the codes) removes them.
+  cannot be verified. They are personal data in `db.json`; "ล้างผลโหวตทั้งหมด" (or deleting the codes, or cancelling
+  that one card) removes them.
 - Topics come in three groups: waiting for your vote, voted, closed. The picking screen shows each contestant's photo
   (or the first letter of the name when there is none); tap the photo to view it large ("แตะรูปเพื่อดูรูปใหญ่"; Esc or
   the phone's back button closes it). After saving, the chosen numbers are shown large.
@@ -490,6 +515,8 @@ the intro clears the screen and the bar disappears.
 - Closed topics take no votes. Reopening a topic allows voting again.
 - Once anyone has voted, the entry method cannot change until votes are cleared.
 - Cheers are accepted only while the big screen is introducing contestants, and only from guests who have joined.
+- A cancelled card ("ยกเลิกบัตรใบนี้") stops working at once and its votes are removed from every topic, closed ones
+  included. Cancelling a card after the winners were revealed can change the results.
 - Ties share a place and appear together on screen with "คะแนนเท่ากัน" (tie). Places 1–3 on screen are the top three
   distinct vote counts; contestants with 0 votes are not placed.
 

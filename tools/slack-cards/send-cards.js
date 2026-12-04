@@ -24,7 +24,8 @@ const USAGE = `ใช้งาน:
   --log <csv>           ไฟล์บันทึกการส่ง (ค่าเริ่มต้น <cards>/sent-log.csv)
   --message-file <txt>  ข้อความเอง ใช้ {name} {code} {link} ได้
   --no-link             ไม่ใส่ลิงก์บัตรในข้อความ
-  --yes                 ไม่ถามยืนยันตอน --send`;
+  --yes                 ไม่ถามยืนยันตอน --send
+  --allow-old-index     ส่งจาก index.csv ที่เก่ากว่า 30 นาทีได้ (ไม่แนะนำ: บัตรที่เพิ่งยกเลิกยังอยู่ในรายการเก่า)`;
 
 /* ---------- small helpers ---------- */
 const TOKEN = process.env.SLACK_BOT_TOKEN || '';
@@ -77,7 +78,7 @@ function table(file, what) {
 /* ---------- inputs ---------- */
 function readCards(dir) {
   const t = table(path.join(dir, 'index.csv'), ' index.csv ');
-  const iNo = t.col('เลขที่'), iCode = t.col('รหัส'), iFile = t.col('ไฟล์'), iUsed = t.col('ใช้แล้ว'), iLink = t.col('ลิงก์');
+  const iNo = t.col('เลขที่'), iCode = t.col('รหัส'), iFile = t.col('ไฟล์'), iUsed = t.col('ใช้แล้ว'), iLink = t.col('ลิงก์'), iAt = t.col('ส่งออกเมื่อ');
   if ([iNo, iCode, iFile, iUsed].includes(-1)) fail('index.csv ไม่ใช่ไฟล์จากปุ่ม “ดาวน์โหลดรูปบัตร (ZIP)” (ต้องมีคอลัมน์ เลขที่,รหัส,ไฟล์,ใช้แล้ว)');
   const cards = [], seen = new Set();
   for (const r of t.rows) {
@@ -89,8 +90,12 @@ function readCards(dir) {
     cards.push({ no, code: unguard(r[iCode]).trim(), file, used: unguard(r[iUsed]).trim() === 'ใช้แล้ว', link: iLink === -1 ? '' : unguard(r[iLink]).trim() });
   }
   if (!cards.length) fail('index.csv ไม่มีบัตรเลย');
-  return cards.sort((a, b) => a.no - b.no);
+  // ส่งออกเมื่อ (newer exports): when the server made this list. Such a list holds every card still valid (used ones
+  // marked ใช้แล้ว), so a card missing from it was cancelled. Older lists have no time and only unused cards.
+  const at = iAt === -1 ? NaN : Date.parse(unguard(t.rows[0][iAt]).trim());
+  return { cards: cards.sort((a, b) => a.no - b.no), exportedAt: Number.isFinite(at) ? new Date(at) : null };
 }
+const INDEX_MAX_AGE_MIN = 30;
 
 function readPeople(file) {
   const t = table(file, 'ไฟล์รายชื่อ ');
@@ -114,7 +119,9 @@ function readPeople(file) {
 
 /* ---------- the log: who holds which card ---------- */
 const LOG_HEAD = ['email', 'name', 'เลขที่', 'รหัส', 'ไฟล์', 'status', 'time', 'error'];
-// status: pending (sending started; if the run stopped here the card stays theirs), sent, failed, test, not_found
+// status: pending (sending started; if the run stopped here the card stays theirs), sent, failed, test, not_found,
+// cancelled (that card was cancelled in the admin page: the person holds no card now and may get a new one; the
+// cancelled card's number stays taken, so it is never given to anyone again)
 function readLog(file) {
   const byEmail = new Map(), owner = new Map();
   if (!fs.existsSync(file)) return { byEmail, owner };
@@ -124,14 +131,17 @@ function readLog(file) {
   for (const r of t.rows) {
     const email = normEmail(r[ix.email]), status = String(r[ix.status] || '').trim(), noText = unguard(r[ix['เลขที่']]).trim();
     if (!email) continue;
-    const s = byEmail.get(email) || { sent: false, no: null, status: '' };
+    const s = byEmail.get(email) || { sent: false, no: null, code: '', status: '' };
     s.status = status;
     if (status === 'sent') s.sent = true;
-    if (noText) {
+    if (status === 'cancelled') {
+      if (noText) owner.set(Number(noText), email);
+      s.no = null; s.code = ''; s.sent = false;
+    } else if (noText) {
       const no = Number(noText);
       if (s.no !== null && s.no !== no) fail(`ไฟล์บันทึกเสีย: ${email} มีบัตร 2 ใบ (เลขที่ ${s.no} และ ${no}) ตรวจไฟล์ ${file}`);
       if (owner.has(no) && owner.get(no) !== email) fail(`ไฟล์บันทึกเสีย: บัตรเลขที่ ${no} เป็นของ ${owner.get(no)} และ ${email} ตรวจไฟล์ ${file}`);
-      s.no = no; owner.set(no, email);
+      s.no = no; s.code = unguard(r[ix['รหัส']] ?? '').trim(); owner.set(no, email);
     }
     byEmail.set(email, s);
   }
@@ -253,6 +263,7 @@ function parseArgs(argv) {
     else if (k === '--send') a.send = true;
     else if (k === '--yes') a.yes = true;
     else if (k === '--no-link') a.noLink = true;
+    else if (k === '--allow-old-index') a.allowOldIndex = true;
     else if (/token/i.test(k) || /^xox/.test(k)) fail('ห้ามใส่โทเคนในคำสั่ง ใช้ตัวแปร SLACK_BOT_TOKEN เท่านั้น');
     else if (takes[k]) { if (i + 1 >= argv.length) fail(`${k} ต้องมีค่าตามหลัง`); a[takes[k]] = argv[++i]; }
     else fail(`ไม่รู้จัก “${k}”\n\n${USAGE}`);
@@ -280,13 +291,41 @@ async function main() {
 
   const cardsDir = path.resolve(a.cards);
   const logFile = path.resolve(a.log || path.join(cardsDir, 'sent-log.csv'));
-  const cards = readCards(cardsDir), byNo = new Map(cards.map((c) => [c.no, c]));
+  const { cards, exportedAt } = readCards(cardsDir), byNo = new Map(cards.map((c) => [c.no, c]));
   const people = readPeople(path.resolve(a.people));
   const template = a.messageFile ? fs.readFileSync(path.resolve(a.messageFile), 'utf8') : DEFAULT_MESSAGE;
   const log = readLog(logFile);
   const mode = a.send ? 'ส่งจริง' : a.testTo ? 'ทดสอบ' : 'ลองดูแผน (ไม่ส่ง)';
   out(`โหมด: ${mode}`);
   out(`บัตร: ${cards.length} ใบใน index.csv (ยังไม่ใช้ ${cards.filter((c) => !c.used).length}) · รายชื่อ: ${people.length} คน · บันทึก: ${logFile}`);
+  // a cancelled card is only known by being missing from a fresh list: real sends need one made in the last 30 minutes
+  const ageMin = exportedAt ? (Date.now() - exportedAt.getTime()) / 60000 : null;
+  const indexNote = exportedAt ? `index.csv ส่งออกเมื่อ ${thaiTime(exportedAt)} (${Math.max(0, Math.round(ageMin))} นาทีก่อน)` : 'index.csv นี้ไม่มีเวลาส่งออก (ไฟล์รุ่นเก่า)';
+  const fresh = exportedAt && ageMin <= INDEX_MAX_AGE_MIN && ageMin >= -5;
+  if (!fresh) {
+    const why = `${indexNote} อาจยังมีบัตรที่ยกเลิกไปแล้ว ดาวน์โหลด “index.csv ล่าสุด” จากหน้าแอดมิน (ส่วนรหัสโหวตและบัตร) วางทับในโฟลเดอร์บัตรก่อนส่ง`;
+    if ((a.send || a.testTo) && !a.allowOldIndex) fail(`${why}\n(หรือใส่ --allow-old-index ถ้าแน่ใจว่าไม่มีบัตรถูกยกเลิกตั้งแต่ตอนนั้น)`);
+    err(`คำเตือน: ${why}`);
+  } else out(indexNote);
+  // the card the log gives this email is gone from a list that names every valid card (or that number is now another
+  // code): it was cancelled in the admin page. Only a list with ส่งออกเมื่อ is complete enough to tell.
+  const cancelledCard = (email) => {
+    const s = log.byEmail.get(email);
+    if (!exportedAt || !s || s.no === null) return null;
+    const c = byNo.get(s.no);
+    return !c || (s.code && c.code && s.code !== c.code) ? s.no : null;
+  };
+  const CANCELLED_NOTE = 'ยกเลิกแล้ว/ไม่อยู่ในรายการล่าสุด';
+  // writes the "cancelled" line: the person may get a new card, the old number stays taken
+  // in memory first (the plan); the log line is written only when sending really starts (write = true)
+  const released = [];
+  const releaseCard = (p, no, write) => {
+    const s = log.byEmail.get(p.email);
+    const card = { no, code: s.code, file: '' };
+    if (write) appendLog(logFile, p, card, 'cancelled', CANCELLED_NOTE);
+    else released.push({ p, card });
+    s.no = null; s.code = ''; s.sent = false; s.status = 'cancelled';
+  };
 
   const loadPng = (card) => {
     const f = path.join(cardsDir, card.file);
@@ -309,6 +348,8 @@ async function main() {
     const email = normEmail(a.testTo);
     if (!EMAIL_RE.test(email)) fail(`อีเมลทดสอบไม่ถูกต้อง: ${a.testTo}`);
     const person = people.find((p) => p.email === email) || { email, name: '' };
+    const gone = cancelledCard(email);
+    if (gone !== null) { out(`บัตรเลขที่ ${gone} ของ ${email} ${CANCELLED_NOTE} จะได้บัตรใบใหม่`); releaseCard(person, gone, true); }
     // the tester keeps the card they already hold; otherwise the LAST free card, so the in-order plan for everyone
     // else is not disturbed. Either way the log reserves it to this email: nobody else ever gets it.
     let no = reservedCard(email);
@@ -339,6 +380,8 @@ async function main() {
   }
 
   /* ---------- plan: look everyone up, then hand out cards in order ---------- */
+  // a card that was cancelled in the admin page: never sent again; that person gets the next free card instead
+  for (const p of people) { const no = cancelledCard(p.email); if (no !== null) releaseCard(p, no, false); }
   const todo = people.filter((p) => !(log.byEmail.get(p.email) || {}).sent);
   const skipped = people.length - todo.length;
   if (todo.length) out(`ค้นหาใน Slack ${todo.length} คน${PACE_MS >= 500 ? ` (ราว ${Math.ceil(todo.length * PACE_MS / 60000)} นาที)` : ''}…`);
@@ -349,28 +392,35 @@ async function main() {
   }
   const free = freeCards();
   let k = 0;
+  const usedSkip = []; // their card (from the log) was already used to join: not sent again, and no second card
   for (const p of found) {
     const no = reservedCard(p.email);
     if (no !== null) {
       p.card = byNo.get(no);
       p.retry = true;
-      if (!p.card) fail(`${p.email} ถือบัตรเลขที่ ${no} อยู่แล้ว (จากบันทึก) แต่ไม่มีใน index.csv นี้ ใช้โฟลเดอร์ ZIP ที่มีบัตรใบนั้น หรือ ZIP ที่ติ๊ก “รวมบัตรที่ใช้แล้ว” เฉพาะเพื่อหาไฟล์`);
+      if (!p.card) fail(`${p.email} ถือบัตรเลขที่ ${no} อยู่แล้ว (จากบันทึก) แต่ไม่มีใน index.csv นี้ ดาวน์โหลด “index.csv ล่าสุด” จากหน้าแอดมิน วางทับในโฟลเดอร์บัตร แล้วรันใหม่`);
+      if (p.card.used) { usedSkip.push(p); p.card = null; p.skip = true; }
     } else p.card = free[k++];
   }
+  if (usedSkip.length) found.splice(0, found.length, ...found.filter((p) => !p.skip));
   const missing = found.filter((p) => !p.card).length;
+  for (const { p, card } of released) out(`  บัตรเลขที่ ${card.no} ของ ${p.email}: ${CANCELLED_NOTE} ไม่ส่งใบนี้อีก${found.some((f) => f.email === p.email) ? ' จะได้บัตรใบใหม่' : ''}`);
+  for (const p of usedSkip) out(`  ${p.email}: บัตรใบเดิมใช้เข้าโหวตแล้ว ไม่ส่งซ้ำ`);
   if (missing) fail(`บัตรไม่พอ: ต้องใช้บัตรใหม่ ${k} ใบ มีบัตรว่าง ${free.length} ใบ ขาด ${missing} ใบ\nสร้างรหัสเพิ่มในหน้าแอดมิน แล้วดาวน์โหลด ZIP ใหม่ (เลขบัตรเดิมไม่เปลี่ยน) แตกไฟล์ทับโฟลเดอร์เดิม`);
   for (const p of found) loadPng(p.card); // every picture is there and is a PNG before anything is sent
 
   out('');
   out(`แผน: ส่ง ${found.length} คน (ส่งซ้ำใบเดิม ${found.filter((p) => p.retry).length}) · ส่งแล้วข้าม ${skipped} คน · ไม่พบใน Slack ${notFound.length} คน · บัตรว่างเหลือหลังส่ง ${free.length - k} ใบ`);
-  for (const p of found) out(`  ${p.card.file} → ${p.name ? p.name + ' ' : ''}<${p.email}>${p.retry ? ' (ใบเดิม)' : ''}`);
+  for (const p of found) out(`  ${p.card.file} → ${p.name ? p.name + ' ' : ''}<${p.email}>${p.retry ? ' (ใบเดิม)' : released.some((x) => x.p.email === p.email) ? ' (ใบใหม่ แทนใบที่ยกเลิก)' : ''}`);
   if (notFound.length) { out('ไม่พบใน Slack (จะไม่ได้รับบัตรรอบนี้):'); for (const p of notFound) out(`  ${p.email}: ${p.error}`); }
   if (found.length) { out(''); out('ตัวอย่างข้อความ:'); out(messageFor(found[0], found[0].card).replace(/^/gm, '  | ')); }
 
   if (!a.send) {
     const planFile = logFile + '.plan.csv';
     const rows = [['email', 'name', 'action', 'เลขที่', 'รหัส', 'ไฟล์', 'note'],
+      ...released.map(({ p, card }) => [p.email, p.name, 'cancelled', card.no, card.code, '', CANCELLED_NOTE]),
       ...found.map((p) => [p.email, p.name, p.retry ? 'send (same card)' : 'send', p.card.no, p.card.code, p.card.file, '']),
+      ...usedSkip.map((p) => [p.email, p.name, 'skip (card used)', reservedCard(p.email) ?? '', '', '', '']),
       ...notFound.map((p) => [p.email, p.name, 'not_found', '', '', '', p.error]),
       ...people.filter((p) => (log.byEmail.get(p.email) || {}).sent).map((p) => [p.email, p.name, 'already sent', reservedCard(p.email) ?? '', '', '', ''])];
     fs.writeFileSync(planFile, '﻿' + rows.map(csvLine).join(''), { mode: 0o600 });
@@ -380,11 +430,13 @@ async function main() {
     return 0;
   }
 
-  if (!found.length && !notFound.length) { out('ไม่มีใครต้องส่งแล้ว'); return 0; }
+  if (!found.length && !notFound.length && !released.length) { out('ไม่มีใครต้องส่งแล้ว'); return 0; }
   if (found.length && !a.yes) {
-    const ans = await ask(`\nพิมพ์ ${found.length} แล้วกด Enter เพื่อส่งบัตรให้ ${found.length} คน (อย่างอื่น = ยกเลิก): `);
+    out(`\nส่งตามรายการใน ${indexNote} บัตรที่ไม่อยู่ในรายการนี้ (ยกเลิกแล้ว) จะไม่ถูกส่ง`);
+    const ans = await ask(`พิมพ์ ${found.length} แล้วกด Enter เพื่อส่งบัตรให้ ${found.length} คน (อย่างอื่น = ยกเลิก): `);
     if (ans.trim() !== String(found.length)) { out('ยกเลิก ไม่ได้ส่งอะไร'); return 2; }
   }
+  for (const { p, card } of released) appendLog(logFile, p, card, 'cancelled', CANCELLED_NOTE);
 
   let sent = 0, failed = 0;
   for (const p of notFound) appendLog(logFile, p, null, 'not_found', p.error);

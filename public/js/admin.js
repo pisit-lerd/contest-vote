@@ -82,7 +82,7 @@ async function boot() {
 }
 
 function startStream() {
-  A.stopStream = liveStream('/api/admin/stream', (d) => { A.st = d; scheduleRender(); }, (ok) => {
+  A.stopStream = liveStream('/api/admin/stream', (d) => { A.st = d; scheduleRender(); if (A.cardsLive) A.cardsLive(); }, (ok) => {
     if (ok !== A.online) {
       A.online = ok; const el = $('#conn'); if (el) el.innerHTML = connHtml();
       // stream dropped: if it was because the session expired, go back to the login form
@@ -908,7 +908,10 @@ function codesBody(st) {
       <p class="hint">แนะนำให้สร้างเผื่อจำนวนคนสัก 10% · รหัสแต่ละใบโหวตได้ตามจำนวนที่แต่ละหัวข้อกำหนด${st.mail.total ? ' · รหัสที่ส่งทางอีเมลไม่นับรวมที่นี่และไม่ถูกพิมพ์เป็นบัตร' : ''} · ลบรหัสทั้งหมดได้ที่โซนอันตรายด้านล่าง</p>
       <div class="row">
         ${st.codes.total ? `<a class="btn" href="/print" target="_blank" rel="noopener">${icon('printer')}พิมพ์บัตรรหัส</a>` : `<button class="btn" disabled aria-describedby="card-zip-hint">${icon('printer')}พิมพ์บัตรรหัส</button>`}
+        ${st.codes.total || st.desk?.codes ? `<button type="button" class="btn" data-act="card-list">${icon('users')}ดูรายการบัตร…</button>
+        <button type="button" class="btn" data-act="revoke-card" aria-describedby="revoke-hint">${icon('x')}ยกเลิกบัตรใบเดียว…</button>` : ''}
       </div>
+      ${st.codes.total || st.desk?.codes ? '<p class="hint" id="revoke-hint">บัตรส่งผิดคน หาย หรือถูกขโมย: ยกเลิกเฉพาะใบนั้นได้ทุกเวลา (บัตรพิมพ์ รูปบัตร หรือบัตรจากจุดลงทะเบียน) แล้วให้คนนั้นรับบัตรใหม่ที่จุดลงทะเบียน</p>' : ''}
       ${CardZip.html(st)}`;
 }
 
@@ -1579,6 +1582,8 @@ async function onAct(e) {
       if (ok) act(b, 'danger', () => api('DELETE', '/api/admin/codes'), 'ลบรหัสแล้ว');
       break;
     }
+    case 'revoke-card': revokeCardDialog(); break;
+    case 'card-list': cardListDialog(); break;
     case 'purge-unlisted': {
       const n = A.st.roster.unlistedWithVotes;
       const ok = await confirmDialog({ title: `ลบโหวตของ ${n} คนที่ไม่อยู่ในรายชื่อ?`, body: 'คะแนนที่คนกลุ่มนี้โหวตไว้ทุกหัวข้อจะหายไป ย้อนกลับไม่ได้', confirmLabel: 'ลบโหวตกลุ่มนี้', cancelLabel: 'เก็บไว้' });
@@ -1804,6 +1809,160 @@ function topicDialog(t) {
     await api('PUT', `/api/admin/topics/${t.id}`, { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark });
     toast('บันทึกหัวข้อแล้ว');
   });
+}
+
+/* "ยกเลิกบัตรใบเดียว": type the code on the card, see which card it is and who joined with it, then cancel only that one.
+   The server ends that card's sessions and removes its votes (DELETE /api/admin/codes/:code). */
+const RC_KIND = { card: 'บัตรเลขที่', desk: 'บัตรจากจุดลงทะเบียน ใบที่' };
+const rcNorm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** prefill: a code to look up at once (from the card list); after: called when the dialog closes, done = cancelled */
+function revokeCardDialog(prefill = '', after = null) {
+  let shown = null; // { key: the typed code, normalised; card } once the lookup for what is in the field came back
+  let seq = 0, done = false;
+  formDialog('ยกเลิกบัตรใบเดียว', `
+    <p class="small muted">ใช้เมื่อส่งบัตรผิดคน หรือแขกแจ้งว่าบัตรหายหรือถูกขโมย บัตรใบนี้จะใช้ไม่ได้ทันที บัตรใบอื่นไม่เปลี่ยน</p>
+    <div class="field"><label for="rc-code">รหัสบนบัตร (8 ตัว)</label>
+      <div class="rc-row"><input id="rc-code" name="code" class="input rc-input" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="12" placeholder="ABCD-EFGH" aria-describedby="rc-hint">
+        <button type="button" class="btn" data-rc-find>ค้นหาบัตร</button></div>
+      <p class="hint" id="rc-hint">ดูจากบัตร คอลัมน์ “รหัส” ใน index.csv หรือบันทึกการส่งใน Slack · พิมพ์มีหรือไม่มีขีดก็ได้ · รหัสที่ส่งทางอีเมลยกเลิกที่ส่วน “ส่งรหัสทางอีเมล”</p></div>
+    <div class="rc-found" id="rc-found" role="status"></div>`,
+  'ยกเลิกบัตรใบนี้', async (f) => {
+    const key = rcNorm(new FormData(f).get('code'));
+    if (!shown || shown.key !== key) throw new Error('กด “ค้นหาบัตร” ก่อน แล้วตรวจว่าเป็นบัตรใบที่ต้องการ');
+    const r = await api('DELETE', `/api/admin/codes/${encodeURIComponent(key)}`);
+    A.st = r; done = true;
+    toast(`ยกเลิกบัตร ${r.revoked.code} แล้ว · คนที่ใช้บัตรนี้ต้องรับบัตรใหม่ที่จุดลงทะเบียน`);
+  }, (dlg) => {
+    const input = dlg.querySelector('#rc-code'), box = dlg.querySelector('#rc-found'), go = dlg.querySelector('.btn-primary');
+    go.classList.add('btn-danger-solid');
+    go.disabled = true;
+    const show = (html) => { box.innerHTML = html; };
+    const find = async () => {
+      const key = rcNorm(input.value), my = ++seq;
+      shown = null; go.disabled = true; dlgSay(dlg, '');
+      if (key.length < 6) { show(''); dlgSay(dlg, 'พิมพ์รหัสบนบัตรให้ครบ 8 ตัว', true); input.focus(); return; }
+      show('<p class="small muted">กำลังค้นหา…</p>');
+      try {
+        const c = await api('GET', `/api/admin/codes/${encodeURIComponent(key)}`);
+        if (my !== seq || rcNorm(input.value) !== key) return; // the field changed meanwhile
+        shown = { key, card: c };
+        const who = !c.used ? 'ยังไม่มีใครใช้บัตรนี้เข้าโหวต'
+          : c.name ? `มีคนใช้เข้าโหวตแล้ว · ชื่อที่ให้ไว้: <b>${esc(c.name)}</b>${c.dept ? ` (${esc(c.dept)})` : ''}`
+            : 'มีคนใช้เข้าโหวตแล้ว · ยังไม่ได้กรอกชื่อ';
+        show(`<div class="rc-card">
+            <p class="rc-k">${c.no ? `${RC_KIND[c.kind]} ${nf(c.no)}` : c.kind === 'desk' ? 'บัตรจากจุดลงทะเบียน' : 'บัตรพิมพ์หรือรูปบัตร'}</p>
+            <p class="rc-code">${esc(c.code)}</p>
+            <p class="small">${who}</p>
+            ${c.sentTo ? `<p class="small">ส่งใน Slack ให้: <b>${esc(c.sentTo.name || '')}</b> ${esc(c.sentTo.email)}</p>` : ''}
+          </div>
+          <ul class="rc-lose small">
+            <li>รหัสและ QR บนบัตรใบนี้ใช้ไม่ได้ทันที</li>
+            ${c.used ? '<li>คนที่เข้าด้วยบัตรนี้ออกจากระบบทุกเครื่อง ชื่อและแผนกที่กรอกไว้ถูกลบ</li><li>ถ้าบัตรนี้โหวตไปแล้ว คะแนนของบัตรนี้ถูกลบออกจากทุกหัวข้อ (รวมหัวข้อที่ปิดโหวตแล้ว) ได้บัตรใหม่แล้วโหวตใหม่ได้</li>' : ''}
+            <li>บัตรใบอื่นใช้ได้ตามเดิม เลขที่บัตรใบอื่นในไฟล์ ZIP ไม่เปลี่ยน</li>
+            <li>ย้อนกลับไม่ได้ · คนที่ถือบัตรนี้ต้องรับบัตรใหม่ที่จุดลงทะเบียน</li>
+          </ul>`);
+        go.disabled = false;
+      } catch (er) {
+        if (my !== seq) return;
+        show('');
+        dlgFail(dlg, er, 'ค้นหาไม่สำเร็จ ลองอีกครั้ง');
+      }
+    };
+    dlg.querySelector('[data-rc-find]').addEventListener('click', find);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+    input.addEventListener('input', () => {
+      // a different code: the card shown no longer applies; 8 characters typed or pasted looks it up by itself
+      if (shown && shown.key === rcNorm(input.value)) return;
+      seq++; shown = null; go.disabled = true; show('');
+      if (rcNorm(input.value).length === 8) find();
+    });
+    if (after) dlg.addEventListener('close', () => after(done)); // after formDialog's own close handling
+    if (prefill) { input.value = prefill; find(); }
+  }, { cls: ['dlg-revoke'] });
+}
+
+/* "ดูรายการบัตร": every printed and desk card, one row each (GET /api/admin/cards, admin only): number as in the ZIP,
+   code, kind, joined or not and when, the name and department the guest typed, and "ยกเลิก…" per row.
+   Search and filter run in the browser; only the rows are redrawn (search box, filter, scroll and focus stay), also
+   when the live admin state says a card was used or cancelled. */
+const CL_FILTERS = [['all', 'ทั้งหมด', () => true], ['used', 'ใช้แล้ว', (c) => c.used], ['unused', 'ยังไม่ใช้', (c) => !c.used]];
+const CL_MAX = 1000; // rows drawn at once; search to see others
+function cardListDialog() {
+  const S = { cards: null, f: 'all', q: '', sig: '', timer: 0, error: '' };
+  const sigOf = (st) => JSON.stringify([st.codes, st.desk, st.participants]); // changes when a card is used, cancelled or named
+  formDialog('รายการบัตร', `
+    <p class="hint">บัตรพิมพ์ รูปบัตร และบัตรจากจุดลงทะเบียน · เลขที่ตรงกับไฟล์ card-NNN ใน ZIP · ${A.st.codes.sentTo ? 'คอลัมน์ “ส่งให้” มาจาก sent-log.csv ที่นำเข้าล่าสุด นำเข้าใหม่หลังส่งรอบใหม่' : 'คอลัมน์ “ส่งให้” ว่างจนกว่าจะนำเข้า sent-log.csv ของเครื่องมือส่งบัตรใน Slack (ปุ่มในส่วนรหัสโหวตและบัตร)'}</p>
+    <div class="cl-tools">
+      <div class="field"><label for="cl-q" class="sr">ค้นหารหัส เลขที่ หรือชื่อ</label>
+        <input id="cl-q" class="input" type="search" placeholder="ค้นหารหัส เลขที่ หรือชื่อ" autocomplete="off" spellcheck="false"></div>
+      <div class="seg" role="group" aria-label="กรองบัตร">${CL_FILTERS.map(([k, label]) => `<button type="button" class="btn btn-sm" data-clf="${k}" aria-pressed="${k === 'all'}">${label} <span data-cln="${k}"></span></button>`).join('')}</div>
+    </div>
+    <p class="small muted cl-count" id="cl-count" role="status" aria-live="polite">กำลังโหลด…</p>
+    <div class="cl-wrap" tabindex="-1">
+      <table class="cl-table">
+        <thead><tr><th scope="col">เลขที่</th><th scope="col">รหัส</th><th scope="col">ประเภท</th><th scope="col">สถานะ</th><th scope="col">ส่งให้ (Slack)</th><th scope="col">ผู้ใช้บัตร</th><th scope="col"><span class="sr">ยกเลิก</span></th></tr></thead>
+        <tbody id="cl-body"></tbody>
+      </table>
+    </div>`, '', null, (dlg) => {
+    const q = dlg.querySelector('#cl-q'), body = dlg.querySelector('#cl-body'), count = dlg.querySelector('#cl-count');
+    const key = (s) => String(s || '').toLowerCase().replace(/[\s-]/g, '');
+    const match = (c, t) => {
+      if (!t) return true;
+      if (/^\d+$/.test(t) && c.no === Number(t)) return true;
+      const lt = t.toLowerCase(), has = (v) => !!v && v.toLowerCase().includes(lt);
+      return key(c.code).includes(key(t)) || has(c.name) || has(c.dept) || has(c.sentTo?.name) || has(c.sentTo?.email);
+    };
+    const row = (c) => `<tr>
+        <td class="cl-no">${c.no ? (c.kind === 'card' ? `<span class="sr">บัตรเลขที่ </span>${nf(c.no)}` : `<span class="sr">โต๊ะลงทะเบียน ใบที่ </span>${nf(c.no)}`) : '–'}</td>
+        <td class="cl-code">${esc(c.code)}</td>
+        <td class="cl-kind"><span class="badge ${c.kind === 'desk' ? 'badge-draft' : 'badge-closed'}">${c.kind === 'desk' ? 'โต๊ะลงทะเบียน' : 'พิมพ์'}</span></td>
+        <td class="cl-st">${c.used ? `<span class="badge badge-open">${icon('check')}เข้าร่วมแล้ว</span><span class="small muted">${c.joinedAt ? fmtTime(c.joinedAt) : ''}</span>` : '<span class="small muted">ยังไม่ใช้</span>'}</td>
+        <td class="cl-to">${c.sentTo ? `${c.sentTo.name ? `<b>${esc(c.sentTo.name)}</b>` : ''}<span class="small muted">${esc(c.sentTo.email)}${c.sentTo.status === 'sent' ? '' : c.sentTo.status === 'test' ? ' · ทดสอบ' : ' · กำลังส่ง'}</span>` : ''}</td>
+        <td class="cl-who">${c.name ? `<b>${esc(c.name)}</b>${c.dept ? `<span class="small muted">${esc(c.dept)}</span>` : ''}` : c.used ? '<span class="small muted">ยังไม่กรอกชื่อ</span>' : ''}</td>
+        <td class="cl-act"><button type="button" class="btn btn-danger btn-sm" data-clrev="${esc(c.code)}" aria-label="ยกเลิกบัตร ${esc(c.code)}">ยกเลิก…</button></td>
+      </tr>`;
+    const draw = () => {
+      if (!S.cards) { count.textContent = S.error || 'กำลังโหลด…'; return; }
+      const all = S.cards, fn = CL_FILTERS.find(([k]) => k === S.f)[2];
+      for (const [k, , f] of CL_FILTERS) dlg.querySelector(`[data-cln="${k}"]`).textContent = nf(all.filter(f).length);
+      const list = all.filter((c) => fn(c) && match(c, S.q.trim()));
+      // keep keyboard focus on the same card's button when the rows are redrawn
+      const ae = document.activeElement, focusCode = ae && body.contains(ae) ? ae.dataset.clrev : null;
+      body.innerHTML = list.slice(0, CL_MAX).map(row).join('') || `<tr><td colspan="7" class="muted small">${S.q ? 'ไม่พบบัตรที่ค้นหา' : 'ไม่มีบัตรในกลุ่มนี้'}</td></tr>`;
+      if (focusCode) (body.querySelector(`[data-clrev="${CSS.escape(focusCode)}"]`) || q).focus({ preventScroll: true });
+      count.textContent = `แสดง ${nf(Math.min(list.length, CL_MAX))} จาก ${nf(all.length)} ใบ${list.length > CL_MAX ? ' · พิมพ์ค้นหาเพื่อดูใบอื่น' : ''}`;
+    };
+    const load = async () => {
+      try { const d = await api('GET', '/api/admin/cards'); S.cards = d.cards; S.error = ''; }
+      catch (er) { if (er.status === 401) { dlg.close(); renderLogin('หมดเวลาเข้าสู่ระบบ กรุณาเข้าใหม่'); return; } S.error = `โหลดรายการไม่ได้: ${er.message}`; }
+      if (dlg.isConnected) draw();
+    };
+    // live: reload when the admin state shows a card used, cancelled or named (at most twice a second)
+    S.sig = sigOf(A.st);
+    A.cardsLive = () => {
+      const sig = sigOf(A.st);
+      if (sig === S.sig) return;
+      S.sig = sig; clearTimeout(S.timer); S.timer = setTimeout(load, 500);
+    };
+    dlg.addEventListener('close', () => { A.cardsLive = null; clearTimeout(S.timer); });
+    q.addEventListener('input', () => { S.q = q.value; draw(); });
+    dlg.querySelectorAll('[data-clf]').forEach((b) => b.addEventListener('click', () => {
+      S.f = b.dataset.clf;
+      dlg.querySelectorAll('[data-clf]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      draw();
+    }));
+    body.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-clrev]');
+      if (!b) return;
+      const code = b.dataset.clrev;
+      revokeCardDialog(code, (done) => {
+        if (!dlg.isConnected) return;
+        if (done) { S.cards = S.cards.filter((c) => c.code !== code); S.sig = sigOf(A.st); draw(); load(); }
+        (body.querySelector(`[data-clrev="${CSS.escape(code)}"]`) || q).focus({ preventScroll: true });
+      });
+    });
+    load();
+  }, { cls: ['dlg-cards'], cancelLabel: 'ปิด' });
 }
 
 function nextNumber(t) {

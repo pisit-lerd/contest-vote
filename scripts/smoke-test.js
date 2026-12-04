@@ -1392,6 +1392,7 @@ async function main() {
   adminQa4Checks();
   screenQa4Checks();
   adminWideChecks();
+  await revokeCardChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -2467,10 +2468,10 @@ async function cardZipChecks() {
   assert.equal(new Set(all.map((c) => c.file)).size, 1200, 'file names are unique');
   // index.csv: BOM, header, CRLF, neutralised cells
   const csv = Z.indexCsv(Z.plan([{ code: 'ABCDEFGH', used: false }, { code: '=HYPERLINK("x")', used: true }, { code: '+1', used: false }, { code: '@a,b', used: false }], { includeUsed: true }));
-  assert.ok(csv.startsWith('\uFEFFเลขที่,รหัส,ไฟล์,ใช้แล้ว,ลิงก์\r\n'), 'csv: BOM and Thai header');
-  assert.ok(csv.includes('\r\n1,ABCD-EFGH,card-001.png,ยังไม่ใช้,\r\n'), 'csv: code shown as on the card');
-  const withLink = Z.indexCsv(Z.plan([{ code: 'ABCDEFGH', used: false, link: 'https://x.test/vote?c=ABCDEFGH&s=abc' }]));
-  assert.ok(withLink.includes(',ยังไม่ใช้,https://x.test/vote?c=ABCDEFGH&s=abc\r\n'), 'csv: the card link is the last column');
+  assert.ok(csv.startsWith('\uFEFFเลขที่,รหัส,ไฟล์,ใช้แล้ว,ลิงก์,ส่งออกเมื่อ\r\n'), 'csv: BOM and Thai header');
+  assert.ok(csv.includes('\r\n1,ABCD-EFGH,card-001.png,ยังไม่ใช้,,\r\n'), 'csv: code shown as on the card');
+  const withLink = Z.indexCsv(Z.plan([{ code: 'ABCDEFGH', used: false, link: 'https://x.test/vote?c=ABCDEFGH&s=abc' }]), '2026-12-24T11:00:00.000Z');
+  assert.ok(withLink.includes(',ยังไม่ใช้,https://x.test/vote?c=ABCDEFGH&s=abc,2026-12-24T11:00:00.000Z\r\n'), 'csv: the card link, then the export time');
   assert.ok(csv.includes(`"'=HYPERLINK(""x"")",card-002.png,ใช้แล้ว`), 'csv: formula neutralised and quoted');
   assert.ok(csv.includes(`\r\n3,'+1,`) && csv.includes(`"'@a,b"`), 'csv: + and @ neutralised');
   // the server: the list is printed cards only (never emailed or desk codes), admin only, with each card's QR
@@ -2549,14 +2550,20 @@ async function slackCardsChecks() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cv-slack-'));
   const cards = path.join(dir, 'cards'); fs.mkdirSync(cards);
   const pngs = {};
-  const lines = ['เลขที่,รหัส,ไฟล์,ใช้แล้ว,ลิงก์'];
-  for (let i = 1; i <= 5; i++) {
-    const file = `card-00${i}.png`;
-    pngs[file] = Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), crypto.randomBytes(64)]);
-    fs.writeFileSync(path.join(cards, file), pngs[file]);
-    lines.push(`${i},CARD-000${i},${file},${i === 1 ? 'ใช้แล้ว' : 'ยังไม่ใช้'},https://party.test/vote?c=CARD000${i}&s=sig${i}`);
-  }
-  fs.writeFileSync(path.join(cards, 'index.csv'), '\uFEFF' + lines.join('\r\n') + '\r\n');
+  // index.csv as the admin page writes it: every valid card, with the server's export time (ส่งออกเมื่อ)
+  const writeIndex = (nos, at = new Date().toISOString(), { stamp = true } = {}) => {
+    const lines = [`เลขที่,รหัส,ไฟล์,ใช้แล้ว,ลิงก์${stamp ? ',ส่งออกเมื่อ' : ''}`];
+    for (const i of nos) {
+      const file = `card-00${i}.png`;
+      if (!pngs[file]) {
+        pngs[file] = Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), crypto.randomBytes(64)]);
+        fs.writeFileSync(path.join(cards, file), pngs[file]);
+      }
+      lines.push(`${i},CARD-000${i},${file},${i === 1 ? 'ใช้แล้ว' : 'ยังไม่ใช้'},https://party.test/vote?c=CARD000${i}&s=sig${i}${stamp ? ',' + at : ''}`);
+    }
+    fs.writeFileSync(path.join(cards, 'index.csv'), '\uFEFF' + lines.join('\r\n') + '\r\n');
+  };
+  writeIndex([1, 2, 3, 4, 5]);
   const people = (rows) => { const f = path.join(dir, `people-${crypto.randomBytes(3).toString('hex')}.csv`); fs.writeFileSync(f, '\uFEFFemail,name\r\n' + rows.map((r) => r.join(',')).join('\r\n') + '\r\n'); return f; };
   const allOut = [];
   const run = (args, { input, token = TOKEN } = {}) => new Promise((resolve) => {
@@ -2640,6 +2647,42 @@ async function slackCardsChecks() {
   assert.equal(r.code, 0, r.err);
   const last = S.posts[S.posts.length - 1].comment;
   assert.ok(!last.includes('http') && !last.includes('{') && last.startsWith('นี่คือบัตรโหวต'), 'slack: no link, no empty name line');
+
+  // a cancelled card is never sent: real sends need a fresh index.csv (the cancelled card is missing from it)
+  const posts0 = S.posts.length, log3 = path.join(dir, 'log3.csv');
+  writeIndex([1, 2, 3, 4, 5], undefined, { stamp: false }); // an older export without a time
+  r = await run(['--cards', cards, '--people', people([['p2@corp.test', 'P2']]), '--log', log3, '--send', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /index\.csv ล่าสุด/); assert.match(r.err, /--allow-old-index/);
+  r = await run(['--cards', cards, '--people', people([['p2@corp.test', 'P2']]), '--log', log3, '--test-to', 'tester@corp.test']);
+  assert.equal(r.code, 1, 'test-to also needs a fresh list');
+  writeIndex([1, 2, 3, 4, 5], new Date(Date.now() - 2 * 3600e3).toISOString()); // two hours old
+  r = await run(['--cards', cards, '--people', people([['p2@corp.test', 'P2']]), '--log', log3, '--send', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /เก่า|นาทีก่อน/); assert.equal(S.posts.length, posts0, 'slack: an old list sends nothing');
+  r = await run(['--cards', cards, '--people', people([['p2@corp.test', 'P2']]), '--log', log3]);
+  assert.equal(r.code, 0, 'dry run with an old list only warns'); assert.match(r.err, /คำเตือน/);
+  // card 2 (sent to a@) is cancelled in the admin page; card 6 is new. A fresh list lacks card 2: a gets card 6,
+  // card 2 is logged as cancelled and never sent again
+  writeIndex([1, 3, 4, 5, 6]);
+  r = await run(['--cards', cards, '--people', main3]);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /บัตรเลขที่ 2 ของ a@corp\.test: ยกเลิกแล้ว\/ไม่อยู่ในรายการล่าสุด/);
+  assert.match(r.out, /card-006\.png → คุณเอ <a@corp\.test> \(ใบใหม่ แทนใบที่ยกเลิก\)/);
+  assert.ok(!readLog().some((l) => l[5] === 'cancelled'), 'slack: the dry run writes no log line');
+  r = await run(['--cards', cards, '--people', main3, '--send'], { input: '1\n' });
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /บัตรที่ไม่อยู่ในรายการนี้ \(ยกเลิกแล้ว\) จะไม่ถูกส่ง/);
+  assert.equal(S.posts.length, posts0 + 1); assert.deepEqual([S.posts[posts0].channel, S.posts[posts0].filename], ['DUA', 'card-006.png']);
+  assert.ok(S.posts[posts0].bytes.equals(pngs['card-006.png']));
+  rows = readLog();
+  assert.ok(rows.some((l) => l[0] === 'a@corp.test' && l[2] === '2' && l[5] === 'cancelled'), 'slack: the cancelled card is logged');
+  assert.deepEqual(rows[rows.length - 1].slice(0, 6), ['a@corp.test', 'คุณเอ', '6', 'CARD-0006', 'card-006.png', 'sent']);
+  r = await run(['--cards', cards, '--people', main3, '--send', '--yes']);
+  assert.equal(S.posts.length, posts0 + 1, 'slack: nothing more to send'); assert.match(r.out, /ส่งแล้วข้าม 3 คน/);
+  assert.ok(!S.posts.slice(posts0).some((p) => p.filename === 'card-002.png'), 'slack: the cancelled card is never sent again');
+  // the admin page reads this log: a@ holds card 6 now (card 2 is gone), the tester holds card 5
+  const Zc = require(path.join(__dirname, '..', 'public', 'js', 'cardzip.js'));
+  const parsed = Zc.parseSentLog(fs.readFileSync(log, 'utf8'));
+  assert.deepEqual(parsed.rows.map((x) => [x.email, x.no, x.code, x.status]).sort(),
+    [['a@corp.test', 6, 'CARD-0006', 'sent'], ['b@corp.test', 3, 'CARD-0003', 'sent'], ['c@corp.test', 4, 'CARD-0004', 'sent'], ['tester@corp.test', 5, 'CARD-0005', 'test']]);
+  assert.ok(Zc.parseSentLog('a,b\r\n1,2\r\n').error, 'not a sent-log.csv');
   assert.ok(S.posts.every((p) => p.channel.startsWith('D')), 'slack: only ever sent to DMs');
   // the token never appears in anything the tool printed or wrote
   const written = fs.readdirSync(dir, { recursive: false }).concat(fs.readdirSync(cards).map((f) => path.join('cards', f)))
@@ -2863,4 +2906,197 @@ function adminWideChecks() {
     'admin: opening a topic in the wide layout closes the other');
   assert.match(js, /WIDE\.addEventListener\('change', \(\) => \{ if \(A\.st && \$\('#main'\)\) scheduleRender\(\); \}\);/, 'admin: crossing the breakpoint re-renders');
   console.log('admin wide layout: one opened topic, sticky offsets, breakpoints');
+}
+
+/* "ยกเลิกบัตรใบนี้" (DELETE /api/admin/codes/:code): one printed or desk card cancelled from the admin page, at any
+   time. Its QR link and typed code stop working, whoever joined with it is signed out (every session) and removed
+   with their profile and votes, other cards keep their codes and ZIP numbers, the desk count stays, emailed codes are
+   pointed to the email list, and the per-voter session cap still holds afterwards (sessionIdx rebuilt). */
+async function revokeCardChecks() {
+  const Z = require(path.join(__dirname, '..', 'public', 'js', 'cardzip.js'));
+  const readDb = async () => { await new Promise((r) => setTimeout(r, 400)); return JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')); };
+  const fmt = (c) => (c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c); // as the server shows codes
+  const before = ok(await req('GET', '/api/admin/state'));
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code' }));
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'ยกเลิกบัตร', maxVotes: 1 }));
+  const A = ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'เอยกเลิก' }));
+  const B = ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '2', name: 'บียกเลิก' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+  ok(await req('POST', '/api/admin/codes', { count: 5 }));
+  const list0 = ok(await req('GET', '/api/admin/codes'));
+  const [cA, cB, cC, cD, cE] = list0.codes.slice(-5);
+  assert.deepEqual([cA, cB, cC, cD, cE].map((c) => c.no), [1, 2, 3, 4, 5].map((i) => list0.lastNo - 5 + i), 'new cards get the next numbers');
+  const sig = (c) => new URL(c.link).searchParams.get('s');
+  const results = async () => ok(await req('GET', '/api/admin/state')).topics.find((x) => x.id === T.id).results.map((x) => [x.name, x.votes]);
+  // A joins with the QR and votes; B joins by typing on two phones and votes; C is never used
+  const HA = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: cA.code, sig: sig(cA) })).token };
+  ok(await req('POST', '/api/vote', { topicId: T.id, picks: [A.id] }, HA));
+  const HB = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: cB.code })).token };
+  const HB2 = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: cB.code })).token };
+  ok(await req('POST', '/api/vote', { topicId: T.id, picks: [B.id] }, HB));
+  const HC = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: cC.code, sig: sig(cC) })).token };
+  ok(await req('POST', '/api/vote', { topicId: T.id, picks: [B.id] }, HC));
+  assert.deepEqual(await results(), [['บียกเลิก', 2], ['เอยกเลิก', 1]]);
+
+  // lookup before confirming: any case, with or without the dash; the joined name, nothing about votes
+  const seen = ok(await req('GET', `/api/admin/codes/${fmt(cA.code).toLowerCase()}`));
+  assert.deepEqual(seen, { code: fmt(cA.code), kind: 'card', no: cA.no, used: true, name: 'แขกทดสอบ', dept: seen.dept, sentTo: null }, 'lookup: card, number, used, name');
+  assert.ok(!/pick|vote|ballot|contestant/i.test(JSON.stringify(seen)), 'lookup says nothing about votes');
+  assert.deepEqual(ok(await req('GET', `/api/admin/codes/${cE.code}`)), { code: fmt(cE.code), kind: 'card', no: cE.no, used: false, name: '', dept: '', sentTo: null }, 'lookup: unused card');
+
+  // guards: admin only, same-site only, unknown 404, emailed codes refused with a pointer to the email list
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await req('GET', `/api/admin/codes/${cA.code}`)).status, 401, 'lookup: admin only');
+  assert.equal((await req('DELETE', `/api/admin/codes/${cA.code}`)).status, 401, 'revoke: admin only');
+  cookie = adminCookie;
+  assert.equal((await req('DELETE', `/api/admin/codes/${cA.code}`, undefined, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'revoke: other sites refused');
+  assert.equal((await req('DELETE', `/api/admin/codes/${cA.code}`, undefined, { 'Sec-Fetch-Site': 'same-site' })).status, 403, 'revoke: sibling sites refused');
+  ok(await req('GET', '/api/me', undefined, HA)); // the refused requests changed nothing
+  for (const bad of ['ZZZZ-9999', 'nope', 'a%2Fb']) {
+    const r = await req('DELETE', `/api/admin/codes/${bad}`);
+    assert.equal(r.status, 404, `unknown code ${bad}`); assert.match(r.data.error, /ไม่พบบัตรรหัสนี้/);
+    assert.equal((await req('GET', `/api/admin/codes/${bad}`)).status, 404);
+  }
+  ok(await req('POST', '/api/admin/mail/recipients', { text: 'revoke-card@example.com' }));
+  const rcpt = ok(await req('GET', '/api/admin/mail')).recipients.find((x) => x.email === 'revoke-card@example.com');
+  const mr = await req('DELETE', `/api/admin/codes/${rcpt.code}`);
+  assert.equal(mr.status, 409, 'emailed code refused'); assert.match(mr.data.error, /ส่งรหัสทางอีเมล/, 'points to the email list');
+  assert.equal((await req('GET', `/api/admin/codes/${rcpt.code}`)).status, 409);
+  ok(await req('DELETE', `/api/admin/mail/recipients/${rcpt.id}`));
+
+  // cancel A (typed lower case with the dash) after voting started
+  const deskBefore = ok(await req('GET', '/api/admin/state')).desk;
+  const r = ok(await req('DELETE', `/api/admin/codes/${fmt(cA.code).toLowerCase()}`));
+  assert.deepEqual(r.revoked, { code: fmt(cA.code), kind: 'card', no: cA.no });
+  assert.equal(r.codes.total, before.codes.total + 4, 'one card fewer');
+  assert.deepEqual(r.desk, deskBefore, 'printed card: desk count unchanged');
+  assert.equal((await req('GET', '/api/me', undefined, HA)).status, 401, 'the session ends at once');
+  assert.equal((await req('POST', '/api/vote', { topicId: T.id, picks: [B.id] }, HA)).status, 401, 'no vote with the old session');
+  assert.equal((await req('POST', '/api/join', { code: cA.code, sig: sig(cA) })).status, 404, 'old QR link refused');
+  assert.equal((await req('POST', '/api/join', { code: fmt(cA.code) })).status, 404, 'typed code refused');
+  assert.equal((await req('DELETE', `/api/admin/codes/${cA.code}`)).status, 404, 'cancelled twice: not found');
+  assert.deepEqual(await results(), [['บียกเลิก', 2], ['เอยกเลิก', 0]], 'its vote is taken out');
+  // B, on two phones, without the dash: both sessions end
+  ok(await req('DELETE', `/api/admin/codes/${cB.code}`));
+  for (const h of [HB, HB2]) assert.equal((await req('GET', '/api/me', undefined, h)).status, 401, 'every phone of that card signed out');
+  assert.deepEqual(await results(), [['บียกเลิก', 1], ['เอยกเลิก', 0]]);
+  // the others are untouched
+  assert.deepEqual(ok(await req('GET', '/api/me', undefined, HC)).picks[T.id], [B.id], 'another card keeps its session and vote');
+  let db = await readDb();
+  assert.ok(!db.codes[cA.code] && !db.codes[cB.code] && db.codes[cC.code] && db.codes[cD.code], 'only the cancelled codes are gone');
+  assert.ok(!Object.values(db.voters).some((v) => v.key === cA.code || v.key === cB.code), 'their voters are gone (with name and department)');
+  assert.ok(Object.values(db.sessions).every((vid) => db.voters[vid]), 'no session points to a removed voter');
+  assert.ok(Object.values(db.ballots).every((b) => Object.keys(b).every((vid) => db.voters[vid])), 'no ballot of a removed voter');
+
+  // the card list (admin only): every printed and desk card, numbers as in the ZIP, joined name; never public
+  let profileDept = 'IT';
+  if ((await req('PUT', '/api/me/profile', { name: 'ชื่อลับในรายการบัตร', dept: profileDept }, HC)).status === 400) {
+    profileDept = ok(await req('GET', '/api/state')).entries.departments[0];
+    ok(await req('PUT', '/api/me/profile', { name: 'ชื่อลับในรายการบัตร', dept: profileDept }, HC));
+  }
+  cookie = '';
+  assert.equal((await req('GET', '/api/admin/cards')).status, 401, 'card list: admin only');
+  assert.equal((await req('PUT', '/api/admin/cards/sent-to', { rows: [] })).status, 401, 'sent-to import: admin only');
+  cookie = adminCookie;
+  let stNow = ok(await req('GET', '/api/admin/state'));
+  let cl = ok(await req('GET', '/api/admin/cards'));
+  const printed = cl.cards.filter((c) => c.kind === 'card');
+  assert.equal(printed.length, stNow.codes.total, 'card list: printed count');
+  assert.equal(printed.filter((c) => c.used).length, stNow.codes.used, 'card list: used count');
+  assert.equal(cl.cards.filter((c) => c.kind === 'desk').length, stNow.desk.codes, 'card list: desk count');
+  const zipNo = new Map(Z.plan(ok(await req('GET', '/api/admin/codes')).codes, { includeUsed: true }).map((c) => [fmt(c.code), c.no]));
+  assert.ok(printed.every((c) => zipNo.get(c.code) === c.no), 'card list: numbers match the ZIP plan');
+  assert.ok(printed.every((c, i) => !i || printed[i - 1].no < c.no), 'card list: in number order');
+  const rowC = cl.cards.find((c) => c.code === fmt(cC.code));
+  assert.equal(rowC.name, 'ชื่อลับในรายการบัตร'); assert.equal(rowC.dept, profileDept); assert.ok(rowC.used && rowC.joinedAt, 'joined, with the time');
+  assert.ok(!cl.cards.some((c) => c.code === fmt(cA.code)), 'cancelled cards are not listed');
+  assert.ok(!/pick|ballot|contestant|"votes"/.test(JSON.stringify(cl)), 'card list: nothing about votes');
+
+  // who each card was sent to in Slack (the browser reads sent-log.csv and sends only these fields)
+  const sent = (rows, h) => req('PUT', '/api/admin/cards/sent-to', { rows }, h);
+  assert.equal((await sent([], { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'sent-to: other sites refused');
+  assert.equal((await sent('x')).status, 400);
+  assert.equal((await sent(Array.from({ length: 5001 }, () => ({})))).status, 400, 'sent-to: row cap');
+  const imp = ok(await sent([
+    { code: fmt(cC.code), no: cC.no, name: 'ผู้รับ\nใน Slack', email: 'Recv@Corp.test', status: 'sent', time: '2026-12-24 18:00:00' },
+    { code: cA.code, no: cA.no, name: 'บัตรยกเลิก', email: 'gone@corp.test', status: 'sent', time: '' }, // cancelled card
+    { code: cD.code, no: 99999, name: 'เลขไม่ตรง', email: 'mismatch@corp.test', status: 'sent', time: '' }, // number from another card
+    { code: cD.code, no: cD.no, name: 'x', email: 'not an email', status: 'sent', time: '' },
+    { code: cD.code, no: cD.no, name: 'x', email: 'failed@corp.test', status: 'failed', time: '' },
+    { code: rcpt.code, name: 'อีเมล', email: 'mailcode@corp.test', status: 'sent' }, // an emailed code is not a printed card
+  ]));
+  assert.deepEqual([imp.imported, imp.unknown, imp.bad], [1, 3, 2], 'sent-to: one kept, unknown codes and bad rows counted');
+  assert.equal(imp.codes.sentTo, 1);
+  cl = ok(await req('GET', '/api/admin/cards'));
+  assert.deepEqual(cl.cards.find((c) => c.code === fmt(cC.code)).sentTo, { name: 'ผู้รับ ใน Slack', email: 'recv@corp.test', status: 'sent', at: '2026-12-24 18:00:00' }, 'sent-to: one line, email lower case');
+  assert.deepEqual(ok(await req('GET', `/api/admin/codes/${cC.code}`)).sentTo.email, 'recv@corp.test', 'the revoke lookup shows it');
+  // names and emails stay off every public answer
+  for (const u of ['/api/state', '/api/screen/state']) {
+    const txt = await (await fetch(BASE + u)).text();
+    assert.ok(!txt.includes('ชื่อลับในรายการบัตร') && !txt.includes('recv@corp.test') && !txt.includes('ผู้รับ'), `${u}: no card names`);
+  }
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/me', undefined, HC))).includes('recv@corp.test'), '/api/me: no Slack recipient');
+  // a new import replaces the old one
+  ok(await sent([{ code: cD.code, no: cD.no, name: 'ดี', email: 'd@corp.test', status: 'pending', time: '' }]));
+  cl = ok(await req('GET', '/api/admin/cards'));
+  assert.equal(cl.cards.find((c) => c.code === fmt(cC.code)).sentTo, null, 'replaced on re-import');
+  assert.equal(cl.cards.find((c) => c.code === fmt(cD.code)).sentTo.email, 'd@corp.test');
+
+  // card ZIP numbering: cancelled cards leave a gap, the rest keep number and file name, new cards never reuse one
+  const list1 = ok(await req('GET', '/api/admin/codes'));
+  assert.equal(list1.lastNo, list0.lastNo);
+  assert.ok(!list1.codes.some((c) => c.code === cA.code || c.code === cB.code), 'cancelled cards leave later exports');
+  const file0 = new Map(Z.plan(list0.codes, { includeUsed: true, lastNo: list0.lastNo }).map((c) => [c.code, c.file]));
+  for (const c of Z.plan(list1.codes, { includeUsed: true, lastNo: list1.lastNo })) assert.equal(c.file, file0.get(c.code), `card ${c.code} keeps its file name`);
+  ok(await req('DELETE', `/api/admin/codes/${cE.code}`)); // the highest number
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  const list2 = ok(await req('GET', '/api/admin/codes'));
+  assert.equal(list2.codes[list2.codes.length - 1].no, list0.lastNo + 1, 'a new card takes a new number, not a cancelled one');
+  assert.equal(Z.plan([{ code: 'X', no: 7 }], { lastNo: 1000 })[0].file, 'card-0007.png', 'padding follows the highest number given');
+
+  // a desk card: the same, and the desk count stays (it numbers the desk cards)
+  ok(await req('POST', '/api/admin/desk', { skip: true }));
+  const ticket = (await readDb()).desk.ticket.t;
+  const desk = ok(await req('POST', '/api/desk/claim', { t: ticket }));
+  const HD = { 'X-Voter-Token': desk.token };
+  const ds = ok(await req('GET', '/api/admin/state')).desk;
+  assert.deepEqual(ok(await req('GET', `/api/admin/codes/${desk.code}`)).kind, 'desk');
+  assert.equal(ok(await req('GET', `/api/admin/codes/${desk.code}`)).no, desk.no, 'desk card: its desk number');
+  const rd = ok(await req('DELETE', `/api/admin/codes/${desk.code}`));
+  assert.deepEqual(rd.revoked, { code: desk.code, kind: 'desk', no: desk.no });
+  assert.deepEqual(rd.desk, { handed: ds.handed, codes: ds.codes - 1 }, 'desk: handed count kept, one desk code fewer');
+  assert.equal((await req('GET', '/api/me', undefined, HD)).status, 401, 'desk card session ends');
+  assert.equal((await req('POST', '/api/join', { code: desk.code, sig: new URL(desk.link).searchParams.get('s') })).status, 404, 'desk card link refused');
+
+  // the session cap still holds after the cancels: D joins 11 times, keeps 10, the oldest is dropped
+  const tokens = [];
+  for (let i = 0; i < 11; i++) tokens.push(ok(await req('POST', '/api/join', { code: cD.code, sig: sig(cD) }, { 'X-Test-No-Profile': '1' })).token);
+  db = await readDb();
+  const vD = Object.values(db.voters).find((v) => v.key === cD.code);
+  assert.equal(Object.values(db.sessions).filter((vid) => vid === vD.id).length, 10, 'at most 10 sessions per voter');
+  assert.equal((await req('GET', '/api/me', undefined, { 'X-Voter-Token': tokens[0] })).status, 401, 'the oldest was dropped');
+  ok(await req('GET', '/api/me', undefined, { 'X-Voter-Token': tokens[10] }));
+  ok(await req('DELETE', `/api/admin/codes/${cD.code}`));
+  db = await readDb();
+  assert.ok(!Object.values(db.sessions).includes(vD.id), 'all 10 gone');
+  assert.ok(!Object.values(db.codes).some((c) => c.sentTo), 'the Slack recipient goes with the cancelled card');
+  assert.equal(ok(await req('GET', '/api/admin/state')).codes.sentTo, 0);
+  // a new card joins normally after that (the index was rebuilt, not left pointing at dropped tokens)
+  const fresh = list2.codes[list2.codes.length - 1];
+  for (let i = 0; i < 11; i++) ok(await req('POST', '/api/join', { code: fresh.code, sig: sig(fresh) }, { 'X-Test-No-Profile': '1' }));
+  db = await readDb();
+  const vF = Object.values(db.voters).find((v) => v.key === fresh.code);
+  assert.equal(Object.values(db.sessions).filter((vid) => vid === vF.id).length, 10);
+
+  // the admin page: the action, the dialog and its red confirm (read from the code)
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  assert.ok(js.includes('data-act="revoke-card"') && js.includes("case 'revoke-card': revokeCardDialog(); break;"), 'admin: the action');
+  assert.ok(js.includes("'ยกเลิกบัตรใบนี้'") && js.includes("go.classList.add('btn-danger-solid')"), 'admin: red confirm');
+  assert.ok(js.includes('ยกเลิกบัตร ${r.revoked.code} แล้ว · คนที่ใช้บัตรนี้ต้องรับบัตรใหม่ที่จุดลงทะเบียน'), 'admin: the toast');
+  assert.ok(js.includes("api('DELETE', `/api/admin/codes/${encodeURIComponent(key)}`)"), 'admin: calls the one-card route');
+
+  ok(await req('PUT', '/api/admin/screen', { topicId: before.screen.topicId, mode: before.screen.mode }));
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  ok(await req('PUT', '/api/admin/event', { accessMode: before.event.accessMode }));
+  console.log('revoke one card: printed and desk, sessions and votes go, others and ZIP numbers stay, guards');
 }
