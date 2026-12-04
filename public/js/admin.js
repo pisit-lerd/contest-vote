@@ -621,6 +621,11 @@ function closeMenu() {
 
 /* ---------- tab: big screen ---------- */
 
+/** turnout line on the big-screen tab; a special-points-only round has no guest turnout to show */
+const screenVoted = (t) => (t.guestVoting === false
+  ? `รอบคะแนนพิเศษ${t.voters ? ` · โหวตที่แขกส่งไว้แล้ว ${nf(t.voters)} ใบยังนับรวม` : ''}`
+  : `โหวตแล้ว ${nf(t.voters)} คน`);
+
 /** a small dark picture of what the big screen shows now */
 function screenPreview(t, s) {
   const lobby = (note) => `<div class="pv-c">${icon('qr', 'pv-qr')}<b>${esc(A.st.event.name)}</b><span>${note}</span></div>`;
@@ -631,7 +636,7 @@ function screenPreview(t, s) {
     const n = t.contestants.length, i = Math.min(s.introIndex || 0, n - 1), c = t.contestants[i];
     body = c ? `<div class="pv-intro">${photoHtml(c, 64)}<span><span class="pv-k">แนะนำตัว · คนที่ ${i + 1}/${n}</span><b>${esc(c.number)} ${esc(c.name)}</b></span></div>` : lobby('ยังไม่มีผู้เข้าประกวด');
   } else if (s.mode === 'hidden') {
-    body = `<div class="pv-c">${icon('eyeOff', 'pv-qr')}<b>${esc(t.title)}</b><span>ซ่อนคะแนน · โหวตแล้ว ${nf(t.voters)} คน</span></div>`;
+    body = `<div class="pv-c">${icon('eyeOff', 'pv-qr')}<b>${esc(t.title)}</b><span>ซ่อนคะแนน · ${screenVoted(t)}</span></div>`;
   } else if (s.mode === 'live') {
     const top = t.results.slice(0, 3), max = Math.max(1, ...t.results.map((r) => r.total));
     body = `<div class="pv-live"><b>${esc(t.title)}</b>${top.map((r) => `<span class="pv-r"><span class="pv-nm">${esc(r.number)} ${esc(r.name)}</span><span class="pv-bar"><i style="width:${(r.total / max) * 100}%"></i></span><b>${nf(r.total)}</b></span>`).join('')}</div>`;
@@ -683,9 +688,9 @@ function modeControls(t, s) {
   if (s.mode === 'reveal' && t.status === 'closed') return revealControls(t, s);
   if (draft) return `<div class="banner banner-warning">${icon('alert')}<span>หัวข้อนี้ยังไม่เปิดโหวต จอใหญ่จึงแสดงหน้ารวม (QR + ชื่องาน) อยู่ ตอนนี้ใช้ได้แค่ <b>แนะนำตัว</b></span></div>
     <div class="row"><button class="btn btn-primary" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวตหัวข้อนี้</button></div>`;
-  if (t.status === 'open') return `<div class="row"><p class="hint spacer">${statusBadge(t.status)} โหวตแล้ว ${nf(t.voters)} คน · ประกาศผลได้หลังปิดโหวต</p>
+  if (t.status === 'open') return `<div class="row"><p class="hint spacer">${statusBadge(t.status)} ${screenVoted(t)} · ประกาศผลได้หลังปิดโหวต</p>
     <button class="btn btn-sm" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวตหัวข้อนี้</button></div>`;
-  return `<p class="hint">${statusBadge(t.status)} โหวตแล้ว ${nf(t.voters)} คน · กด “ประกาศผล” เพื่อเปิดทีละอันดับ</p>`;
+  return `<p class="hint">${statusBadge(t.status)} ${screenVoted(t)} · กด “ประกาศผล” เพื่อเปิดทีละอันดับ</p>`;
 }
 
 function introControls(t, s) {

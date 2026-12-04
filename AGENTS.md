@@ -1,7 +1,7 @@
 # Instructions for AI assistants
 
 This file is for AI coding assistants (Claude Code, Codex, Cursor and similar) working in this repository.
-People should start with [README.md](README.md).
+People should start with [README.md](README.md) (Thai: [README.th.md](README.th.md)).
 
 ## What this is
 
@@ -12,6 +12,7 @@ written to `data/db.json` (photos in `data/uploads/`).
 
 | Path | What it holds |
 |---|---|
+| `README.md`, `README.th.md` | The README in English and its full Thai translation (same sections, tables and commands) |
 | `server.js` | HTTP server, API, rules, rate limits, email queue |
 | `smtp.js` | Small SMTP client for Gmail and company servers (no nodemailer) |
 | `env.js` | Loads `.env`; values from the real environment win |
@@ -46,10 +47,11 @@ Run both tests before you finish any change, and say plainly if you could not ru
 - Keep runtime dependencies to the current four (`express`, `qrcode`, `@fontsource/anuphan`, `jsqr` for reading a
   card picture on phones without a built-in QR reader). Ask before adding one.
 - Text users see on screen, in emails and in error messages is **Thai**. Code comments, docs and commit messages are
-  **English**.
+  **English**, except the Thai guides in `docs/` and `README.th.md`, the Thai twin of `README.md`.
 - Settings come from environment variables or `.env`. Never commit `.env` or `data/`.
 - Tests must not contain real or fixed passwords; generate them at run time.
-- Update `README.md` when behaviour or settings change, and the Thai guides in `docs/` when the screens, buttons or
+- Update `README.md` when behaviour or settings change. README.md and README.th.md must say the same thing; change both
+  together (commands, env names and UI labels stay as they are). Update the Thai guides in `docs/` when the screens, buttons or
   steps they describe change (their button names are quoted exactly).
 - The admin page has two layouts. At 1440 px and wider (`WIDE` in `admin.js`, kept in step with the `min-width` in
   `admin.css`) it is a control panel: topic list left, **one** opened topic right (opening another replaces it),

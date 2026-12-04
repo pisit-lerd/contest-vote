@@ -1,3 +1,5 @@
+English | [ภาษาไทย](README.th.md)
+
 # Contest voting for company parties
 
 A small web app for costume and performance contests at a company party. Guests join from their phones, cheer while
@@ -36,7 +38,7 @@ Guides for the people running the event are in Thai, in `docs/`:
 | [docs/event-day-checklist.md](docs/event-day-checklist.md) | the admin team | What to do before, during and after the event, step by step |
 | [docs/screen-operator-guide.md](docs/screen-operator-guide.md) | whoever runs the big screen | The "จอใหญ่" tab: lobby, intro, hidden and live scores, the reveal |
 | [docs/sales-table-sheet.md](docs/sales-table-sheet.md) | the garland sales table | Counting sales and handing totals to the admin for "คะแนนพิเศษ" |
-| [docs/checkin-guide.md](docs/checkin-guide.md) | registration-desk staff | The desk screen, reprinting and helping guests with cards (with pictures) |
+| [docs/checkin-guide.md](docs/checkin-guide.md) | registration-desk staff | The desk screen, new cards from desk tickets and helping guests with cards (with pictures) |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | the admin team | Common problems on the day and what to do |
 | [docs/guest-guide/](docs/guest-guide/) | guests | Two-page A4 handout (PDF and PNG): joining with the card picture, voting, costume entries |
 | [tools/slack-cards/README.md](tools/slack-cards/README.md) | whoever sends the cards | Sending each person their card picture in a Slack DM (English runbook) |
@@ -593,6 +595,8 @@ tab, from a phone if you like.
 - **"ประกาศผล"** works once voting is closed: reveal 3rd → 2nd → 1st with the host on a gold, silver and bronze
   podium; a tie shares the step ("เสมอ N คน"). Confetti on 1st.
 - A closed topic shows no vote QR. Long names shrink to a floor, then end in "…".
+- On the "จอใหญ่" tab the preview and status line show "โหวตแล้ว N คน"; a special-points-only round shows
+  "รอบคะแนนพิเศษ" instead.
 
 ## What guests see
 

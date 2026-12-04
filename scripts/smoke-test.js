@@ -1393,6 +1393,7 @@ async function main() {
   screenQa4Checks();
   adminWideChecks();
   await revokeCardChecks();
+  deskAndScreenTabChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -2176,7 +2177,7 @@ async function voteQa3Checks() {
   assert.match(claim, /\$\{ticket && !fresh && !ticketUsed \? `<button[^`]*id="again"/, 'claim: "for someone else" is gone once the ticket is used');
   const expired = claim.slice(claim.indexOf('function renderExpired'), claim.indexOf('let ticketUsed'));
   assert.match(expired, /const mine = mineBtn\(/, 'claim: the used-QR page leads back to the own card');
-  assert.match(expired, /\$\{mine \? mine : '<p class="c-paper">/, 'claim: ... instead of the paper-card line');
+  assert.match(expired, /\$\{mine \? mine : '<p class="c-paper">/, 'claim: ... instead of the ask-staff line');
   assert.match(css, /@media \(min-width: 2400px\) \{ \.topbar, #offline, main\.wrap, \.vote-bar, \.cheer-dock \{ zoom: 1\.5; \} \}/, 'vote.css: 1.5x on large screens');
   assert.match(css, /@media \(min-width: 3400px\) \{ \.topbar, #offline, main\.wrap, \.vote-bar, \.cheer-dock \{ zoom: 2; \} \}/, 'vote.css: 2x on 4K');
   const desk = /@media \(min-width: 800px\) and \(min-height: 501px\) \{([^]*?)\n\}/.exec(css);
@@ -3099,4 +3100,27 @@ async function revokeCardChecks() {
   ok(await req('DELETE', `/api/admin/topics/${T.id}`));
   ok(await req('PUT', '/api/admin/event', { accessMode: before.event.accessMode }));
   console.log('revoke one card: printed and desk, sessions and votes go, others and ZIP numbers stay, guards');
+}
+
+/* no paper backup cards: the desk's staff bar and the claim page's used/expired QR screen point to a staff phone and
+   "รับบัตรให้อีกคน"; the admin "จอใหญ่" tab says "รอบคะแนนพิเศษ" for a round with guest voting off, not "โหวตแล้ว 0 คน" */
+function deskAndScreenTabChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8');
+  const checkin = read('checkin.js'), claim = read('claim.js'), js = read('admin.js');
+  assert.ok(!/กระดาษ/.test(checkin), 'desk screen: no paper card line');
+  assert.match(checkin, /<span class="d-note">สแกนไม่ได้ → ใช้มือถือเจ้าหน้าที่ กด “รับบัตรให้อีกคน”<\/span>/, 'desk screen: staff phone and "รับบัตรให้อีกคน"');
+  const expired = claim.slice(claim.indexOf('function renderExpired'), claim.indexOf('let ticketUsed'));
+  assert.ok(!/กระดาษ/.test(claim), 'claim page: no paper card line');
+  assert.match(expired, /<p class="c-paper">สแกนไม่ได้\? แจ้งเจ้าหน้าที่ เจ้าหน้าที่รับบัตรให้ด้วยมือถือของเจ้าหน้าที่ได้<\/p>/, 'claim page: ask staff');
+  // run the admin helper itself
+  const src = /const screenVoted = \(t\) => \([^]*?\n  : `[^`]*`\);/.exec(js);
+  assert.ok(src, 'admin: screenVoted helper');
+  const screenVoted = new Function('nf', `${src[0]}\nreturn screenVoted;`)((n) => String(n));
+  assert.equal(screenVoted({ guestVoting: false, voters: 0 }), 'รอบคะแนนพิเศษ', 'screen tab: special-points round');
+  assert.equal(screenVoted({ guestVoting: false, voters: 3 }), 'รอบคะแนนพิเศษ · โหวตที่แขกส่งไว้แล้ว 3 ใบยังนับรวม', 'screen tab: earlier votes still count');
+  assert.equal(screenVoted({ guestVoting: true, voters: 5 }), 'โหวตแล้ว 5 คน', 'screen tab: guest round');
+  const tab = js.slice(js.indexOf('function screenPreview'), js.indexOf('function revealControls') > 0 ? js.indexOf('function revealControls') : js.indexOf('/* ---------- tab: results'));
+  assert.ok(!tab.includes('โหวตแล้ว ${nf(t.voters)} คน'), 'screen tab: every turnout line goes through screenVoted');
+  assert.equal((tab.match(/\$\{screenVoted\(t\)\}/g) || []).length, 3, 'screen tab: preview, open and closed lines');
+  console.log('desk/claim: no paper cards; screen tab: special-points round label');
 }
