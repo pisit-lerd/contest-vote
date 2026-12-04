@@ -461,9 +461,30 @@ async function entryEditChecks() {
   ok(await req('POST', `/api/admin/entries/${p7.id}/reject`));
   assert.equal((await put(p7.id, D7)).status, 409, 'rejected entry cannot be edited');
   assert.equal((await mine(D7))[0].edit, null);
+  const D8 = dev();
+  const p8 = ok(await post(D8, { name: 'รอตอนปิด' })).entry; // review mode: waits for the admin
+  assert.equal(p8.status, 'pending');
   ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
   assert.equal((await put(a3.id, D3)).status, 409, 'closed topic: no more changes');
   assert.equal((await mine(D3))[0].edit, null);
+  // a closed topic takes no photos: closing switches intake off, waiting photos can neither change nor be approved
+  st = ok(await req('GET', '/api/admin/state'));
+  assert.equal(st.topics.find((t) => t.id === T.id).entries.open, false, 'closing a topic switches its photo intake off');
+  assert.ok(!ok(await req('GET', '/api/state')).entries.topics.some((t) => t.id === T.id), 'a closed topic is not offered to guests');
+  assert.equal((await setIn({ open: true })).status, 409, 'intake cannot be switched on for a closed topic');
+  assert.equal(ok(await req('GET', '/api/admin/state')).topics.find((t) => t.id === T.id).entries.open, false);
+  assert.equal((await post(dev())).status, 409, 'closed topic: no new photos');
+  assert.equal((await put(p8.id, D8)).status, 409, 'closed topic: a waiting photo cannot change');
+  assert.equal((await mine(D8))[0].edit, null);
+  const lateApprove = await req('POST', `/api/admin/entries/${p8.id}/approve`, {});
+  assert.equal(lateApprove.status, 409, 'closed topic: a waiting photo cannot be approved');
+  assert.match(lateApprove.data.error, /ปิดโหวตแล้ว/);
+  assert.equal((await adminEntry(p8.id)).status, 'pending', 'still waiting (rejecting works)');
+  // closed and intake on together in one request: refused as a whole
+  assert.equal((await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed', entries: { open: true } })).status, 409);
+  // reopening voting lets the admin take photos again
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open', entries: { open: true } }));
+  ok(await req('POST', `/api/admin/entries/${p8.id}/approve`, {}));
 
   // per-guest limit: 3, then wait
   console.log("entry edits: owner, staged, approve/reject, closed, limits checked");
@@ -527,6 +548,18 @@ async function copyContestantChecks() {
   assert.equal(src.results.find((c) => c.id === c1.id).votes, 1, 'round one keeps its votes');
   assert.ok(f.results.every((c) => c.votes === 0), 'copies start at 0');
   assert.equal((await copy({ fromTopicId: r1.id, contestantIds: [c1.id] })).status, 409, 'no copying the same person twice');
+  // copying back (round one → final, then final → round one) does not put the same person in round one twice
+  const back = await req('POST', `/api/admin/topics/${r1.id}/contestants/copy`, { fromTopicId: fin.id, contestantIds: [one.id] });
+  assert.equal(back.status, 409, 'a copy cannot be copied back to where it came from');
+  const two = f.contestants.find((c) => c.name === 'สอง');
+  const back2 = ok(await req('POST', `/api/admin/topics/${r1.id}/contestants/copy`, { fromTopicId: fin.id, contestantIds: [one.id, two.id, f.contestants.find((c) => c.name === 'คนเดิมในรอบชิง').id] }));
+  assert.equal(back2.copied, 1, 'only the person not already in round one is copied');
+  assert.equal(back2.topics.find((t) => t.id === r1.id).contestants.filter((c) => c.name === 'หนึ่ง' || c.name === 'สอง').length, 2, 'no duplicates');
+  // a third topic: a copy of the same original from another topic is the same person
+  const t3 = ok(await req('POST', '/api/admin/topics', { title: 'รอบพิเศษ', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${t3.id}/contestants/copy`, { fromTopicId: r1.id, contestantIds: [c2.id] }));
+  assert.equal((await req('POST', `/api/admin/topics/${t3.id}/contestants/copy`, { fromTopicId: fin.id, contestantIds: [two.id] })).status, 409, 'same original through another topic');
+  ok(await req('DELETE', `/api/admin/topics/${t3.id}`));
   ok(await req('DELETE', `/api/admin/topics/${fin.id}/contestants/${one.id}`));
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(fs.existsSync(path.join(DATA, 'uploads', path.basename(c1.photo))), 'deleting the copy keeps the original photo');
@@ -973,6 +1006,7 @@ async function main() {
   for (const t of deskTokens) assert.equal((await req('GET', '/api/me', undefined, { 'X-Voter-Token': t })).status, 401, 'deleted desk card: session ended');
   st = ok(await req('POST', '/api/admin/codes', { count: 220 }));
   assert.equal(st.codes.total, 220);
+  assert.equal(st.codes.deleteBlocked, false, 'no card votes yet: codes can be deleted');
   const codes = ok(await req('GET', '/api/admin/codes?qr=1')).codes;
   assert.ok(codes[0].qr.startsWith('<svg'));
   assert.ok(codes.every((c) => /^[A-HJKMNP-Z2-9]{8}$/.test(c.code)), '8-letter codes');
@@ -1118,7 +1152,9 @@ async function main() {
   assert.match(brevo.sent.at(-1).payload.subject, /^\[ทดสอบ\]/);
   assert.equal((await req('POST', '/api/admin/mail/test', { to: 'not-an-email' })).status, 400);
   // deleting the printed cards leaves emailed codes alone (blocked here anyway: cards were used)
+  assert.equal(ok(await req('GET', '/api/admin/state')).codes.deleteBlocked, true, 'admin state says codes cannot be deleted');
   assert.equal((await req('DELETE', '/api/admin/codes')).status, 409);
+  for (const u of ['/api/state', '/api/screen/state']) assert.ok(!JSON.stringify(ok(await req('GET', u))).includes('deleteBlocked'), `admin-only flag (${u})`);
   console.log(`email: ${brevo.sent.length} sends through the Brevo stand-in`);
 
   // close → voting blocked, reveal allowed
@@ -1263,7 +1299,10 @@ async function main() {
     d.codes.ABCDEF = { createdAt: new Date().toISOString() }; // a 6-letter card printed by the old version
     // guest photos as the old version kept them: one global switch, mode and target topic; an entry with no topic
     for (const t of d.topics) delete t.entries;
-    Object.assign(d.event, { entriesOpen: true, entriesAuto: false, entriesTopicId: d.topics[0].id });
+    // the target is a topic still open for voting: a closed topic takes no photos (closing switches them off)
+    const target = d.topics.find((t) => t.status !== 'closed');
+    assert.ok(target, 'a topic not closed for the migration test');
+    Object.assign(d.event, { entriesOpen: true, entriesAuto: false, entriesTopicId: target.id });
     d.entries.push({ id: 'eold1', voterId: null, device: null, name: 'ก่อนแยกหัวข้อ', dept: 'CS', concept: 'ชุดเก่า', photo: null, status: 'pending', createdAt: new Date().toISOString() });
     fs.writeFileSync(dbFile, JSON.stringify(d));
   });
@@ -1275,13 +1314,14 @@ async function main() {
   // the old global photo settings moved onto the old target topic; every other topic is closed, "ขึ้นทันที"
   {
     const m = ok(await req('GET', '/api/admin/state'));
-    assert.deepEqual(m.topics[0].entries, { open: true, mode: 'review' }, 'old target topic keeps its settings');
-    assert.ok(m.topics.slice(1).every((t) => t.entries.open === false && t.entries.mode === 'auto'), 'other topics start closed');
+    const ti = m.topics.findIndex((t) => t.status !== 'closed');
+    assert.deepEqual(m.topics[ti].entries, { open: true, mode: 'review' }, 'old target topic keeps its settings');
+    assert.ok(m.topics.filter((t, i) => i !== ti).every((t) => t.entries.open === false && t.entries.mode === 'auto'), 'other topics start closed');
     assert.ok(!('entriesOpen' in m.event) && !('entriesTopicId' in m.event), 'global fields are gone');
     assert.equal((await req('POST', '/api/admin/entries/eold1/approve', {})).status, 400, 'an entry from before topics needs one picked');
-    ok(await req('POST', '/api/admin/entries/eold1/approve', { topicId: m.topics[0].id }));
+    ok(await req('POST', '/api/admin/entries/eold1/approve', { topicId: m.topics[ti].id }));
     ok(await req('DELETE', '/api/admin/entries'));
-    ok(await req('PUT', `/api/admin/topics/${m.topics[0].id}`, { entries: { open: false, mode: 'auto' } }));
+    ok(await req('PUT', `/api/admin/topics/${m.topics[ti].id}`, { entries: { open: false, mode: 'auto' } }));
   }
   assert.ok(ok(await req('GET', '/api/admin/codes?qr=1')).codes[0].qr.startsWith('<svg'));
 
@@ -1302,6 +1342,9 @@ async function main() {
   }
   await photoPageChecks();
   await entryEditChecks();
+  await adminAllOrNothingChecks();
+  await voterStreamChecks();
+  await commonJsChecks();
   await topicRemarkChecks();
   await copyContestantChecks();
   await bonusChecks();
@@ -1312,7 +1355,190 @@ async function main() {
   await introCheerChecks();
   await effectsWiringChecks();
   landingWordingChecks();
+  await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
+}
+
+/* ================= a guest keeps their costume entry when their session ends; bad uploads cost no tries ================= */
+async function entryOwnerChecks() {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const notPicture = 'data:image/png;base64,' + Buffer.from('this is not a picture at all').toString('base64');
+  const dev = () => ({ 'X-Entry-Device': crypto.randomBytes(16).toString('hex') });
+  const body = (b = {}) => ({ name: 'เจ้าของ', dept: 'CS', concept: 'ชุดเดิม', photo: png, ...b });
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'เจ้าของรูป', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'ตั้งต้น' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open', entries: { open: true, mode: 'review' } }));
+  ok(await req('PUT', '/api/admin/event', { departments: [] }));
+  // the room-wide limit (a few seconds) is shared with every check above: wait for it rather than fail. A per-guest
+  // limit (minutes) is not waited for, so a refused upload that wrongly took a try still fails the check below.
+  const roomy = async (send) => { let r = await send(); if (r.status === 429 && Number(r.headers.get('retry-after')) <= 6) { await new Promise((ok2) => setTimeout(ok2, Number(r.headers.get('retry-after')) * 1000 + 200)); r = await send(); } return r; };
+  const post = (h, b) => roomy(() => req('POST', '/api/entries', { ...body(b), topicId: T.id }, h));
+  const put = (id, h, b) => roomy(() => req('PUT', `/api/entries/${id}`, body(b), h));
+  const mine = async (h) => ok(await req('GET', '/api/entries/mine', undefined, h)).entries;
+  const join = async () => {
+    ok(await req('POST', '/api/admin/codes', { count: 1 }));
+    const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+    return { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
+  };
+
+  // a joined guest sends from their phone; then the session ends ("ไม่ใช่คุณ?", reset, codes deleted, session cap)
+  const DJ = dev(), HV = await join();
+  const e = ok(await post({ ...HV, ...DJ })).entry;
+  assert.deepEqual((await mine(DJ)).map((x) => x.id), [e.id], 'the same phone still sees its entry without the session');
+  assert.equal((await post(DJ)).status, 409, 'no second entry in the same topic from that phone');
+  assert.equal((await post({ ...(await join()), ...DJ })).status, 409, 'nor with a new session on that phone');
+  ok(await put(e.id, DJ, { name: 'แก้หลังหลุด' }));
+  assert.equal((await mine(HV))[0].name, 'แก้หลังหลุด', 'the voter session still owns it too');
+  assert.equal((await put(e.id, dev())).status, 404, 'another phone still cannot edit');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/admin/state')).entries).includes(DJ['X-Entry-Device']), 'device key stays private');
+
+  // a photo that is not a real picture is refused before it takes one of the guest's 3 tries
+  const DL = dev();
+  for (let i = 0; i < 4; i++) assert.equal((await post(DL, { photo: notPicture })).status, 400, 'not a picture');
+  assert.equal((await post(DL, { photo: 'data:image/jpeg;base64,' + Buffer.alloc(1100 * 1024, 1).toString('base64') })).status, 400, 'over 1 MB');
+  const e2 = ok(await post(DL)).entry; // still allowed: refused uploads cost nothing
+  for (let i = 0; i < 4; i++) assert.equal((await put(e2.id, DL, { photo: notPicture })).status, 400, 'edit: not a picture');
+  ok(await put(e2.id, DL, { name: 'แก้ได้' }));
+
+  ok(await req('DELETE', '/api/admin/entries'));
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  console.log('entries: owned by voter or phone after the session ends; refused uploads cost no tries');
+}
+
+/* ================= admin changes are all or nothing; long department names are refused ================= */
+async function adminAllOrNothingChecks() {
+  const ev = async () => ok(await req('GET', '/api/admin/state')).event;
+  const before = await ev();
+  let r = await req('PUT', '/api/admin/event', { name: 'ชื่อที่ไม่ควรติด', publicUrl: 'example.com' });
+  assert.equal(r.status, 400, 'a link without http:// is refused');
+  assert.equal((await ev()).name, before.name, 'the name is not changed by a refused request');
+  const long = 'การตลาดและประชาสัมพันธ์องค์กร';
+  r = await req('PUT', '/api/admin/event', { name: 'ชื่อที่ไม่ควรติด', departments: ['IT', long] });
+  assert.equal(r.status, 400, 'a department name over 24 characters is refused, not cut');
+  assert.match(r.data.error, /ชื่อแผนกยาวได้ไม่เกิน 24 ตัวอักษร/);
+  assert.equal((await ev()).name, before.name);
+  assert.deepEqual((await ev()).departments, before.departments, 'departments unchanged');
+  ok(await req('PUT', '/api/admin/event', { departments: ['ก'.repeat(24)] }));
+  assert.deepEqual((await ev()).departments, ['ก'.repeat(24)], '24 characters fit');
+  assert.equal((await req('PUT', '/api/admin/event', { departments: ['ก'.repeat(25)] })).status, 400);
+  ok(await req('PUT', '/api/admin/event', { departments: before.departments }));
+
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'เดิม', maxVotes: 1 }));
+  const topic = async () => ok(await req('GET', '/api/admin/state')).topics.find((t) => t.id === T.id);
+  assert.equal((await req('PUT', `/api/admin/topics/${T.id}`, { title: 'ใหม่', status: 'open' })).status, 400, 'no contestants: cannot open');
+  assert.equal((await topic()).title, 'เดิม', 'the title is not changed by a refused request');
+  ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'หนึ่ง' }));
+  assert.equal((await req('PUT', `/api/admin/topics/${T.id}`, { title: 'ใหม่', status: 'open', closeInMin: 0 })).status, 400, 'a deadline now is refused');
+  let t = await topic();
+  assert.deepEqual([t.title, t.status, t.closesAt || null], ['เดิม', 'draft', null], 'nothing applied');
+  assert.equal((await req('PUT', `/api/admin/topics/${T.id}`, { maxVotes: 3, entries: { mode: 'nope' } })).status, 400);
+  assert.equal((await topic()).maxVotes, 1, 'maxVotes not applied');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open', closeInMin: 10 }));
+  t = await topic();
+  assert.equal(t.status, 'open'); assert.ok(t.closesAt > Date.now() + 9 * 60000, 'open with a deadline in one request');
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  console.log('admin: event and topic changes are all or nothing; long departments refused');
+}
+
+/* ================= live updates: the server clock alone is not a change ================= */
+async function voterStreamChecks() {
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'สตรีม', maxVotes: 1 }));
+  const c = ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'หนึ่ง' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+  const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(600); // let earlier changes reach the stream first
+  const ac = new AbortController();
+  const res = await fetch(BASE + '/api/stream', { signal: ac.signal });
+  const reader = res.body.getReader(); const dec = new TextDecoder();
+  const msgs = []; let buf = '';
+  const pump = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) return;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          if (/^event:/m.test(block)) continue; // pings
+          const d = block.split('\n').find((l) => l.startsWith('data: '));
+          if (d) msgs.push(JSON.parse(d.slice(6)));
+        }
+      }
+    } catch { /* aborted */ }
+  })();
+  await wait(300);
+  assert.equal(msgs.length, 1, 'first snapshot');
+  ok(await req('POST', '/api/vote', { topicId: T.id, picks: [c.id] }, H)); // a change guests do not see
+  await wait(1200);
+  assert.equal(msgs.length, 1, 'nothing new for guests: no message (the clock alone is not a change)');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { title: 'สตรีมใหม่' }));
+  await wait(900);
+  assert.equal(msgs.length, 2, 'a real change is sent');
+  assert.ok(Number.isFinite(msgs[1].now), 'with the server clock');
+  ac.abort(); await pump;
+  // two polls apart differ only in the clock
+  const a = ok(await req('GET', '/api/state')); await wait(2100);
+  const b = ok(await req('GET', '/api/state'));
+  assert.notEqual(a.now, b.now);
+  delete a.now; delete b.now;
+  assert.deepEqual(a, b, 'polls differ only in now');
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  console.log('voter stream: no message when only the clock moved');
+}
+
+/* ================= common.js in a stand-in browser: change detection and the audio context ================= */
+function loadCommon(pathname, { autoplay } = {}) {
+  const events = []; const timers = []; let made = 0;
+  class AC { constructor() { made++; this.state = 'suspended'; } resume() { return Promise.resolve(); } createBuffer() { return {}; } createBufferSource() { return { connect() {}, start() {} }; } }
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+  const ctx = vm.createContext({
+    console, location: { pathname, hostname: 'localhost' }, localStorage: storage, sessionStorage: storage,
+    setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout() {}, setInterval: () => 0,
+    document: { hidden: false, addEventListener: (ev) => events.push(ev), querySelector: () => null, querySelectorAll: () => [] },
+    window: { addEventListener() {}, AudioContext: AC },
+    navigator: autoplay ? { getAutoplayPolicy: () => autoplay } : {},
+    EventSource: class { close() {} addEventListener() {} },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'common.js'), 'utf8'), ctx);
+  return { ctx, events, timers, made: () => made };
+}
+async function commonJsChecks() {
+  // audio: control pages make no audio context and listen for no unlock taps; the big screen makes one at once
+  const admin = loadCommon('/admin');
+  assert.equal(admin.made(), 0, '/admin: no AudioContext');
+  assert.ok(!admin.events.includes('touchend'), '/admin: no audio unlock listeners');
+  assert.equal(loadCommon('/checkin').made(), 0, '/checkin: no AudioContext');
+  assert.equal(loadCommon('/screen').made(), 1, '/screen: AudioContext made at once');
+  const held = loadCommon('/screen', { autoplay: 'disallowed' });
+  assert.equal(held.made(), 0, 'sound not allowed yet: wait for a tap');
+  assert.ok(held.events.includes('touchend'), 'and listen for it');
+
+  // liveStream: a poll that differs only in now corrects the clock but does not call onData (no redraw)
+  const page = loadCommon('/vote');
+  const replies = [{ a: 1, now: 1e12 }, { a: 1, now: 1e12 + 60000 }, { a: 2, now: 1e12 + 70000 }].map((x) => JSON.stringify(x));
+  page.ctx.fetch = async () => ({ ok: true, text: async () => replies.shift() });
+  const got = [];
+  vm.runInContext('liveStream', page.ctx)('/api/stream', (d) => got.push(d), () => {});
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
+  const nextPoll = async () => {
+    const i = page.timers.findIndex((f) => f.name === 'poll');
+    assert.ok(i >= 0, 'a poll is scheduled');
+    page.timers.splice(i, 1)[0]();
+    await settle();
+  };
+  await settle();
+  const skew = () => vm.runInContext('serverSkew', page.ctx);
+  assert.equal(got.length, 1, 'first snapshot delivered');
+  const s1 = skew();
+  await nextPoll();
+  assert.equal(got.length, 1, 'only now changed: the page is not redrawn');
+  assert.ok(Math.abs(skew() - s1 - 60000) < 1000, 'but the countdown clock is corrected');
+  await nextPoll();
+  assert.equal(got.length, 2, 'a real change is delivered');
+  assert.equal(got[1].a, 2); assert.equal(got[1].now, 1e12 + 70000, 'pages still get now');
+  console.log('common.js: clock-only polls skipped, audio context only where sound plays');
 }
 
 /* the cheer bar names the contestant on stage: number and name of the one the big screen shows, only during the
