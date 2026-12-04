@@ -81,9 +81,10 @@ function drawError(e) {
   framed = false;
   const login = e.status === 401;
   $('#app').innerHTML = `<div class="d-err">
-    <div class="banner ${login ? 'banner-warning' : 'banner-error'}" role="alert">${icon('alert')}<span>${esc(login
-      ? 'ต้องเข้าสู่ระบบแอดมินก่อน เปิดหน้าแอดมินในเครื่องนี้ แล้วกลับมาที่หน้านี้'
-      : e.message)}</span></div>
+    <div class="banner ${login ? 'banner-warning' : 'banner-error'}" role="alert">${icon('alert')}<span>${login
+      // "แอดมิน" is not in the browser's Thai word list: keep it whole so it never breaks as "แอ|ดมิน"
+      ? 'ต้องเข้าสู่ระบบ<span class="nw">แอดมิน</span>ก่อน เปิดหน้า<span class="nw">แอดมิน</span>ในเครื่องนี้ แล้วกลับมาที่หน้านี้'
+      : esc(e.message)}</span></div>
     <a class="btn btn-primary" href="/admin">ไปหน้าแอดมิน</a></div>`;
 }
 

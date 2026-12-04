@@ -60,6 +60,18 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: 14px; back
 .d-err .banner { font-size: var(--fs-18); width: 100%; }
 .d-err .banner .icon { margin-top: 4px; }
 
+/* the error banner: Thai words wrap whole (never "แอ|ดมิน") */
+.d-err .banner span { overflow-wrap: normal; word-break: normal; }
+.nw { white-space: nowrap; }
+
+/* tablets held upright (iPad 768 × 1024): the QR on top, as big as the width allows, the steps under it */
+@media (orientation: portrait) and (min-width: 701px) {
+  .d-main { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: clamp(20px, 3vh, 36px); padding-top: var(--sp-4); }
+  .d-qr, .d-qrcol { width: min(70vw, 46vh, 640px); }
+  .d-steps { width: min(100%, 620px); gap: clamp(12px, 2vh, 20px); }
+  .d-steps b { font-size: clamp(22px, 3.4vw, 30px); }
+}
+
 /* phones used in place of a tablet: one column, steps in one line, the staff bar stays at the bottom */
 @media (max-width: 700px) {
   .d-top { padding-top: calc(14px + var(--sp-4)); }
