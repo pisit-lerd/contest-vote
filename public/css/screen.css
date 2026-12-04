@@ -46,23 +46,32 @@ body.stage {
 .s-ttl { min-width: 0; }
 .s-event { font-size: min(1.4vw, 2.5vh); color: var(--stage-bar); font-weight: 600; line-height: 1.4;
   overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
-.s-title { font-family: var(--font-display); font-weight: 500; font-size: min(3vw, 5.4vh); line-height: 1.3;
+.s-title { font-family: var(--font-display); font-weight: 500; font-size: min(3vw, 5.4vh); line-height: 1.3; overflow-wrap: anywhere;
   overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .compact .s-title { font-size: min(2.4vw, 4.4vh); }
 .s-right { display: flex; align-items: center; gap: min(1vw, 1.8vh); flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .pill { display: inline-flex; align-items: baseline; gap: .5vw; padding: min(.6vh, .4vw) min(1.2vw, 2.2vh); border-radius: 999px; white-space: nowrap;
-  background: var(--stage-panel); border: 1px solid var(--stage-line); color: var(--stage-text); font-weight: 600; font-size: min(1.15vw, 2.1vh); line-height: 1.4; }
+  background: var(--stage-panel); border: 1px solid var(--stage-line); color: var(--stage-text); font-weight: 600; font-size: max(12px, min(1.15vw, 2.1vh)); line-height: 1.4; }
 .pill-n b { font-family: var(--font-round); color: var(--stage-bar); font-size: 1.5em; line-height: 1; font-variant-numeric: tabular-nums; }
-.legend { display: inline-flex; gap: 1vw; font-size: min(1vw, 1.8vh); color: var(--stage-muted); }
+.legend { display: inline-flex; gap: 1vw; font-size: max(12px, min(1vw, 1.8vh)); color: var(--stage-muted); }
 .legend span { display: inline-flex; align-items: center; gap: .4vw; }
 .legend i { width: 1.6em; height: .7em; border-radius: 999px; background: var(--stage-bar); }
 .legend i.lg-b, .bar .bb { background: repeating-linear-gradient(135deg, var(--stage-gold) 0 .45vh, var(--medal-gold-2) .45vh .9vh); }
 .chip { display: inline-block; padding: .05em .6em; border-radius: 999px; background: var(--stage-chip); color: var(--stage-bar);
-  font-family: var(--font-body); font-weight: 700; font-size: max(.62em, min(.9vw, 1.5vh)); line-height: 1.5; white-space: nowrap; vertical-align: .18em; }
-.nm-d { color: var(--stage-muted); font-weight: 500; font-size: .78em; }
+  font-family: var(--font-body); font-weight: 700; font-size: max(.7em, 12px, 1.4vh); line-height: 1.5; white-space: nowrap; vertical-align: .18em; }
+/* a name cut with "…" puts its chip first (screen.js), so the number is never the part cut off. It stands on its own
+   line, so the name keeps the whole width (inline, it pushed the first word of the name into a mid-word break) */
+.chip.lead { display: table; margin: 0 auto .15em; }
+.t-name .chip.lead, .r-nm .chip.lead { margin-left: 0; }
+/* a projector row has room for two lines only (name and department): there the chip stays inline before the name */
+.rows:not(.all) .r-nm .chip.lead { display: inline-block; margin: 0 .4em 0 0; }
+.nm-d { color: var(--stage-muted); font-weight: 500; font-size: max(.78em, 12px); }
 .ini { display: grid; place-items: center; background: var(--stage-panel-2); color: var(--stage-bar); font-family: var(--font-display); font-weight: 500; line-height: 1; }
-/* names (see fitText): words are never split while they fit a line; only as a last resort the lines end in "…" */
-.fit { overflow-wrap: break-word; }
+/* names (see fitText): words are never split while they fit a line at some size; only at the floor may a word longer
+   than the line break (.brk), and as a last resort the lines end in "…". min-width: 0 so a long word never widens
+   its column (it shrinks inside it instead) */
+.fit { overflow-wrap: normal; min-width: 0; }
+.fit.brk { overflow-wrap: anywhere; }
 .fit.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; }
 .nw { white-space: nowrap; }
 .bump { animation: bump var(--duration-base) var(--ease); }
@@ -73,7 +82,7 @@ body.stage {
   background: var(--stage-panel); border: 1px solid var(--stage-line); box-shadow: var(--card-shadow); }
 .qr-panel img { width: min(15vw, 30vh); height: min(15vw, 30vh); background: #fff; padding: min(.8vw, 1.4vh); border-radius: var(--radius-control); }
 .qr-panel .lbl { font-family: var(--font-display); font-weight: 500; font-size: min(1.5vw, 2.7vh); }
-.qr-panel .url { font-size: min(1vw, 1.8vh); color: var(--stage-muted); max-width: min(15vw, 30vh); overflow-wrap: anywhere; text-align: center; line-height: 1.4; }
+.qr-panel .url { font-size: max(12px, min(1vw, 1.8vh)); color: var(--stage-muted); max-width: min(15vw, 30vh); overflow-wrap: anywhere; text-align: center; line-height: 1.4; }
 
 /* closing countdown next to the topic title */
 .s-clock { display: inline-flex; align-items: center; gap: .8vw; padding: .5vh .5vw .5vh 1.4vw; border-radius: 999px; background: var(--stage-bar); color: var(--stage-on-bar); box-shadow: var(--card-shadow); white-space: nowrap; }
@@ -96,6 +105,7 @@ body.stage {
 .lb-open li { background: var(--stage-panel); border: 1px solid var(--stage-line); padding: .5vh 1.2vw; border-radius: 999px; font-size: min(1.3vw, 2.3vh); }
 .lb-open li b { font-family: var(--font-round); color: var(--stage-bar); font-variant-numeric: tabular-nums; }
 .lb-open li b.urgent { color: var(--stage-danger); }
+.lb-open li.more { background: none; border-color: transparent; color: var(--stage-muted); }
 .howto { margin-top: 3vh; display: grid; gap: 1.6vh; }
 .howto h2 { font-size: min(2vw, 3.6vh); line-height: 1.3; }
 .howto h2 small { font-family: var(--font-body); font-size: .6em; font-weight: 600; color: var(--stage-bar); margin-left: .6vw; }
@@ -122,21 +132,21 @@ body.stage {
 .c-grid { position: relative; flex: 1 1 auto; min-height: 0; display: grid; gap: min(1vw, 1.6vh); align-content: start;
   grid-template-columns: repeat(var(--cols, 6), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr);
   /* room inside the clipping edge so a jumping or clashing box is not cut off */
-  padding: 1.4vw; margin: -1.4vw; overflow: hidden; }
+  padding: min(1.4vw, 2.4vh); margin: calc(-1 * min(1.4vw, 2.4vh)); overflow: hidden; }
 .c-card { position: relative; will-change: transform; min-height: 0; display: grid; border-radius: var(--r-card);
   background: var(--stage-panel); border: 1px solid var(--stage-line); box-shadow: var(--card-shadow); }
 .c-pic { position: relative; display: block; overflow: hidden; border-radius: calc(var(--r-card) * .7); background: var(--stage-panel-2); min-height: 0; }
 .c-pic.ini { display: grid; place-items: center; }
 .c-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
-.c-txt { min-width: 0; display: grid; align-content: center; justify-items: start; gap: .3vh; }
+.c-txt { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: start; gap: .3vh; }
 .c-card .nm { font-weight: 600; line-height: 1.3; width: 100%; }
 .c-grid.cards .nm-d { display: block; line-height: 1.3; }
 /* photo cards */
 .c-grid.cards { max-height: calc(var(--rows) * 46vh); }
-.c-grid.cards .c-card { grid-template-rows: minmax(0, 1fr) auto; gap: .8vh; padding: min(.7vw, 1.2vh); }
+.c-grid.cards .c-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: .8vh; padding: min(.7vw, 1.2vh); }
 .c-grid.cards .c-pic.ini { font-size: min(5vw, 10vh); }
 .c-grid.cards .c-txt { font-size: min(1.5vw, 2.7vh); }
-.c-grid .c-txt .chip { font-size: .7em; vertical-align: 0; }
+.c-grid .c-txt .chip { font-size: max(.7em, 12px); vertical-align: 0; }
 .c-grid.few { grid-template-columns: repeat(var(--cols), minmax(0, 24vw)); justify-content: center; }
 .c-grid.few .c-txt { font-size: min(1.8vw, 3.2vh); }
 /* name tags: picture left, number chip and the full name on up to 2 lines right. layoutHidden() in screen.js picks
@@ -150,7 +160,9 @@ body.stage {
 .c-grid.tags.nopic .c-card { grid-template-columns: minmax(0, 1fr); }
 .c-grid.tags.nopic .c-pic { display: none; }
 .c-grid.tags .nm { font-size: 1em; line-height: 1.3; }
-.c-grid.tags .chip { font-size: .72em; vertical-align: 0; }
+.c-grid.tags .chip { font-size: max(.72em, 12px); vertical-align: 0; }
+/* the department never drops below the name floor (1.8% of the height) unless the name itself is smaller */
+.c-grid.tags .nm-d { font-size: max(.78em, min(1em, 1.8vh)); }
 /* 13 and more: the counter sits above the QR (see hidden()), so the names get the whole height */
 .qr-panel .counter { flex-direction: column; align-items: center; gap: .4vh; padding-bottom: 1vh; }
 .qr-panel .counter .n { font-size: min(5vw, 9vh); }
@@ -182,10 +194,10 @@ body.stage {
 /* the rounded digits sit low in their line box: a tight line height keeps "เบอร์" close to the number */
 .i-no { font-family: var(--font-round); font-size: min(11vw, 22vh); font-weight: 700; line-height: .78; margin-top: -.04em; color: var(--stage-bar); font-variant-numeric: tabular-nums; }
 .i-name { font-family: var(--font-display); font-weight: 500; font-size: min(4.4vw, 8vh); line-height: 1.35; }
-.i-dept { font-size: min(1.8vw, 3.2vh); color: var(--stage-muted); font-weight: 600; }
-.i-concept { align-self: start; max-width: 100%; font-size: min(1.6vw, 2.9vh); line-height: 1.4; padding: 1vh 1.4vw; border-radius: var(--radius-control);
+.i-dept { font-size: min(1.8vw, 3.2vh); color: var(--stage-muted); font-weight: 600; overflow-wrap: anywhere; }
+.i-concept { align-self: start; max-width: 100%; overflow-wrap: anywhere; font-size: min(1.6vw, 2.9vh); line-height: 1.4; padding: 1vh 1.4vw; border-radius: var(--radius-control);
   background: var(--stage-panel); border-left: .4vw solid var(--stage-gold); }
-.i-prog { display: flex; align-items: center; gap: 1vw; margin-top: 2vh; font-size: min(1.2vw, 2.2vh); color: var(--stage-muted); }
+.i-prog { display: flex; align-items: center; gap: 1vw; margin-top: 2vh; font-size: max(12px, min(1.2vw, 2.2vh)); color: var(--stage-muted); }
 .i-dots { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5vw; max-width: 60%; }
 .i-dots li { width: min(.9vw, 1.6vh); height: min(.9vw, 1.6vh); border-radius: 999px; background: var(--stage-line); }
 .i-dots li.done { background: var(--stage-muted); }
@@ -214,7 +226,7 @@ body.stage {
 .lv-top { min-height: 0; display: grid; grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1.4vh; }
 .lv-top:has(> .t-card:only-child) { grid-template-rows: minmax(0, 1fr); }
 .t-pair { min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1vw; }
-.t-card { position: relative; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto auto; gap: .8vh; padding: min(.8vw, 1.4vh);
+.t-card { position: relative; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto auto; gap: .8vh; padding: min(.8vw, 1.4vh);
   border-radius: var(--r-card); background: var(--stage-panel); border: 1px solid var(--stage-line); box-shadow: var(--card-shadow); }
 .t-card.lead { border-color: var(--stage-gold); box-shadow: 0 0 0 .2vw var(--stage-gold), var(--card-shadow); background: linear-gradient(180deg, var(--stage-lead-bg), var(--stage-panel)); }
 .t-photo { position: relative; min-height: 3vh; border-radius: calc(var(--r-card) * .7); overflow: hidden; background: var(--stage-panel-2); }
@@ -226,8 +238,8 @@ body.stage {
 .t-score { display: flex; align-items: flex-end; justify-content: space-between; gap: .8vw; }
 .t-score b { font-family: var(--font-round); font-size: min(2.6vw, 4.6vh); line-height: 1; font-variant-numeric: tabular-nums; }
 .t1 .t-score b { font-size: min(4vw, 7vh); color: var(--stage-gold); }
-.split { font-size: min(.9vw, 1.6vh); color: var(--stage-muted); text-align: right; line-height: 1.3; }
-.t1 .split { font-size: min(1.05vw, 1.9vh); }
+.split { font-size: max(12px, min(.9vw, 1.6vh)); color: var(--stage-muted); text-align: right; line-height: 1.3; }
+.t1 .split { font-size: max(12px, min(1.05vw, 1.9vh)); }
 .medal { position: absolute; left: min(.7vw, 1.2vh); top: min(.7vw, 1.2vh); min-width: min(2.8vw, 5vh); height: min(2.8vw, 5vh); padding: 0 .4vw;
   border-radius: 999px; display: grid; place-items: center; font-family: var(--font-round); font-weight: 700; font-size: min(1.5vw, 2.7vh);
   color: var(--stage-text); background: var(--medal-none); box-shadow: 0 .4vh 1.2vh rgba(0, 0, 0, .4); font-variant-numeric: tabular-nums; }
@@ -243,7 +255,7 @@ body.stage {
 .lv-list { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 1vh; }
 .pg-h { display: flex; align-items: baseline; justify-content: space-between; gap: 1vw; }
 .pg-h b { font-family: var(--font-display); font-weight: 500; font-size: min(1.5vw, 2.7vh); }
-.pg-h span { font-size: min(1.1vw, 2vh); color: var(--stage-muted); font-weight: 600; }
+.pg-h span { font-size: max(12px, min(1.1vw, 2vh)); color: var(--stage-muted); font-weight: 600; }
 .rows { list-style: none; margin: 0; padding: 0; min-height: 0; display: grid; gap: min(.7vh, .5vw); grid-template-rows: repeat(var(--rows, 8), minmax(0, 1fr)); }
 .rows li { min-height: 0; display: grid; grid-template-columns: min(3vw, 5.4vh) auto minmax(0, 1fr) minmax(0, 22%) min(5vw, 9vh); align-items: center; gap: min(.9vw, 1.6vh);
   padding: .4vh min(1vw, 1.8vh) .4vh min(.6vw, 1vh); border-radius: var(--radius-control); background: var(--stage-panel); border: 1px solid var(--stage-line); }
@@ -253,9 +265,12 @@ body.stage {
 .r-pic.ini { display: grid; font-size: min(1.5vw, 2.7vh); }
 /* name and number on the first line, the department on its own muted second line (see fitText for the shrinking) */
 .r-nm { font-size: min(1.5vw, 2.7vh); font-weight: 700; line-height: 1.3; }
-.r-nm .nm-d { display: block; font-size: .8em; line-height: 1.3; }
+.r-nm .nm-d { display: block; font-size: max(.8em, 12px); line-height: 1.3; }
 .r-bar { display: grid; gap: .3vh; }
-.r-bar .split { text-align: left; font-size: min(.8vw, 1.45vh); white-space: nowrap; overflow: hidden; }
+/* never under 12 px: a long "votes · special points" line wraps to a second line (the row has room for two) rather
+   than shrinking or being cut */
+.r-bar .split { text-align: left; font-size: max(12px, min(.8vw, 1.45vh)); line-height: 1.25; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .r-v { font-family: var(--font-round); font-weight: 700; font-size: min(2vw, 3.6vh); text-align: right; font-variant-numeric: tabular-nums; }
 .rows.turn li { animation: turn 450ms var(--ease) both; }
 .rows.turn li:nth-child(2) { animation-delay: 30ms; } .rows.turn li:nth-child(3) { animation-delay: 60ms; } .rows.turn li:nth-child(4) { animation-delay: 90ms; }
@@ -265,23 +280,34 @@ body.stage {
 .dots { display: flex; gap: .5vw; }
 .dots i { width: min(.8vw, 1.4vh); height: min(.8vw, 1.4vh); border-radius: 999px; background: var(--stage-line); }
 .dots i.on { width: min(2.6vw, 4.6vh); background: var(--stage-bar); }
-.pg-f .hint { font-size: min(.95vw, 1.7vh); color: var(--stage-muted); }
+.pg-f .hint { font-size: max(12px, min(.95vw, 1.7vh)); color: var(--stage-muted); }
 .mq { margin-left: auto; display: flex; align-items: center; gap: .8vw; }
 .mq img { width: min(6vw, 10.5vh); height: min(6vw, 10.5vh); background: #fff; padding: .4vh; border-radius: 8px; }
-.mq span { display: grid; font-size: min(.9vw, 1.6vh); color: var(--stage-muted); line-height: 1.4; }
+.mq span { display: grid; font-size: max(12px, min(.9vw, 1.6vh)); color: var(--stage-muted); line-height: 1.4; }
 .mq b { font-family: var(--font-display); font-weight: 500; font-size: min(1.3vw, 2.3vh); color: var(--stage-text); }
 .lv-qr { place-content: center; justify-items: center; text-align: center; grid-template-rows: none; gap: 1.4vh; }
 .lv-qr img { width: min(26vw, 46vh); height: min(26vw, 46vh); background: #fff; padding: 1.4vh; border-radius: var(--r-card); }
 .lv-qr b { font-family: var(--font-display); font-weight: 500; font-size: min(2vw, 3.6vh); }
-.lv-qr span { color: var(--stage-muted); font-size: min(1.2vw, 2.2vh); }
+.lv-qr span { color: var(--stage-muted); font-size: max(12px, min(1.2vw, 2.2vh)); }
 .lv-closed b { font-size: min(2.6vw, 4.6vh); }
+/* 2 or 3 people (no list): the cards side by side, the QR in a narrow column on the right */
+.live.toponly { grid-template-columns: minmax(0, 1fr) auto; }
+.live.toponly .lv-top { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1.2fr); grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
+.live.toponly .t-pair { display: contents; }
+.live.toponly .lv-qr { padding: 0 1vw; }
+.live.toponly .lv-qr img { width: min(18vw, 36vh); height: min(18vw, 36vh); }
+.live.toponly .lv-closed { padding: 0 3vw; }
+/* 4 or 5 people: narrower cards, a smaller QR */
+.live.toponly.wide5 .lv-top { grid-template-columns: minmax(0, 1.15fr); }
+.live.toponly.wide5 .lv-qr img { width: min(14vw, 30vh); height: min(14vw, 30vh); }
 .got { animation: got .9s var(--ease); }
 @keyframes got { 30% { transform: scale(1.03); box-shadow: 0 0 0 .4vw rgba(49, 193, 215, .55), var(--card-shadow); } }
 
 /* ---------- reveal: gold, silver and bronze steps; ties stand together on one step ---------- */
 .reveal { flex: 1; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 1vh; }
 .drum { min-height: 1.4em; font-family: var(--font-display); font-weight: 500; font-size: min(2vw, 3.6vh); color: var(--stage-gold); text-align: center; }
-.podium { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.4vw; align-items: stretch; padding: 0 2vw; }
+/* columns 2 · 1 · 3; a step with a tie on it is wider (--w1/2/3 set in reveal()) */
+.podium { min-height: 0; display: grid; grid-template-columns: minmax(0, var(--w2, 1fr)) minmax(0, var(--w1, 1.15fr)) minmax(0, var(--w3, 1fr)); gap: 1.4vw; align-items: stretch; padding: 0 2vw; }
 .pd { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .pd-top { min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: .8vh; padding-bottom: 1.6vh; text-align: center; }
 .pd-step { display: grid; place-items: center; border-radius: 1vw 1vw 0 0; box-shadow: inset 0 .6vh 0 rgba(255, 255, 255, .35), 0 2vh 4vh -2vh rgba(0, 0, 0, .7); }
@@ -290,13 +316,15 @@ body.stage {
 .p2 .pd-step { height: 15vh; background: linear-gradient(180deg, var(--medal-silver-1), var(--medal-silver-2)); color: var(--on-silver-medal); }
 .p3 .pd-step { height: 10vh; background: linear-gradient(180deg, var(--medal-bronze-1), var(--medal-bronze-2)); color: var(--on-bronze-medal); }
 .p1 .pd-step span { font-size: min(9vw, 15vh); } .p2 .pd-step span { font-size: min(7vw, 11vh); } .p3 .pd-step span { font-size: min(5.4vw, 8vh); }
-.ppl { display: flex; flex-wrap: wrap; gap: .8vw; justify-content: center; align-items: flex-end; max-width: 100%; min-height: 0; }
-.person { display: grid; gap: .6vh; justify-items: center; max-width: 100%; min-width: 0; }
-.pd-pic { position: relative; display: block; overflow: hidden; border-radius: var(--r-card); width: min(10vw, 22vh); aspect-ratio: 4 / 5; background: var(--stage-panel-2);
+/* never squeezed: a squeezed row lets the name run into the points under it (fitSingles shrinks the picture instead) */
+.ppl { display: flex; flex-wrap: wrap; gap: .8vw; justify-content: center; align-items: flex-end; max-width: 100%; min-height: 0; flex-shrink: 0; }
+.person { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6vh; justify-items: center; max-width: 100%; min-width: 0; }
+.pd-pic { position: relative; display: block; overflow: hidden; border-radius: var(--r-card); width: min(10vw, 22vh, var(--cap, 100vw), var(--fitw, 100vw)); aspect-ratio: 4 / 5; background: var(--stage-panel-2);
   border: 1px solid var(--stage-line); box-shadow: 0 2vh 3vh -2vh rgba(0, 0, 0, .7); }
-.p1 .pd-pic { width: min(13vw, 28vh); outline: .3vw solid var(--stage-gold); outline-offset: .3vw; }
+.p1 .pd-pic { width: min(13vw, 28vh, var(--fitw, 100vw)); outline: .3vw solid var(--stage-gold); outline-offset: .3vw; }
 .pd-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
-.pd-pic.ini { display: grid; font-size: min(5vw, 10vh); }
+.pd-pic.ini { display: grid; font-size: min(5vw, 10vh, calc(var(--fitw, 100vw) * .55)); }
+.many .pd-pic.ini { font-size: min(5vw, 10vh, calc(var(--picw, 13vh) * .55)); }
 .pname { font-size: min(1.5vw, 2.7vh); font-weight: 700; line-height: 1.3; max-width: min(24vw, 46vh); }
 .p1 .pname { font-size: min(1.9vw, 3.4vh); }
 /* a tie: the people share the whole width and height above the step; layoutTies() in screen.js sets each person's
@@ -308,7 +336,8 @@ body.stage {
 .many .pd-pic, .p1.many .pd-pic { width: var(--picw, min(6.4vw, 13vh)); }
 .many .pname, .p1.many .pname { font-size: min(1.7vw, 2.3vh); max-width: 100%; }
 .p1.many .pname { font-size: min(1.8vw, 2.5vh); }
-.many.nopic .pd-pic { display: none; }
+/* 2nd and 3rd never get a bigger picture than 1st (--cap and nopic from layoutTies) */
+.pd.nopic .pd-pic { display: none; }
 /* the winner's gold frame sits outside the picture: keep the name clear of it */
 .p1 .person { gap: calc(.6vh + .7vw); }
 .p1.many .pd-pic { outline-width: .2vw; outline-offset: .2vw; }
@@ -317,10 +346,10 @@ body.stage {
 .podium:has(.many) .p1 .pd-step { height: 16vh; } .podium:has(.many) .p2 .pd-step { height: 11vh; } .podium:has(.many) .p3 .pd-step { height: 7.5vh; }
 .podium:has(.many) .p1 .pd-step span { font-size: min(8vw, 12vh); } .podium:has(.many) .p2 .pd-step span { font-size: min(6vw, 8.5vh); }
 .podium:has(.many) .p3 .pd-step span { font-size: min(4.6vw, 6vh); }
-.psplit { font-size: min(.95vw, 1.7vh); color: var(--stage-muted); }
-.pvotes { font-size: min(1.2vw, 2.2vh); color: var(--stage-muted); }
+.psplit { font-size: max(12px, min(.95vw, 1.7vh)); color: var(--stage-muted); }
+.pvotes { font-size: max(12px, min(1.2vw, 2.2vh)); color: var(--stage-muted); }
 .pvotes b { font-family: var(--font-round); font-size: min(2.4vw, 4.4vh); color: var(--stage-gold); margin-right: .3vw; font-variant-numeric: tabular-nums; }
-.tie { display: inline-block; padding: .3vh 1vw; border-radius: 999px; background: var(--stage-gold); color: var(--stage-on-gold); font-weight: 700; font-size: min(1.1vw, 2vh); }
+.tie { display: inline-block; padding: .3vh 1vw; border-radius: 999px; background: var(--stage-gold); color: var(--stage-on-gold); font-weight: 700; font-size: max(12px, min(1.1vw, 2vh)); }
 .q { font-family: var(--font-round); font-weight: 700; font-size: min(8vw, 16vh); line-height: 1; color: var(--stage-line); }
 .waiting .q { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
@@ -356,11 +385,15 @@ body.stage {
 .snd-btn[aria-pressed="true"] .bgm-off { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
+  /* base.css makes every property (font sizes too) transition for .01ms here, so fitText would read the old size and
+     never fit a name: on the big screen nothing transitions at all */
+  body.stage *, body.stage *::before, body.stage *::after { transition: none !important; }
   .confetti { display: none; }
   .intro, .rows.turn li, .got, .solo-glow, .solo-fx, .pop .pd-top, .s-clock b.urgent { animation: none; }
   .bar i { transition: none; }
-  .ch-e { animation-name: ch-fade; bottom: 8vh; }
-  .ch-t { left: 3vw; animation: ch-fade 6s linear forwards; }
+  /* base.css cuts every animation to .01ms (!important), which would remove a cheer at once: cheers fade in place */
+  body.stage .ch-e { animation: ch-fade 3.4s linear forwards !important; bottom: 8vh; }
+  body.stage .ch-t { left: 3vw; animation: ch-fade 6s linear forwards !important; }
   @keyframes ch-fade { 0%, 100% { opacity: 0; } 10%, 85% { opacity: 1; } }
 }
 
@@ -369,30 +402,30 @@ body.stage {
   body.stage { overflow: auto; height: auto; min-height: 100vh; }
   .stage-in { height: auto; min-height: calc(100vh - 7vh); margin: 2vh 3vw 3vh; padding: 3vh 4vw; border-radius: 6vw; overflow: visible; gap: 3vw; }
   .s-hd { flex-direction: column; align-items: flex-start; gap: 2vw; }
-  .s-event { font-size: clamp(12px, 3.6vw, 16px); -webkit-line-clamp: 2; }
-  .s-title, .compact .s-title { font-size: clamp(22px, 7.4vw, 34px); -webkit-line-clamp: 3; }
+  .s-event { font-size: clamp(.875rem, 3.6vw, 1rem); -webkit-line-clamp: 2; }
+  .s-title, .compact .s-title { font-size: clamp(1.375rem, 7.4vw, 2.125rem); -webkit-line-clamp: 3; }
   .s-right { justify-content: flex-start; gap: 2vw; }
-  .pill { font-size: clamp(12px, 3.4vw, 15px); padding: 1vw 3vw; }
-  .legend { font-size: clamp(11px, 3vw, 14px); gap: 3vw; }
-  .s-clock { padding: 1vw 1vw 1vw 3.4vw; gap: 2vw; } .s-clock span { font-size: clamp(12px, 3.4vw, 15px); } .s-clock b { font-size: clamp(18px, 6vw, 26px); padding: .2vh 3vw; }
+  .pill { font-size: clamp(.875rem, 3.4vw, .9375rem); padding: 1vw 3vw; }
+  .legend { font-size: .875rem; gap: 3vw; }
+  .s-clock { padding: 1vw 1vw 1vw 3.4vw; gap: 2vw; } .s-clock span { font-size: clamp(.875rem, 3.4vw, .9375rem); } .s-clock b { font-size: clamp(1.125rem, 6vw, 1.625rem); padding: .2vh 3vw; }
   .s-body { grid-template-columns: minmax(0, 1fr); }
   .qr-panel, .mq, .lv-qr { display: none; } /* the phone is already here; nothing to scan */
   /* 13 and more: the counter lives in the QR panel; on a phone only the counter shows, above the names */
   .qr-panel:has(.counter) { display: block; order: -1; justify-self: start; padding: 0; background: none; border: 0; box-shadow: none; }
   .qr-panel:has(.counter) > :not(.counter) { display: none; }
   .qr-panel .counter { flex-direction: row; align-items: baseline; gap: 2vw; padding: 0; }
-  .qr-panel .counter .n { font-size: clamp(40px, 14vw, 64px); } .qr-panel .counter .t { font-size: clamp(14px, 4.4vw, 20px); }
+  .qr-panel .counter .n { font-size: clamp(2.5rem, 14vw, 4rem); } .qr-panel .counter .t { font-size: clamp(.875rem, 4.4vw, 1.25rem); }
   .lobby { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; gap: 4vh; padding: 0; }
   .lobby .qr-big, .lobby.has-howto .qr-big { width: 66vw; height: 66vw; }
-  .lb-name, .lobby.has-howto .lb-name { font-size: clamp(22px, 7vw, 34px); }
-  .lobby .scan, .lobby.has-howto .scan { font-size: clamp(18px, 5vw, 24px); } .lobby .url { font-size: clamp(12px, 3.4vw, 16px); }
-  .lb-open { justify-content: center; gap: 2vw; } .lb-open li { font-size: clamp(12px, 3.6vw, 16px); padding: 1vw 3.4vw; }
-  .howto { text-align: left; } .howto h2 { font-size: clamp(18px, 5.4vw, 24px); } .howto h2 small { display: block; margin: 1vw 0 0; }
+  .lb-name, .lobby.has-howto .lb-name { font-size: clamp(1.375rem, 7vw, 2.125rem); }
+  .lobby .scan, .lobby.has-howto .scan { font-size: clamp(1.125rem, 5vw, 1.5rem); } .lobby .url { font-size: clamp(.875rem, 3.4vw, 1rem); }
+  .lb-open { justify-content: center; gap: 2vw; } .lb-open li { font-size: clamp(.875rem, 3.6vw, 1rem); padding: 1vw 3.4vw; }
+  .howto { text-align: left; } .howto h2 { font-size: clamp(1.125rem, 5.4vw, 1.5rem); } .howto h2 small { display: block; margin: 1vw 0 0; }
   .steps { grid-template-columns: minmax(0, 1fr); gap: 2.4vw; }
   .steps li { padding: 3vw 4vw; border-radius: 4vw; }
-  .st-n { width: 9vw; height: 9vw; font-size: clamp(14px, 4.4vw, 20px); } .st-ic { width: 8vw; height: 8vw; right: 4vw; top: 3vw; }
-  .steps b { font-size: clamp(14px, 4.2vw, 19px); } .steps small { font-size: clamp(12px, 3.4vw, 15px); }
-  .counter .n { font-size: clamp(40px, 14vw, 64px); } .counter .t { font-size: clamp(14px, 4.4vw, 20px); }
+  .st-n { width: 9vw; height: 9vw; font-size: clamp(.875rem, 4.4vw, 1.25rem); } .st-ic { width: 8vw; height: 8vw; right: 4vw; top: 3vw; }
+  .steps b { font-size: clamp(.875rem, 4.2vw, 1.1875rem); } .steps small { font-size: clamp(.875rem, 3.4vw, .9375rem); }
+  .counter .n { font-size: clamp(2.5rem, 14vw, 4rem); } .counter .t { font-size: clamp(.875rem, 4.4vw, 1.25rem); }
   .h-row { flex-direction: column; align-items: flex-start; gap: 2vw; }
   .c-grid, .c-grid.cards, .c-grid.tags { max-height: none; grid-auto-rows: auto; overflow: visible; margin: 0; padding: 0; gap: 2.4vw; }
   .c-grid.cards, .c-grid.few { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -400,8 +433,8 @@ body.stage {
   .c-grid.cards .c-card { padding: 2vw; border-radius: 4vw; }
   .c-grid.cards .c-pic { aspect-ratio: 1; }
   .c-grid.cards .c-pic.ini { font-size: 16vw; }
-  .c-grid .nm, .c-grid.cards .nm, .c-grid.few .nm, .c-grid.tags .nm { font-size: clamp(13px, 3.8vw, 17px); }
-  .c-grid .chip, .c-grid.tags .chip, .c-grid .c-txt .chip { font-size: clamp(10px, 2.8vw, 13px); }
+  .c-grid .nm, .c-grid.cards .nm, .c-grid.few .nm, .c-grid.tags .nm { font-size: clamp(.875rem, 3.8vw, 1.0625rem); }
+  .c-grid .chip, .c-grid.tags .chip, .c-grid .c-txt .chip { font-size: .875rem; }
   .c-grid.tags { grid-template-columns: minmax(0, 1fr); }
   .c-grid.tags .c-card { padding: 2vw; border-radius: 3.4vw; gap: 3vw; }
   .c-grid.tags .c-pic { width: 13vw; height: 13vw; } .c-grid.tags .c-pic.ini { font-size: 6vw; }
@@ -409,27 +442,27 @@ body.stage {
   .i-band { height: 18vw; }
   .intro, .intro.no-photo { grid-template-columns: minmax(0, 1fr); gap: 3vh; padding: 0; }
   .i-photo, .i-curtain { height: auto; width: calc(100% - 6vw); order: -1; justify-self: center; margin: 3vw; }
-  .i-lbl { font-size: clamp(13px, 4vw, 18px); } .i-no { font-size: clamp(56px, 20vw, 96px); } .i-curtain .i-no { font-size: 36vw; }
-  .i-name { font-size: clamp(22px, 7vw, 34px); } .i-dept { font-size: clamp(14px, 4.2vw, 19px); } .i-concept { font-size: clamp(14px, 4vw, 18px); padding: 2vw 3vw; border-left-width: 1.2vw; }
-  .i-prog { font-size: clamp(12px, 3.4vw, 15px); gap: 3vw; } .i-dots { max-width: none; } .i-dots li { width: 2vw; height: 2vw; } .i-dots li.now { width: 6vw; }
-  .ch-e { font-size: 10vw; } .ch-t { font-size: clamp(15px, 4.6vw, 20px); }
+  .i-lbl { font-size: clamp(.875rem, 4vw, 1.125rem); } .i-no { font-size: clamp(3.5rem, 20vw, 6rem); } .i-curtain .i-no { font-size: 36vw; }
+  .i-name { font-size: clamp(1.375rem, 7vw, 2.125rem); } .i-dept { font-size: clamp(.875rem, 4.2vw, 1.1875rem); } .i-concept { font-size: clamp(.875rem, 4vw, 1.125rem); padding: 2vw 3vw; border-left-width: 1.2vw; }
+  .i-prog { font-size: clamp(.875rem, 3.4vw, .9375rem); gap: 3vw; } .i-dots { max-width: none; } .i-dots li { width: 2vw; height: 2vw; } .i-dots li.now { width: 6vw; }
+  .ch-e { font-size: 10vw; } .ch-t { font-size: clamp(.9375rem, 4.6vw, 1.25rem); }
   /* live on a phone: the leader as a card, then everyone else in one scrolling list */
   .live { grid-template-columns: minmax(0, 1fr); flex: none; gap: 3vw; }
   .lv-top { grid-template-rows: none; }
   .t-card { padding: 2.4vw; gap: 2vw; border-radius: 5vw; }
   .t-photo { aspect-ratio: auto; height: min(80vw, 50vh); }
   .t-pic.ini { font-size: 30vw; }
-  .t-name, .t1 .t-name { font-size: clamp(16px, 5vw, 24px); }
-  .t1 .t-score b { font-size: clamp(32px, 11vw, 48px); } .split, .t1 .split { font-size: clamp(11px, 3vw, 14px); }
-  .medal, .t1 .medal { min-width: 12vw; height: 12vw; font-size: clamp(16px, 5.4vw, 26px); left: 2.4vw; top: 2.4vw; }
+  .t-name, .t1 .t-name { font-size: clamp(1rem, 5vw, 1.5rem); }
+  .t1 .t-score b { font-size: clamp(2rem, 11vw, 3rem); } .split, .t1 .split { font-size: .875rem; }
+  .medal, .t1 .medal { min-width: 12vw; height: 12vw; font-size: clamp(1rem, 5.4vw, 1.625rem); left: 2.4vw; top: 2.4vw; }
   .bar, .t1 .bar { height: 8px; }
   .rows.all { grid-template-rows: none; gap: 2vw; }
   .rows.all li { grid-template-columns: 8vw 11vw minmax(0, 1fr) auto; grid-template-areas: "pos pic nm v" "pos pic bar v"; row-gap: 1vw; column-gap: 2.6vw; padding: 2vw 3vw; border-radius: 3.4vw; }
-  .rows.all .r-pos { grid-area: pos; font-size: clamp(14px, 4.4vw, 20px); }
+  .rows.all .r-pos { grid-area: pos; font-size: clamp(.875rem, 4.4vw, 1.25rem); }
   .rows.all .r-pic { grid-area: pic; height: 11vw; } .rows.all .r-pic.ini { font-size: 5vw; }
-  .rows.all .r-nm { grid-area: nm; font-size: clamp(14px, 4.2vw, 19px); white-space: normal; }
-  .rows.all .r-bar { grid-area: bar; } .rows.all .r-bar .split { font-size: clamp(11px, 2.9vw, 13px); white-space: normal; }
-  .rows.all .r-v { grid-area: v; font-size: clamp(18px, 5.6vw, 26px); }
+  .rows.all .r-nm { grid-area: nm; font-size: clamp(.875rem, 4.2vw, 1.1875rem); white-space: normal; }
+  .rows.all .r-bar { grid-area: bar; } .rows.all .r-bar .split { font-size: .875rem; white-space: normal; }
+  .rows.all .r-v { grid-area: v; font-size: clamp(1.125rem, 5.6vw, 1.625rem); }
   .podium { grid-template-columns: minmax(0, 1fr); gap: 4vw; padding: 0; }
   .pd { order: 2; grid-template-rows: auto auto; } .pd.p1 { order: 1; } .pd.p3 { order: 3; }
   .pd-top { padding: 4vw 0 2vw; gap: 2vw; }
@@ -439,17 +472,20 @@ body.stage {
   .many .person, .crowd .person { width: auto; max-width: 28vw; }
   .podium:has(.many) .p1 .pd-step, .podium:has(.many) .p2 .pd-step, .podium:has(.many) .p3 .pd-step { height: 14vw; }
   .podium:has(.many) .pd-step span { font-size: 9vw; }
-  .pname, .p1 .pname { font-size: clamp(15px, 4.8vw, 22px); max-width: 80vw; } .many .pname, .p1.many .pname, .crowd .pname { font-size: clamp(13px, 3.6vw, 16px); }
-  .pvotes { font-size: clamp(12px, 3.6vw, 16px); } .pvotes b { font-size: clamp(20px, 7vw, 30px); } .psplit { font-size: clamp(11px, 3vw, 14px); }
-  .tie { font-size: clamp(12px, 3.4vw, 15px); padding: 1vw 3vw; } .q { font-size: 22vw; } .drum { font-size: clamp(16px, 5vw, 22px); }
-  .pd-none { font-size: clamp(13px, 3.8vw, 17px); }
+  .pname, .p1 .pname { font-size: clamp(.9375rem, 4.8vw, 1.375rem); max-width: 80vw; } .many .pname, .p1.many .pname, .crowd .pname { font-size: clamp(.875rem, 3.6vw, 1rem); }
+  .pvotes { font-size: clamp(.875rem, 3.6vw, 1rem); } .pvotes b { font-size: clamp(1.25rem, 7vw, 1.875rem); } .psplit { font-size: .875rem; }
+  .tie { font-size: clamp(.875rem, 3.4vw, .9375rem); padding: 1vw 3vw; } .q { font-size: 22vw; } .drum { font-size: clamp(1rem, 5vw, 1.375rem); }
+  .pd-none { font-size: clamp(.875rem, 3.8vw, 1.0625rem); }
+  /* chips and departments keep the phone's text size too (never under .875rem) */
+  .t-name .chip, .r-nm .chip, .pname .chip { font-size: max(.875rem, .7em); }
+  .nm-d, .r-nm .nm-d, .c-grid.tags .nm-d { font-size: max(.875rem, .78em); }
   /* corner buttons sit under the page instead of floating over cards while it scrolls */
   .fs-btn { display: none; }
   .home-btn { position: relative; left: auto; bottom: auto; display: block; width: max-content; margin: 0 auto 2vh; }
   .corner-r { position: static; justify-content: center; margin: 0 auto 4vh; }
   body.stage .snd-btn { opacity: 1; width: 38px; height: 38px; }
   body.stage .snd-btn svg { width: 19px; height: 19px; }
-  body.stage .hype-hint { font-size: 14px; padding: 8px 14px; bottom: 3vw; }
+  body.stage .hype-hint { font-size: .875rem; padding: 8px 14px; bottom: 3vw; }
 }
 /* phones held sideways and other short windows: the page scrolls instead of cutting rows off */
 @media (max-height: 500px) {
@@ -462,4 +498,26 @@ body.stage {
   body.stage .snd-btn { width: 34px; height: 34px; opacity: 1; }
   body.stage .snd-btn svg { width: 17px; height: 17px; }
   body.stage .hype-hint { font-size: 13px; padding: 6px 12px; }
+  /* the intro gets a real height, so the photo or curtain card fits it instead of growing past the screen */
+  body.stage .intro { height: max(84vh, 280px); }
+  /* sizes follow the height on a projector; a phone held sideways is only 320-500 px tall, so text keeps a floor:
+     .875rem for names and what guests read, .75rem for labels */
+  body.stage .s-event, body.stage .pill, body.stage .legend, body.stage .s-clock span, body.stage .qr-panel .url, body.stage .lobby .url,
+  body.stage .lb-open li, body.stage .ht-topics li, body.stage .steps small, body.stage .i-prog, body.stage .split, body.stage .pg-h span,
+  body.stage .r-bar .split, body.stage .pg-f .hint, body.stage .mq span, body.stage .lv-qr span, body.stage .psplit, body.stage .pvotes,
+  body.stage .tie { font-size: .75rem; }
+  body.stage .chip { font-size: max(.75rem, .7em); }
+  body.stage .nm-d, body.stage .c-grid .nm-d { font-size: max(.75rem, .78em); }
+  body.stage .howto h2 small { font-size: .75rem; }
+  body.stage .qr-panel .lbl, body.stage .steps b, body.stage .counter .t, body.stage .c-grid.cards .c-txt, body.stage .i-lbl, body.stage .i-dept,
+  body.stage .i-concept, body.stage .t-name, body.stage .pg-h b, body.stage .r-nm, body.stage .r-pos, body.stage .mq b, body.stage .drum,
+  body.stage .pname, body.stage .many .pname, body.stage .pd-none, body.stage .howto h2, body.stage .r-v, body.stage .lv-qr b { font-size: .875rem; }
+  body.stage .t1 .t-name, body.stage .p1 .pname { font-size: .9375rem; }
+  body.stage .medal, body.stage .r-pic.ini { font-size: .75rem; }
+  /* name tags (13 and more) keep the name floor too; their rows grow to hold it, since the page scrolls here */
+  body.stage .c-grid.tags .c-txt { font-size: max(var(--tag-f, 2.2vh), .875rem); }
+  body.stage .c-grid.tags { grid-auto-rows: minmax(var(--row-h, 0px), auto); max-height: none; overflow: visible; }
+  /* the podium grows to hold its people (the page scrolls) instead of letting a tie run into its points */
+  body.stage .pd { grid-template-rows: minmax(min-content, 1fr) auto; }
+  body.stage .many .ppl { flex-shrink: 0; }
 }

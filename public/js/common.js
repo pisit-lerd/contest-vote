@@ -62,12 +62,14 @@ const ICONS = {
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 let toastTimer;
+/** time a toast stays: long enough to read a long message (about 60 ms a character), 2.5 s at least, 8 s at most */
+const toastMs = (msg) => Math.min(8000, Math.max(2500, String(msg ?? '').length * 60));
 function toast(msg) {
   let el = $('#toast');
   if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
   el.textContent = msg; el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2500);
+  toastTimer = setTimeout(() => { el.hidden = true; }, toastMs(msg));
 }
 
 /**
@@ -119,21 +121,32 @@ function blockStream() {
 }
 
 /**
- * liveStream(streamUrl, onData, onState, { stateUrl, pollMs }) → stop()
+ * liveStream(streamUrl, onData, onState, { stateUrl, pollMs, alwaysOn }) → stop()
  * stateUrl defaults to streamUrl with /stream → /state. onData only fires when the data changed.
+ * A tab hidden for HIDDEN_CLOSE_MS closes its stream (over plain http a browser gets 6 connections per host, and
+ * every open tab held one, so a few forgotten tabs left the next page waiting); it reads the state again and
+ * reopens the stream when shown. alwaysOn keeps the stream through hiding; it defaults to true on the big screen
+ * (/screen), which must stay live even behind another window. (The registration desk, /checkin, does not use
+ * liveStream: checkin.js polls its own ticket every 1.5 s and skips polls while the tab is hidden; the /checkin
+ * match below only matters if it ever does.)
  */
+const HIDDEN_CLOSE_MS = 30000;
 function liveStream(url, onData, onState, opts = {}) {
   const stateUrl = opts.stateUrl || url.replace(/\/stream$/, '/state');
   const pollMs = opts.pollMs || 3000;
+  const alwaysOn = opts.alwaysOn ?? /^\/(screen|checkin)(\/|\.html)?$/.test(location.pathname);
+  let hiddenTimer = null; let paused = false; // paused: stream closed because the tab stayed hidden
   let es = null; let streaming = false; let stopped = false; let silentDrops = 0;
   let last = null; let lastPollOkAt = 0; let pollTimer = null; let watchTimer = null; let retryTimer = null; let polling = false;
   const setState = (ok) => onState && onState(ok);
-  // Snapshots carry the server's clock (now), which differs on every reply: it only corrects the countdowns here and
-  // is left out of the change check, so a poll that brings nothing new does not rebuild the page (and wipe a form
-  // the guest is typing in).
-  const deliver = (text) => {
+  // Snapshots carry the server's clock (now: in each stream message, and in the X-Server-Now header of each poll, so
+  // a cached snapshot still brings the clock of its moment). It only corrects the countdowns here and is left out of
+  // the change check, so a poll that brings nothing new does not rebuild the page (and wipe a form the guest is
+  // typing in).
+  const deliver = (text, clock) => {
     let data; try { data = JSON.parse(text); } catch { return; }
     if (!data || typeof data !== 'object') return;
+    if (clock > 0) data.now = clock; // pages read data.now as before
     noteServerTime(data.now);
     const { now, ...rest } = data; // eslint-disable-line no-unused-vars
     const key = JSON.stringify(rest);
@@ -149,9 +162,10 @@ function liveStream(url, onData, onState, opts = {}) {
       const res = await fetch(stateUrl, { cache: 'no-cache', credentials: 'same-origin' });
       if (!res.ok) throw new Error(String(res.status));
       const text = await res.text();
+      const clock = Number(res.headers && res.headers.get('X-Server-Now'));
       // once the stream is delivering, a reply that was already in flight may be older: drop it
       lastPollOkAt = Date.now();
-      if (!stopped && !streaming) { deliver(text); setState(true); }
+      if (!stopped && !streaming) { deliver(text, clock); setState(true); }
     } catch { if (!stopped && !streaming) setState(false); }
     polling = false;
     schedulePoll();
@@ -160,8 +174,22 @@ function liveStream(url, onData, onState, opts = {}) {
     if (stopped || streaming || pollTimer || document.hidden) return; // hidden tab: resume on visible
     pollTimer = setTimeout(poll, pollMs * (0.8 + Math.random() * 0.4)); // jitter: phones don't sync up
   }
+  function pause() {
+    hiddenTimer = null;
+    if (stopped || !document.hidden) return;
+    paused = true;
+    clearTimeout(watchTimer); clearTimeout(retryTimer); clearTimeout(pollTimer); pollTimer = null;
+    if (es) { es.close(); es = null; }
+    streaming = false;
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden || stopped) return;
+    if (stopped) return;
+    if (document.hidden) {
+      if (!alwaysOn && !hiddenTimer) hiddenTimer = setTimeout(pause, HIDDEN_CLOSE_MS);
+      return;
+    }
+    clearTimeout(hiddenTimer); hiddenTimer = null;
+    if (paused) { paused = false; poll(); openStream(); return; } // fresh state now, stream again
     // phone woke up: a stream that slept may be dead without an error → check right away
     if (streaming && Date.now() - lastEventAt > 20000) dropStream(true);
     else if (!streaming) poll();
@@ -178,7 +206,7 @@ function liveStream(url, onData, onState, opts = {}) {
     if (retry && !stopped) retryTimer = setTimeout(openStream, STREAM_RETRY_MS);
   }
   function openStream() {
-    if (stopped || es || streamBlocked()) return;
+    if (stopped || paused || es || streamBlocked()) return;
     let got = false;
     const src = new EventSource(url);
     es = src;
@@ -216,12 +244,15 @@ function liveStream(url, onData, onState, opts = {}) {
     if (es) { es.close(); es = null; }
     streaming = false;
   });
-  window.addEventListener('pageshow', (e) => { if (e.persisted && !stopped) { poll(); openStream(); } });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted && !stopped) { clearTimeout(hiddenTimer); hiddenTimer = null; paused = false; poll(); openStream(); }
+  });
   poll();
   openStream();
+  if (document.hidden && !alwaysOn) hiddenTimer = setTimeout(pause, HIDDEN_CLOSE_MS); // opened in a background tab
   return () => {
     stopped = true;
-    clearTimeout(pollTimer); clearTimeout(watchTimer); clearTimeout(retryTimer);
+    clearTimeout(pollTimer); clearTimeout(watchTimer); clearTimeout(retryTimer); clearTimeout(hiddenTimer);
     if (es) { es.close(); es = null; }
   };
 }

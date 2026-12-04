@@ -63,6 +63,25 @@ async function loadMine() {
   P.mineLoaded = true;
 }
 
+/* the admin approving, rejecting or closing a topic changes the guest's entry cards: reload them, and redraw only
+   when something changed (the topic list, or the entry being edited, which may no longer be editable) */
+async function refreshMine() {
+  if (refreshMine.busy) return;
+  refreshMine.busy = true;
+  const before = JSON.stringify(P.mine);
+  try { await loadMine(); } finally { refreshMine.busy = false; }
+  if (JSON.stringify(P.mine) === before) return;
+  if (P.screen === 'contest') renderContestList();
+  else if (P.screen === 'cform' && P.editId) renderContestForm();
+}
+/* what in the live state can change those cards: topics taking photos, and the status and contestant count of
+   the topics the guest has entered (an approval adds a contestant) */
+function mineSig(data) {
+  const ids = new Set(P.mine.map((e) => e.topicId));
+  return JSON.stringify([(data.entries?.topics || []).map((t) => [t.id, t.auto, t.live, t.guestVoting]),
+    (data.topics || []).filter((t) => ids.has(t.id)).map((t) => [t.id, t.status, t.guestVoting, (t.contestants || []).length])]);
+}
+
 /* ---------- live event data: name, topics, whether entries / Drive are on ---------- */
 function setText(sel, t) { const e = $(sel); if (e && e.textContent !== t) e.textContent = t; }
 function renderHome() {
@@ -74,21 +93,28 @@ function renderHome() {
   const people = topics.reduce((n, t) => n + t.contestants.length, 0);
   setText('#heroTopics', String(topics.length));
   setText('#heroEntries', String(people));
-  const open = topics.filter((t) => t.status === 'open').length;
+  // a special-points-only topic (guestVoting false) is open but takes no votes: the pill and its countdown count
+  // only the topics guests can vote in, and say "คะแนนพิเศษ" when those are all that is open
+  const votable = topics.filter((t) => t.status === 'open' && t.guestVoting !== false);
+  const bonusOnly = topics.filter((t) => t.status === 'open' && t.guestVoting === false);
+  const bonusRound = !votable.length && bonusOnly.length > 0;
   const timer = $('#heroTimer');
-  timer.classList.toggle('voting', open > 0);
+  timer.classList.toggle('voting', votable.length > 0 || bonusRound);
   const cd = $('#heroCountdown');
-  // the soonest closing time among open topics, counted down like the design's pill
-  const next = topics.filter((t) => t.status === 'open' && t.closesAt).sort((a, b) => a.closesAt - b.closesAt)[0];
+  // the soonest closing time among the counted topics, counted down like the design's pill
+  const next = (bonusRound ? bonusOnly : votable).filter((t) => t.closesAt).sort((a, b) => a.closesAt - b.closesAt)[0];
   if (next) {
-    setText('#heroTimerLabel', `โหวตได้ถึง ${fmtClock(next.closesAt)} น. · อีก`);
+    setText('#heroTimerLabel', bonusRound ? `คะแนนพิเศษ · ปิดรอบ ${fmtClock(next.closesAt)} น. · อีก` : `โหวตได้ถึง ${fmtClock(next.closesAt)} น. · อีก`);
     cd.dataset.deadline = next.closesAt; cd.dataset.done = 'หมดเวลา'; cd.textContent = fmtLeft(next.closesAt - serverNow());
   } else {
     delete cd.dataset.deadline;
-    if (open) { setText('#heroTimerLabel', 'เปิดโหวตอยู่ ·'); setText('#heroCountdown', `${open} หัวข้อ`); }
-    else if (topics.length && topics.every((t) => t.status === 'closed')) { setText('#heroTimerLabel', 'ปิดโหวตแล้ว'); setText('#heroCountdown', ''); }
+    if (votable.length) { setText('#heroTimerLabel', 'เปิดโหวตอยู่ ·'); setText('#heroCountdown', `${votable.length} หัวข้อ`); }
+    else if (bonusRound) { setText('#heroTimerLabel', 'รอบนี้แข่งด้วยคะแนนพิเศษ'); setText('#heroCountdown', ''); }
+    else if (topics.length && topics.every((t) => t.status === 'closed')) { setText('#heroTimerLabel', topics.every((t) => t.guestVoting === false) ? 'ปิดรอบแล้ว' : 'ปิดโหวตแล้ว'); setText('#heroCountdown', ''); }
     else { setText('#heroTimerLabel', 'ยังไม่เปิดโหวต'); setText('#heroCountdown', ''); }
   }
+  // nothing to vote for right now: Live Score takes the gold, "ลงชื่อโหวต" stays (closed results, the next round)
+  $('.bh-actions').classList.toggle('bonus-round', bonusRound);
   $('#heroCountdown').hidden = !$('#heroCountdown').textContent;
   // Live Score and voting open once the admin opens a topic (they stay open afterwards for the results),
   // and during the contestant intro, when guests join to send cheers
@@ -129,11 +155,13 @@ function drawStage() {
 function fitStage(cv) {
   const st = cv && cv.closest('.stage'); if (!st || !st.offsetParent) return;
   const cs = getComputedStyle(st), pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  const ar = cv.width / cv.height, top = st.getBoundingClientRect().top;
+  // 4K screens zoom the page (party.css): screen measurements are turned back into the page's own pixels
+  const z = st.currentCSSZoom || 1, vh = innerHeight / z;
+  const ar = cv.width / cv.height, top = st.getBoundingClientRect().top / z;
   let H;
-  if (P.screen === 'booth') H = WIDE() ? $('#boothGo').getBoundingClientRect().bottom - top : Math.min(innerHeight * 0.28, 300);
-  else if (cv.id === 'stageC') H = WIDE() ? 380 : Math.min(innerHeight * 0.34, 300);
-  else H = WIDE() ? Math.min(innerHeight - 150, 720) : Math.min(innerHeight * 0.56, 560);
+  if (P.screen === 'booth') H = WIDE() ? $('#boothGo').getBoundingClientRect().bottom / z - top : Math.min(vh * 0.28, 300);
+  else if (cv.id === 'stageC') H = WIDE() ? 380 : Math.min(vh * 0.34, 300);
+  else H = WIDE() ? Math.min(vh - 150, 720) : Math.min(vh * 0.56, 560);
   H = Math.max(WIDE() ? 320 : 190, H);
   st.style.setProperty('--stage-w', Math.round((H - pad) * ar + pad) + 'px');
 }
@@ -156,6 +184,12 @@ function drawThumbs() {
     const on = b.dataset.frame === P.frame;
     b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1;
   }
+  framesHint();
+}
+/* "(เลื่อนดูได้ →)" only when some frames are out of view */
+function framesHint() {
+  const f = $('#frames');
+  if (f.offsetParent) $('#framesMore').hidden = f.scrollWidth <= f.clientWidth + 2;
 }
 function drawAll() { if (P.screen === 'booth' || P.screen === 'cform') { drawStage(); drawThumbs(); } }
 
@@ -236,8 +270,15 @@ function newTopic() {
 }
 const editing = () => (P.editId ? P.mine.find((e) => e.id === P.editId) || null : null);
 /* what happens to a new entry in this topic, in one line */
-const nextLine = (t) => (!t?.auto ? 'รูปจะรอแอดมินตรวจก่อนขึ้นให้โหวต'
-  : t.live ? 'รูปขึ้นหน้าโหวตและ Live Score ทันที' : 'รูปเข้าประกวดทันที และขึ้น Live Score เมื่อเปิดโหวต');
+/** a special-points-only topic (no guest votes), looked up among the topics taking photos and the public ones */
+const bonusTopic = (id) => {
+  const t = (P.pub?.entries.topics || []).find((x) => x.id === id) || (P.pub?.topics || []).find((x) => x.id === id);
+  return !!t && t.guestVoting === false;
+};
+const nextLine = (t) => (t?.guestVoting === false
+  ? (!t.auto ? 'รูปจะรอแอดมินตรวจก่อนขึ้น Live Score' : t.live ? 'รูปขึ้น Live Score ทันที' : 'รูปเข้าประกวดทันที และขึ้น Live Score เมื่อเปิดรอบ')
+  : !t?.auto ? 'รูปจะรอแอดมินตรวจก่อนขึ้นให้โหวต'
+    : t.live ? 'รูปขึ้นหน้าโหวตและ Live Score ทันที' : 'รูปเข้าประกวดทันที และขึ้น Live Score เมื่อเปิดโหวต');
 // what happens to an edit, from the server's answer for this entry
 const EDIT_NOTE = {
   replace: 'รูปใหม่จะแทนรูปเดิมที่รอแอดมินตรวจ',
@@ -258,6 +299,14 @@ function openTopicForm(t) {
 
 /* the guest's entry, in plain words: [pill kind, pill text, one line about it] */
 function entryState(e) {
+  // a special-points-only topic: nobody votes, the judges' points decide
+  if (bonusTopic(e.topicId)) {
+    if (!e.edit) return ['closed', 'ปิดรอบแล้ว', 'รอฟังประกาศผลได้เลย · แก้ไขไม่ได้แล้ว'];
+    if (e.status === 'pending') return ['wait', 'รอแอดมินตรวจ', 'ผ่านแล้วรูปจะขึ้น Live Score'];
+    if (e.changeRejected && !e.changePending) return ['no', 'รูปใหม่ไม่ผ่าน', 'ยังใช้รูปเดิมอยู่ แก้ไขใหม่ได้'];
+    if (e.live) return ['live', 'ขึ้น Live Score แล้ว', 'รอบนี้ตัดสินด้วยคะแนนพิเศษ ขอให้โชคดี 🍀'];
+    return ['done', 'เข้าประกวดแล้ว', 'รูปจะขึ้น Live Score เมื่อเปิดรอบ'];
+  }
   if (!e.edit) return ['closed', 'ปิดโหวตแล้ว', 'รอฟังประกาศผลได้เลย · แก้ไขไม่ได้แล้ว'];
   if (e.status === 'pending') return ['wait', 'รอแอดมินตรวจ', 'ผ่านแล้วรูปจะขึ้นให้เพื่อนๆ โหวต'];
   if (e.changeRejected && !e.changePending) return ['no', 'รูปใหม่ไม่ผ่าน', 'ยังใช้รูปเดิมอยู่ แก้ไขใหม่ได้'];
@@ -342,7 +391,7 @@ function pastEntries(list, open) {
 /* "แผนก": a dropdown of the admin's departments; with none set, the guest types it */
 function renderDeptChoice() {
   const ds = P.pub?.entries.departments || [], sel = $('#fDeptSel'), inp = $('#fDept');
-  sel.hidden = !ds.length; inp.hidden = !!ds.length;
+  sel.hidden = !ds.length; inp.hidden = !!ds.length; $('#fDeptHint').hidden = !!ds.length;
   $('#fDeptLabel').htmlFor = ds.length ? 'fDeptSel' : 'fDept';
   if (!ds.length) return;
   const key = JSON.stringify(ds);
@@ -357,6 +406,14 @@ const missingFields = () => [['name', !P.cName.trim()], ['dept', !P.cDept.trim()
 function renderContestForm() {
   const ed = editing();
   if (P.editId && !ed) { endEdit(); if (P.mineLoaded) return goScreen('contest', false); }
+  if (ed && !ed.edit && !P.submitting) {
+    // the admin closed the topic or took the photo out meanwhile: this entry cannot change any more
+    say(ed.status === 'rejected' ? 'รูปนี้ไม่ผ่านการตรวจ ส่งรูปใหม่เข้าหัวข้อนี้ได้'
+      : !ed.active ? 'แอดมินนำรูปนี้ออกจากการประกวดแล้ว' : bonusTopic(ed.topicId) ? 'หัวข้อนี้ปิดรอบแล้ว แก้ไขรูปไม่ได้แล้ว' : 'หัวข้อนี้ปิดโหวตแล้ว แก้ไขรูปไม่ได้แล้ว');
+    endEdit();
+    if (location.hash === '#cform') history.replaceState({ screen: 'contest' }, '', location.pathname + '#contest');
+    return goScreen('contest', false);
+  }
   const t = ed ? null : newTopic();
   if (!ed && !t && P.pub && !P.submitting) {
     // the topic stopped taking photos (or is taken) meanwhile: back to the list
@@ -369,7 +426,7 @@ function renderContestForm() {
   // editing: a bar that says which entry, with a way out
   $('#editBar').hidden = !ed;
   document.documentElement.classList.toggle('editing', !!ed);
-  if (ed) setText('#editBarSub', [ed.topic, ed.name].filter(Boolean).join(' · '));
+  if (ed) { const sub = [ed.topic, ed.name].filter(Boolean).join(' · '); setText('#editBarSub', sub); $('#editBarSub').title = sub; }
   $('#formTarget').hidden = !!ed;
   if (t) setText('#formTopic', t.title);
   $('#formChangeTopic').hidden = freeTopics().length < 2;
@@ -526,7 +583,7 @@ function startShoot() {
   if (SH.active) return;
   if (P.mode === 'contest' && !P.editId && !newTopic()) return goScreen('contest');
   Object.assign(SH, { active: true, cancelled: false, mode: P.mode, n: curN(), frame: curFrame(), shape: curShape(), cap: curCap(), shots: [], k: 0, stream: null, loop: null, live: liveCamera(), retried: false });
-  $('#shoot').hidden = false; document.body.classList.add('noscroll');
+  $('#shoot').hidden = false; $('#shoot').classList.toggle('no-hint', !SH.live); document.body.classList.add('noscroll');
   $('#shootErr').hidden = true; $('#shootNum').textContent = ''; $('#shootHint').hidden = true;
   $('#shootFlip').hidden = true; setText('#shootCancelT', 'ยกเลิก');
   $('#shootThumbs').replaceChildren();
@@ -557,7 +614,7 @@ function useCameraApp() {
   if (!SH.active) return;
   if (SH.loop) { clearInterval(SH.loop); SH.loop = null; }
   $('#liveVid').srcObject = null; releaseCamera();
-  SH.live = false; $('#shootErr').hidden = true; $('#shootFlip').hidden = true; setText('#shootCancelT', 'ยกเลิก');
+  SH.live = false; $('#shoot').classList.add('no-hint'); $('#shootErr').hidden = true; $('#shootFlip').hidden = true; setText('#shootCancelT', 'ยกเลิก');
   drawShoot(null); askPhoto();
 }
 async function runLive() {
@@ -722,6 +779,7 @@ async function uploadSheet() {
   try {
     await api('POST', '/api/booth', { photo: jpegUnder(R.c, 2.8 * 1024 * 1024) }, authHeaders());
     R.upload = 'ok'; R.state = 'done'; R.note = '';
+    setTimeout(showNextActions, 50);
   } catch (e) {
     // the server's wording may name the storage; only "too fast, try in N s" is passed on as is
     R.upload = null; R.state = 'fail';
@@ -735,11 +793,17 @@ async function pressSave() {
   const kept = keepOnPhone(R.ready); // first, while the tap still counts (iPhone share sheet)
   if (R.drive && !R.upload) return uploadSheet();
   const r = await kept;
-  if (r === 'saved') { R.state = 'done'; renderSave(); }
+  if (r === 'saved') { R.state = 'done'; renderSave(); setTimeout(showNextActions, 50); }
 }
 async function pressSaveLocal() {
   const r = await keepOnPhone(R.ready);
-  if (r === 'saved') { R.state = 'done'; R.note = ''; renderSave(); }
+  if (r === 'saved') { R.state = 'done'; R.note = ''; renderSave(); setTimeout(showNextActions, 50); }
+}
+/* saved on a phone: "ถ่ายอีกแผ่น" / "หน้าแรก" sit below the fold, so bring them into view */
+function showNextActions() {
+  if (R.tip || P.screen !== 'result' || !matchMedia('(max-width:819px)').matches) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  $('#resBooth .two-btn').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'end' });
 }
 function renderSave() {
   if (P.screen !== 'result') return;
@@ -812,14 +876,14 @@ async function submitContest() {
     const topic = newTopic();
     const r = await api('POST', '/api/entries', { name, dept, concept, photo, topicId: topic?.id }, entryHeaders());
     const added = r.entry && r.entry.status === 'approved', live = added && r.entry.live;
-    const tn = r.entry?.topic || topic?.title || '';
+    const tn = r.entry?.topic || topic?.title || '', bonus = bonusTopic(r.entry?.topicId || topic?.id);
     Object.assign(P, { topicId: null, contestShot: null, shotThumb: '', cName: '', cDept: '', cConcept: '', prefilled: false, formErr: false });
     await loadMe(); // the topic is taken now: what is left to enter decides the next button
     showDone({
       src: doneSrc, title: 'ส่งประกวดแล้ว!',
       text: (tn ? `หัวข้อ “${tn}” · ` : '') + (live ? 'รูปขึ้น Live Score แล้ว ขอให้โชคดี 🍀'
-        : added ? 'รูปเข้าประกวดแล้ว จะขึ้น Live Score เมื่อเปิดโหวต ขอให้โชคดี 🍀'
-          : 'รูปไปรอแอดมินตรวจแล้ว ผ่านแล้วจะขึ้นให้โหวต ขอให้โชคดี 🍀'),
+        : added ? `รูปเข้าประกวดแล้ว จะขึ้น Live Score เมื่อเปิด${bonus ? 'รอบ' : 'โหวต'} ขอให้โชคดี 🍀`
+          : `รูปไปรอแอดมินตรวจแล้ว ผ่านแล้วจะขึ้น${bonus ? ' Live Score' : 'ให้โหวต'} ขอให้โชคดี 🍀`),
     });
   } catch (e) {
     say(e.message || 'ส่งไม่สำเร็จ ลองอีกครั้ง');
@@ -833,12 +897,12 @@ async function submitContest() {
 async function submitEdit(name, dept, concept, photo, doneSrc) {
   try {
     const r = await api('PUT', `/api/entries/${encodeURIComponent(P.editId)}`, { name, dept, concept, photo }, entryHeaders());
-    const tn = r.entry?.topic ? `หัวข้อ “${r.entry.topic}” · ` : '';
+    const tn = r.entry?.topic ? `หัวข้อ “${r.entry.topic}” · ` : '', bonus = bonusTopic(r.entry?.topicId);
     endEdit();
     await loadMe();
-    const text = tn + (r.outcome === 'now' ? (r.entry?.live ? 'รูปใหม่ขึ้นแทนรูปเดิมแล้ว คะแนนเดิมยังอยู่ครบ 🍀' : 'รูปใหม่แทนรูปเดิมแล้ว จะขึ้น Live Score เมื่อเปิดโหวต 🍀')
+    const text = tn + (r.outcome === 'now' ? (r.entry?.live ? 'รูปใหม่ขึ้นแทนรูปเดิมแล้ว คะแนนเดิมยังอยู่ครบ 🍀' : `รูปใหม่แทนรูปเดิมแล้ว จะขึ้น Live Score เมื่อเปิด${bonus ? 'รอบ' : 'โหวต'} 🍀`)
       : r.outcome === 'review' ? 'รูปใหม่ไปรอแอดมินตรวจแล้ว ระหว่างนี้รูปเดิมยังขึ้นอยู่ คะแนนเดิมยังอยู่ครบ'
-        : 'แก้รูปที่รอแอดมินตรวจแล้ว ผ่านแล้วจะขึ้นให้โหวต 🍀');
+        : `แก้รูปที่รอแอดมินตรวจแล้ว ผ่านแล้วจะขึ้น${bonus ? ' Live Score' : 'ให้โหวต'} 🍀`);
     showDone({ src: doneSrc, title: 'บันทึกการแก้ไขแล้ว!', text });
   } catch (e) {
     say(e.message || 'บันทึกไม่สำเร็จ ลองอีกครั้ง');
@@ -949,7 +1013,7 @@ function bind() {
   $('#saveBtn').addEventListener('click', pressSave);
   $('#saveLocal').addEventListener('click', pressSaveLocal);
   $('#againBtn').addEventListener('click', () => { goScreen('booth'); startShoot(); });
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(refitStage, 120); });
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { refitStage(); framesHint(); }, 120); });
 }
 
 async function boot() {
@@ -971,9 +1035,14 @@ async function boot() {
       try { P.token = (await api('POST', '/api/join', {})).token; localStorage.setItem(TOKEN_KEY, P.token); await loadMe(); } catch {}
       P.joining = false;
     }
+    const sig = mineSig(data);
+    if (P.mineSig && sig !== P.mineSig && P.mineLoaded && ['contest', 'cform'].includes(P.screen)) refreshMine();
+    P.mineSig = sig;
     renderHome();
     if (['contest', 'booth', 'cform'].includes(P.screen)) renderScreen();
   });
+  // a gentle check while the topic list or an edit is open, for changes the live state does not show (a waiting photo rejected)
+  setInterval(() => { if ((P.screen === 'contest' || (P.screen === 'cform' && P.editId)) && !document.hidden && P.mineLoaded) refreshMine(); }, 15000);
 }
 boot();
 })();

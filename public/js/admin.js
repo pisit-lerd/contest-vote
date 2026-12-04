@@ -44,6 +44,15 @@ const STATUS = {
 const statusBadge = (s) => (typeof STATUS[s] === 'function' ? STATUS[s]() : STATUS[s]);
 const findT = (id) => A.st.topics.find((t) => t.id === id);
 const saveOpen = () => sessionStorage.setItem('openTopics', JSON.stringify([...A.openTopics]));
+// Wide screens (>= 1440px) get a control-panel layout: topic list on the left, one opened topic on the right.
+// Must match the min-width in admin.css. Below it (laptops, phones) any number of topics open in place.
+const WIDE = matchMedia('(min-width: 1440px)');
+/** whether topic `id` shows opened: in the wide layout only the most recently opened one, elsewhere every opened one */
+function topicOpen(id) {
+  if (!WIDE.matches) return A.openTopics.has(id);
+  const live = [...A.openTopics].filter((x) => findT(x));
+  return live[live.length - 1] === id;
+}
 const saveSetOpen = () => sessionStorage.setItem('setOpen', JSON.stringify([...A.setOpen]));
 /** "2 นาทีก่อน" for a guest's photo */
 function ago(iso) {
@@ -160,8 +169,13 @@ function renderShell() {
     <nav class="tabbar" aria-label="เมนูหลัก">${tabBtns(true)}</nav>`;
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { goTab(b.dataset.tab); window.scrollTo(0, 0); }));
   $('#logout').addEventListener('click', async () => { await api('POST', '/api/admin/logout').catch(() => {}); A.stopStream && A.stopStream(); renderLogin(); });
+  // sticky columns in the wide layout start right under the top bar, whose height changes with the tab and the text size
+  const top = $('.a-top');
+  if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', top.offsetHeight + 'px')).observe(top);
   renderMain();
 }
+// the topics tab is laid out differently on wide screens: build it again when the window crosses the breakpoint
+WIDE.addEventListener('change', () => { if (A.st && $('#main')) scheduleRender(); });
 
 /** switch tab; optionally open, scroll to and focus an element (settings rows open in place) */
 function goTab(tab, focusId) {
@@ -207,7 +221,7 @@ function renderChrome() {
   if (A.tab === 'screen') { strip.innerHTML = ''; return; }
   const n = screenNow();
   strip.innerHTML = `<button class="now-strip" type="button">${icon('monitor')}<span class="ns-lab">จอใหญ่ตอนนี้</span>
-    <b class="ns-v">${esc(n.topic)}</b><span class="ns-mode">· ${esc(n.mode)}</span><span class="ns-go">ควบคุม${icon('chevronRight')}</span></button>`;
+    <b class="ns-v">${esc(n.topic)}</b><span class="ns-mode">· ${esc(n.mode)}</span><span class="ns-go"><span class="ns-go-t">ควบคุม</span>${icon('chevronRight')}</span></button>`;
   strip.firstElementChild.addEventListener('click', () => { goTab('screen'); window.scrollTo(0, 0); });
 }
 
@@ -227,11 +241,36 @@ function renderMain() {
   noteServerTime(A.st.now); // countdowns only: the control device plays no time's-up sounds (no noteTopics)
   renderChrome();
   const y = window.scrollY;
+  const back = focusKey(main);
   // the first-run card sits on the tabs where its steps are done; the big-screen and results tabs need the room
   const setup = A.tab === 'topics' || A.tab === 'settings' ? setupCard() : '';
+  main.dataset.tab = A.tab; // wide-screen CSS lays out each tab's cards
   main.innerHTML = insecureBanner() + setup + ({ topics: tabTopics, screen: tabScreen, results: tabResults, settings: tabSettings })[A.tab]();
   bind(main);
   window.scrollTo(0, y);
+  // a live update rebuilds the page: keyboard focus goes back to the same control when it is still there
+  if (back && document.activeElement === document.body) main.querySelector(back)?.focus({ preventScroll: true });
+}
+/** a selector for the focused control in `main` that still finds it after a re-render (null: nothing to keep) */
+function focusKey(main) {
+  const el = document.activeElement;
+  if (!el || el === document.body || !main.contains(el)) return null;
+  // not text fields: after a save the form is empty again, and a kept focus would hold the keyboard and live updates
+  if (/INPUT|TEXTAREA/.test(el.tagName) && !/radio|checkbox|button|submit/.test(el.type)) return null;
+  if (el.id) return '#' + CSS.escape(el.id);
+  // "next" in the intro and reveal controls: focus moves on to the new "next" (its data-i / data-step change every
+  // step), so pressing Enter again goes forward and never lands on "เริ่มลุ้นใหม่" (step 0) by accident
+  const keep = el.getAttribute('data-keep');
+  if (keep) return `[data-keep="${CSS.escape(keep)}"]`;
+  // a switch's data-to names where it goes next, so it flips on every save: skip it there (data-act and data-id find
+  // the switch). Open/close-voting buttons keep it on purpose: focus does not stay on a button that now does the
+  // opposite, so a second Enter cannot close voting. data-mode and data-dir tell apart buttons sharing act and id.
+  const flips = el.getAttribute('role') === 'switch';
+  const keys = ['data-act', 'data-id', 'data-cid', ...(flips ? [] : ['data-to']), 'data-mode', 'data-dir', 'data-i', 'data-bid', 'data-min', 'data-go-tab', 'data-focus'];
+  const sel = keys.filter((k) => el.hasAttribute(k)).map((k) => `[${k}="${CSS.escape(el.getAttribute(k))}"]`).join('');
+  if (sel) return el.tagName.toLowerCase() + sel;
+  const box = el.tagName === 'SUMMARY' && el.parentElement.id;
+  return box ? `#${CSS.escape(box)} > summary` : null;
 }
 
 /* ---------- first-run checklist: one line "3/4 · ต่อไป: …" that goes away when done ---------- */
@@ -290,7 +329,8 @@ async function act(btn, area, fn, okMsg) {
   return busy(btn, async () => {
     try {
       const r = await fn();
-      delete A.errors[area];
+      // a success clears every error banner on the page, not just this area's: old failures are no longer current
+      A.errors = {};
       A.st = r && r.topics && r.event ? r : await api('GET', '/api/admin/state');
       if (okMsg) toast(okMsg);
       renderMain();
@@ -329,7 +369,15 @@ function tabTopics() {
       <div class="card center-state">${icon('trophy')}<h2 style="font-size:var(--fs-18)">ยังไม่มีหัวข้อประกวด</h2>
         <p class="muted">สร้างหัวข้อแรกด้านบน เช่น “ชุดสวยสุด” แล้วเพิ่มผู้เข้าประกวด จากนั้นกดเปิดโหวต</p></div>`;
   }
-  return entriesCard() + ts.map((t, i) => topicCard(t, i, ts.length)).join('') + newTopicForm(true);
+  if (!WIDE.matches) return entriesCard() + ts.map((t, i) => topicCard(t, i, ts.length)).join('') + newTopicForm(true);
+  // wide: the list on the left (opened topic left out), the opened topic or a hint on the right
+  const cards = ts.map((t, i) => [t, topicCard(t, i, ts.length)]);
+  const opened = cards.find(([t]) => topicOpen(t.id));
+  return entriesCard() + `<div class="t-split">
+    <div class="t-list">${cards.filter((c) => c !== opened).map((c) => c[1]).join('')}${newTopicForm(true)}</div>
+    <div class="t-detail">${opened ? opened[1]
+      : `<div class="t-pick-hint">${icon('chevronLeft')}<p>กดปุ่มลูกศรที่หัวข้อทางซ้าย เพื่อดูผู้เข้าประกวดและตั้งค่าของหัวข้อนั้นตรงนี้</p></div>`}</div>
+  </div>`;
 }
 
 function driveNote(d) {
@@ -393,6 +441,8 @@ function entriesCard() {
 /* "รับรูปจากแขก" inside one topic card: an on/off switch, what happens to a new photo, then the photos waiting */
 function intakeSection(t) {
   const en = t.entries || { open: false, mode: 'auto' }, on = !!en.open, auto = en.mode !== 'review';
+  // the server turns intake off when voting closes and refuses to turn it on for a closed topic (409)
+  const lockOff = t.status === 'closed' && !on;
   const es = (A.st.entries || []).filter((e) => e.topicId === t.id);
   const waiting = es.filter((e) => e.status === 'pending' || e.change);
   // checked = everything not pending; an approved entry with a new photo waiting is still approved (and also listed above)
@@ -405,9 +455,10 @@ function intakeSection(t) {
       <span class="in-t"><b id="in-h-${t.id}">รับรูปจากแขก</b>
         <span class="small muted">${on ? 'เปิดรับอยู่ · แขกเห็นหัวข้อนี้ในปุ่ม “ส่งประกวดชุด” ที่หน้าแรก'
           : 'ปิดอยู่ · แขกส่งรูปใหม่เข้าหัวข้อนี้ไม่ได้ (คนที่ส่งแล้วยังแก้รูปได้จนกว่าจะปิดโหวต)'}</span></span>
-      <button type="button" class="switch" role="switch" aria-checked="${on}" aria-labelledby="in-h-${t.id}" data-act="in-open" data-id="${t.id}" data-to="${on ? '0' : '1'}">
+      <button type="button" class="switch" role="switch" aria-checked="${on}" aria-labelledby="in-h-${t.id}" data-act="in-open" data-id="${t.id}" data-to="${on ? '0' : '1'}"${lockOff ? ` disabled aria-describedby="in-lock-${t.id}"` : ''}>
         <span aria-hidden="true">${on ? 'เปิดรับ' : 'ปิดอยู่'}</span><i aria-hidden="true"></i></button>
     </div>
+    ${lockOff ? `<p class="hint in-lock" id="in-lock-${t.id}">${icon('lock')}<span>หัวข้อนี้ปิดโหวตแล้ว จึงเปิดรับรูปไม่ได้ · กด “เปิดโหวตอีกครั้ง” ก่อน แล้วค่อยเปิดรับรูป</span></p>` : ''}
     <div class="in-mode">
       <span class="label" id="in-mode-${t.id}">เมื่อแขกส่งรูป</span>
       <div class="seg2" role="group" aria-labelledby="in-mode-${t.id}">
@@ -424,6 +475,35 @@ function intakeSection(t) {
   </section>`;
 }
 
+/* "ให้แขกโหวต": off makes a special-points-only round (e.g. round two decided by garlands sold to guests). The topic
+   still opens, closes, shows live and reveals; the server refuses new votes, and guests see the contestants and the
+   "ข้อความถึงแขก" (topic.guestNote) instead of pick buttons. */
+function guestVotingSection(t) {
+  const on = t.guestVoting !== false;
+  return `<section class="intake gv${on ? '' : ' gv-off'}" aria-labelledby="gv-h-${t.id}">
+    <div class="in-row"><span class="in-ic" aria-hidden="true">${icon(on ? 'check' : 'gift')}</span>
+      <span class="in-t"><b id="gv-h-${t.id}">ให้แขกโหวต</b>
+        <span class="small muted">${on ? 'เปิดอยู่ · แขกกดโหวตหัวข้อนี้ได้ตอนเปิดโหวต'
+          : `ปิดอยู่ · แข่งด้วยคะแนนพิเศษอย่างเดียว แขกเห็นผู้เข้าประกวดแต่กดโหวตไม่ได้${t.voters ? ` · โหวตที่แขกส่งไว้แล้ว ${nf(t.voters)} ใบยังนับรวม` : ''}`}</span></span>
+      <button type="button" class="switch" role="switch" aria-checked="${on}" aria-labelledby="gv-h-${t.id}" data-act="gv" data-id="${t.id}" data-to="${on ? '0' : '1'}">
+        <span aria-hidden="true">${on ? 'เปิด' : 'ปิดอยู่'}</span><i aria-hidden="true"></i></button>
+    </div>
+    ${on ? '' : `<div class="gv-note"><span class="label">ข้อความถึงแขก <span class="small muted">(ขึ้นหน้าโหวต)</span></span>
+      ${t.guestNote ? `<p class="gv-text">${esc(t.guestNote)}</p>` : '<p class="small muted">ยังไม่มี · เช่น บอกว่าซื้อพวงมาลัยได้ที่ไหน ราคาเท่าไร</p>'}
+      <button type="button" class="btn btn-sm" data-act="gv-note" data-id="${t.id}">${icon('pencil')}${t.guestNote ? 'แก้ข้อความ' : 'เขียนข้อความ'}</button></div>`}
+  </section>`;
+}
+function guestNoteDialog(t) {
+  formDialog('ข้อความถึงแขก', `
+    <div class="field"><label for="gn-text">ขึ้นหน้าโหวตของหัวข้อ “${esc(t.title)}”</label>
+      <textarea id="gn-text" name="guestNote" class="input" rows="4" maxlength="300" placeholder="เช่น ซื้อพวงมาลัยได้ที่โต๊ะหน้าเวที พวงละ 20 บาท = 1 คะแนน">${esc(t.guestNote || '')}</textarea>
+      <p class="hint">แขกทุกคนเห็นข้อความนี้ตอนปิด “ให้แขกโหวต” · หมายเหตุหัวข้อยังเห็นเฉพาะแอดมินเหมือนเดิม</p></div>`,
+  'บันทึกข้อความ', async (f) => {
+    await api('PUT', `/api/admin/topics/${t.id}`, { guestNote: f.querySelector('#gn-text').value });
+    toast('บันทึกข้อความถึงแขกแล้ว');
+  });
+}
+
 /* closing time for an open topic: the server closes it on time and refuses late votes */
 function deadlineRow(t) {
   const set = t.closesAt && t.closesAt > serverNow();
@@ -438,17 +518,22 @@ function deadlineRow(t) {
 
 const C_LIMIT = 8; // contestants shown before "ดูทั้งหมด"
 function topicCard(t, i, n) {
-  const open = A.openTopics.has(t.id);
+  const open = topicOpen(t.id);
+  const wide = open && WIDE.matches; // wide: switches in one column, contestants in the other
   const waiting = topicWaiting(t).length;
   const nC = t.contestants.length;
   const timed = t.status === 'open' && t.closesAt && t.closesAt > serverNow();
   const badges = [
     statusBadge(t.status),
+    t.guestVoting === false ? `<span class="badge badge-bonus">${icon('gift')}คะแนนพิเศษอย่างเดียว</span>` : '',
     timed ? `<span class="badge badge-time">${icon('clock')}ปิด ${fmtClock(t.closesAt)} · เหลือ <b data-deadline="${t.closesAt}">${fmtLeft(t.closesAt - serverNow())}</b></span>` : '',
     t.entries?.open ? `<span class="badge badge-intake"><i class="dot" aria-hidden="true"></i>รับรูปอยู่${waiting ? ` · <b>รอตรวจ ${waiting}</b>` : ''}</span>`
       : waiting ? `<span class="badge badge-intake">รอตรวจ ${waiting}</span>` : '<span class="badge badge-closed">ไม่รับรูป</span>',
   ].join('');
-  const meta = nC ? `เลือกได้ ${t.maxVotes} คน · ผู้เข้าประกวด ${nC} · โหวตแล้ว ${nf(t.voters)} คน`
+  // a special-points-only round has no turnout to show: say where its score comes from instead
+  const voted = t.guestVoting === false ? (t.voters ? `โหวตที่แขกส่งไว้แล้ว ${nf(t.voters)} ใบยังนับรวม` : 'แขกไม่โหวต นับคะแนนพิเศษ')
+    : `โหวตแล้ว ${nf(t.voters)} คน`;
+  const meta = nC ? `${t.guestVoting === false ? '' : `เลือกได้ ${t.maxVotes} คน · `}ผู้เข้าประกวด ${nC} · ${voted}`
     : 'ผู้เข้าประกวด 0 · เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต';
   const act1 = t.status === 'open'
     ? `<button class="btn t-main-btn" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวต</button>`
@@ -467,7 +552,10 @@ function topicCard(t, i, n) {
     ${A.errors['t-' + t.id] ? `<div class="t-err">${errBanner('t-' + t.id)}</div>` : ''}
     ${open ? `<div class="t-body" id="t-body-${t.id}">
       ${t.status === 'open' ? deadlineRow(t) : ''}
+      ${wide ? '<div class="t-cols"><div class="t-sw">' : ''}
+      ${guestVotingSection(t)}
       ${intakeSection(t)}
+      ${wide ? '</div><div class="t-people">' : ''}
       <div class="sub-h"><h3>ผู้เข้าประกวด (${nC})</h3>
         <button class="btn btn-primary btn-sm" data-act="add-c" data-id="${t.id}">${icon('plus')}เพิ่ม</button>
         ${others ? `<button class="btn btn-sm" data-act="copy-c" data-id="${t.id}">${icon('users')}ดึงจากหัวข้ออื่น</button>` : ''}</div>
@@ -481,6 +569,7 @@ function topicCard(t, i, n) {
       }).join('')}</ul>
       ${nC > shown.length ? `<p class="small muted">+ อีก ${nC - shown.length} คน · <button class="linkbtn" data-act="show-all" data-id="${t.id}">ดูทั้งหมด</button></p>` : ''}`
         : '<p class="muted small">ยังไม่มีผู้เข้าประกวด เพิ่มอย่างน้อย 1 คนก่อนเปิดโหวต</p>'}
+      ${wide ? '</div></div>' : ''}
       <div class="t-manage"><span class="small muted">จัดการหัวข้อ</span><span class="spacer"></span>
         <button class="btn btn-ghost icon-btn" data-act="move" data-dir="up" data-id="${t.id}" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อ ${esc(t.title)} ขึ้น">${icon('chevronUp')}</button>
         <button class="btn btn-ghost icon-btn" data-act="move" data-dir="down" data-id="${t.id}" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนหัวข้อ ${esc(t.title)} ลง">${icon('chevronDown')}</button>
@@ -511,7 +600,7 @@ function openMenu(btn, items) {
   const all = [...m.querySelectorAll('[role=menuitem]')];
   all[0].focus({ preventScroll: true });
   const done = (back = true) => { closeMenu(); if (back && btn.isConnected) btn.focus(); };
-  m.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[Number(b.dataset.i)]; done(false); it.run(); });
+  m.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[Number(b.dataset.i)]; done(true); it.run(); });
   m.addEventListener('keydown', (e) => {
     const k = all.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); done(); }
@@ -611,7 +700,7 @@ function introControls(t, s) {
       <button class="btn ic-prev" data-act="intro" data-i="${i - 1}" ${i > 0 ? '' : 'disabled'} aria-label="ก่อนหน้า">${icon('chevronLeft')}<span class="hide-sm" aria-hidden="true">ก่อนหน้า</span></button>
       ${last ? `<p class="ic-done">แนะนำครบแล้ว${t.status === 'draft' ? ' เปิดโหวตได้เลย' : ''}</p>
         ${t.status === 'draft' ? `<button class="btn btn-primary" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวต</button>` : ''}`
-        : `<button class="btn btn-primary ic-next" data-act="intro" data-i="${i + 1}"><span class="ic-nx">ถัดไป: ${esc(nx.number)} ${esc(nx.name)}</span>${icon('chevronRight')}</button>`}
+        : `<button class="btn btn-primary ic-next" data-keep="ic-next" data-act="intro" data-i="${i + 1}"><span class="ic-nx">ถัดไป: ${esc(nx.number)} ${esc(nx.name)}</span>${icon('chevronRight')}</button>`}
     </div></div>`;
 }
 
@@ -626,7 +715,7 @@ function revealControls(t, s) {
       <span class="ic-dots" aria-hidden="true">${[1, 2, 3].map((k) => `<i class="${k <= step ? 'on' : ''}"></i>`).join('')}</span></div>
     <div class="ic-btns">
       ${step > 0 ? `<button class="btn ic-prev" data-act="step" data-step="0" aria-label="เริ่มลุ้นใหม่">${icon('refresh')}<span class="hide-sm" aria-hidden="true">เริ่มลุ้นใหม่</span></button>` : ''}
-      ${step < 3 ? `<button class="btn btn-primary ic-next" data-act="step" data-step="${step + 1}"><span class="ic-nx">${labels[step]}</span>${icon('chevronRight')}</button>` : ''}
+      ${step < 3 ? `<button class="btn btn-primary ic-next" data-keep="ic-next" data-act="step" data-step="${step + 1}"><span class="ic-nx">${labels[step]}</span>${icon('chevronRight')}</button>` : ''}
     </div>
     <details><summary class="small muted">ดูผลล่วงหน้า (เฉพาะแอดมิน)</summary>
       ${preview ? `<ol class="rv-preview">${preview}</ol>` : '<p class="small muted">ยังไม่มีใครได้คะแนน</p>'}
@@ -686,7 +775,7 @@ function tabResults() {
   if (!ts.length) return `<div class="card center-state">${icon('chart')}<p class="muted">ยังไม่มีหัวข้อประกวด สร้างได้ที่แท็บ “หัวข้อประกวด”</p></div>`;
   if (!findT(A.resTopic)) A.resTopic = (findT(A.st.screen.topicId) || ts.find((t) => t.status === 'open') || ts[0]).id;
   const t = findT(A.resTopic);
-  const head = `<section class="card panel"><div class="row"><h2 class="spacer">ผลโหวต</h2>
+  const head = `<section class="card panel res-head"><div class="row"><h2 class="spacer">ผลโหวต</h2>
       <a class="btn btn-primary btn-sm" href="/api/admin/results.csv" download>${icon('download')}CSV ทุกหัวข้อ</a></div>
     <div class="chips res-chips" role="group" aria-label="เลือกหัวข้อ">${ts.map((x) => `<button class="chip" data-act="res-topic" data-id="${x.id}" aria-pressed="${x.id === t.id}" title="${esc(x.title)}">${esc(x.title)}</button>`).join('')}</div>
     ${A.st.event.accessMode === 'open' ? `<div class="banner banner-warning">${icon('alert')}<span>${OPEN_WARNING}</span></div>` : ''}</section>`;
@@ -694,24 +783,27 @@ function tabResults() {
   const anyBonus = t.results.some((r) => r.bonus > 0);
   const all = eligibleCount(A.st);
   const pct = all ? Math.min(100, Math.round((t.voters / all) * 100)) : 0;
-  const turnout = all
+  const gvOff = t.guestVoting === false; // special points only: no turnout, as guests cannot vote
+  const turnout = gvOff
+    ? `<p class="turnout to-gv"><span class="badge badge-bonus">${icon('gift')}คะแนนพิเศษอย่างเดียว</span><span>แขกกดโหวตไม่ได้${t.voters ? ` · โหวตที่แขกส่งไว้แล้ว <b>${nf(t.voters)}</b> ใบยังนับรวม` : ''}</span></p>`
+    : all
     ? `<div class="turnout"><span>โหวตแล้ว <b>${nf(t.voters)}</b> จาก ${nf(all)} คน</span>
         <span class="to-bar" role="progressbar" aria-label="สัดส่วนคนที่โหวตแล้ว" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span><b class="to-pct">${pct}%</b></div>`
     : `<p class="turnout"><span>โหวตแล้ว <b>${nf(t.voters)}</b> คน</span></p>`;
   const rows = t.results.map((r) => {
     const top = r.total > 0 && r.rank <= 3 ? ` top top${r.rank}` : '';
-    return `<li class="rk${top}">
+    return `<li class="rk${top}${r.bonus ? '' : ' nb'}">
       <span class="rk-no">${r.total ? r.rank : '–'}<span class="sr">${r.total ? ' (อันดับ)' : ' ยังไม่มีคะแนน'}</span></span>
       ${r.photo ? photoHtml(r, 40) : `<span class="c-ph" aria-hidden="true">${icon('users')}</span>`}
       <span class="rk-main"><span class="rk-nm"><b class="no">${esc(r.number)}</b> ${esc(r.name)}</span>
         <span class="rbar" aria-hidden="true"><span style="width:${(r.total / max) * 100}%"></span></span></span>
-      <span class="rk-sc"><b>${nf(r.total)}</b><span class="small muted">${r.bonus ? `${nf(r.votes)} + พิเศษ ${nf(r.bonus)}` : 'โหวต'}</span></span></li>`;
+      <span class="rk-sc"><b>${nf(r.total)}</b><span class="small muted">${r.bonus ? (gvOff && !r.votes ? 'คะแนนพิเศษ' : `${nf(r.votes)} + พิเศษ ${nf(r.bonus)}`) : gvOff && !r.votes ? 'คะแนน' : 'โหวต'}</span></span></li>`;
   }).join('');
-  return head + `<section class="card panel" aria-labelledby="res-h">
+  return head + `<section class="card panel res-rank" aria-labelledby="res-h">
     <div class="row"><h2 class="spacer" id="res-h">${esc(t.title)}</h2>${statusBadge(t.status)}</div>
     ${turnout}
     ${t.results.length ? `<ol class="rk-list">${rows}</ol>` : '<p class="muted small">ยังไม่มีผู้เข้าประกวด</p>'}
-    <p class="hint">อัปเดตสดทุกครั้งที่มีคนโหวต${anyBonus ? ' · อันดับคิดจากคะแนนรวม = โหวต + คะแนนพิเศษ' : ''} · ผลนี้เห็นเฉพาะแอดมิน · ไฟล์ CSV เปิดใน Excel ได้ภาษาไทยไม่เพี้ยน</p>
+    <p class="hint">${gvOff ? 'อัปเดตสดทุกครั้งที่เพิ่มหรือลบคะแนนพิเศษ' : 'อัปเดตสดทุกครั้งที่มีคนโหวต'}${anyBonus && (!gvOff || t.voters) ? ' · อันดับคิดจากคะแนนรวม = โหวต + คะแนนพิเศษ' : ''} · ผลนี้เห็นเฉพาะแอดมิน · ไฟล์ CSV เปิดใน Excel ได้ภาษาไทยไม่เพี้ยน</p>
   </section>`;
 }
 
@@ -815,8 +907,9 @@ function codesBody(st) {
       </form>
       <p class="hint">แนะนำให้สร้างเผื่อจำนวนคนสัก 10% · รหัสแต่ละใบโหวตได้ตามจำนวนที่แต่ละหัวข้อกำหนด${st.mail.total ? ' · รหัสที่ส่งทางอีเมลไม่นับรวมที่นี่และไม่ถูกพิมพ์เป็นบัตร' : ''} · ลบรหัสทั้งหมดได้ที่โซนอันตรายด้านล่าง</p>
       <div class="row">
-        ${st.codes.total ? `<a class="btn" href="/print" target="_blank" rel="noopener">${icon('printer')}พิมพ์บัตรรหัส</a>` : `<button class="btn" disabled>${icon('printer')}พิมพ์บัตรรหัส</button>`}
-      </div>`;
+        ${st.codes.total ? `<a class="btn" href="/print" target="_blank" rel="noopener">${icon('printer')}พิมพ์บัตรรหัส</a>` : `<button class="btn" disabled aria-describedby="card-zip-hint">${icon('printer')}พิมพ์บัตรรหัส</button>`}
+      </div>
+      ${CardZip.html(st)}`;
 }
 
 function deskBody(st) {
@@ -841,7 +934,7 @@ function rosterBody(st) {
 }
 
 /** true when someone voted with a printed or desk card: the server then refuses to delete the codes until results are cleared.
- *  Prefers the server's flag (codes.locked); older servers: a guess from the counts (votes exist and a card or desk code was used). */
+ *  Prefers the server's flag (codes.deleteBlocked); older servers: a guess from the counts (votes exist and a card or desk code was used). */
 function codesLocked(st) {
   const c = st.codes || {};
   if (typeof c.deleteBlocked === 'boolean') return c.deleteBlocked; // server flag (same check as DELETE /api/admin/codes)
@@ -850,11 +943,17 @@ function codesLocked(st) {
   return st.ballotCount > 0 && ((c.used || 0) > 0 || (st.desk?.handed || 0) > 0);
 }
 
+/** topics still taking guest photos, named for a message: “A”, “B” and 2 more */
+function intakeNames(ts) {
+  const shown = ts.slice(0, 3).map((t) => `“${esc(t.title)}”`).join(', ');
+  return ts.length > 3 ? `${shown} และอีก ${nf(ts.length - 3)} หัวข้อ` : shown;
+}
 /** the red zone: big actions that cannot be undone, each behind a confirm that lists what goes */
 function dangerZone(st) {
   const es = st.entries || [];
   const hasCodes = st.event.accessMode === 'code' && (st.codes.total || st.desk?.codes || st.desk?.handed);
   const lockedCodes = hasCodes && codesLocked(st);
+  const intake = st.topics.filter((t) => t.entries?.open); // the server refuses to clear guest photos while any is open
   const row = (title, sub, btn) => `<div class="dz-row"><span class="dz-t"><b>${title}</b><span class="small muted">${sub}</span></span>${btn}</div>`;
   return `<section class="danger-zone" id="reset-box" tabindex="-1" aria-labelledby="dz-h">
     <h2 id="dz-h">${icon('alert')}โซนอันตราย <span>ย้อนกลับไม่ได้</span></h2>
@@ -865,7 +964,10 @@ function dangerZone(st) {
       ? '<span id="dz-codes-why" class="text-danger">มีคนใช้บัตรโหวตไปแล้ว ล้างผลโหวตก่อน จึงจะลบรหัสได้</span>'
       : 'บัตรที่พิมพ์และบัตรจากจุดลงทะเบียนใช้ไม่ได้ทันที',
     `<button class="btn btn-danger" data-act="del-codes" ${lockedCodes ? 'disabled aria-describedby="dz-codes-why"' : ''}>ลบรหัส…</button>`) : ''}
-    ${es.length ? row('ล้างรายการรูปจากแขก', `${nf(es.length)} รูป · ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่`, '<button class="btn btn-danger" data-act="entries-clear">ล้างรายการ…</button>') : ''}
+    ${es.length ? row('ล้างรายการรูปจากแขก', intake.length
+      ? `<span id="dz-entries-why" class="text-danger">ยังรับรูปอยู่ใน ${intakeNames(intake)} · ปิดรับรูปทุกหัวข้อก่อน จึงล้างได้</span>`
+      : `${nf(es.length)} รูป · ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่ · ใช้หลังจบงาน`,
+    `<button class="btn btn-danger" data-act="entries-clear" ${intake.length ? 'disabled aria-describedby="dz-entries-why"' : ''}>ล้างรายการ…</button>`) : ''}
   </section>`;
 }
 
@@ -1098,8 +1200,10 @@ function bonusBody() {
     <p class="hint">ลบหรือเปลี่ยนประเภททีหลัง คะแนนที่ใส่ไปแล้วยังอยู่ตามเดิม</p>`;
 }
 
-/* add special points to one contestant: big −/+ per type, what they already have, one confirm "เพิ่ม +N คะแนน".
-   A bottom sheet on phones; one close button. */
+/* add special points to one contestant: big −/+ per type, a total typed in by hand ("ใส่คะแนนเอง", e.g. counted on
+   paper; works with no types set), what they already have, one confirm "เพิ่ม +N คะแนน". A bottom sheet on phones;
+   one close button. Corrections are made by deleting a history row, so typed points are whole and positive. */
+const BONUS_MANUAL_MAX = 9999, BONUS_NOTE_MAX = 40; // the server's limits
 function bonusDialog(topicId, cid) {
   const types = A.st.bonusTypes || [];
   const t0 = A.st.topics.find((x) => x.id === topicId), c0 = t0?.contestants.find((x) => x.id === cid);
@@ -1107,21 +1211,35 @@ function bonusDialog(topicId, cid) {
   const fmt = (n) => n.toLocaleString('th-TH');
   const have = () => (A.st.topics.find((x) => x.id === topicId)?.bonus || []).filter((b) => b.contestantId === cid);
   const sumHave = () => have().reduce((n, b) => n + b.total, 0);
+  const histName = (b) => (b.typeId === null ? `<b>ใส่เอง</b>${b.note ? ` · ${esc(b.note)}` : ''}` : `<b>${esc(b.name)}</b> × ${b.qty} <span class="muted">(${b.points}/หน่วย)</span>`);
+  const histLabel = (b) => (b.typeId === null ? `ใส่เอง${b.note ? ` ${b.note}` : ''} +${b.total}` : `${b.name} × ${b.qty}`);
   const hist = () => {
     const list = have().slice().reverse();
     return list.length ? `<details class="bd-histbox"><summary>ประวัติ ${list.length} รายการ</summary>
-      <ul class="bd-hist">${list.map((b) => `<li><span class="bd-h"><b>${esc(b.name)}</b> × ${b.qty} <span class="muted">(${b.points}/หน่วย)</span></span>
+      <ul class="bd-hist">${list.map((b) => `<li${b.typeId === null ? ' class="is-manual"' : ''}><span class="bd-h">${histName(b)}</span>
         <span class="bd-t">+${fmt(b.total)}</span>
-        <button type="button" class="btn btn-ghost icon-btn" data-bdel="${b.id}" aria-label="ลบรายการ ${esc(b.name)} × ${b.qty}">${icon('trash')}</button></li>`).join('')}</ul></details>`
+        <button type="button" class="btn btn-ghost icon-btn" data-bdel="${b.id}" aria-label="ลบรายการ ${esc(histLabel(b))}">${icon('trash')}</button></li>`).join('')}</ul></details>`
       : '<p class="small muted">ยังไม่มีคะแนนพิเศษ</p>';
   };
   const noTypes = !types.length;
+  // deleting a history row is answered next to the list (the sheet may be scrolled down there)
+  const histBox = `<div class="bd-histwrap">${DLG_MSG}<div id="bd-hist">${hist()}</div></div>`;
+  const clamp = (v) => Math.min(999, Math.max(0, Math.floor(Number(v)) || 0)); // a type's count: what the total shows is what is sent
   const head = `<div class="bd-head">${photoHtml(c0, 48)}<span class="bd-who"><span class="small muted">คะแนนพิเศษ · ${esc(t0.title)}</span><b id="dlg-h">${esc(c0.number)} ${esc(c0.name)}</b></span>
     <span class="bd-have"><span class="small muted">มีแล้ว</span><b data-have>+${fmt(sumHave())}</b></span></div>`;
+  const manual = `<fieldset class="bd-manual">
+      <legend>ใส่คะแนนเอง</legend>
+      <p class="hint">มีคนนับคะแนนรวมมาให้ (เช่น นับจากกระดาษ) ใส่ยอดได้เลย · ใส่ผิดให้ลบในประวัติแล้วใส่ใหม่</p>
+      <div class="bd-mrow">
+        <div class="field bd-mpts"><label for="bd-manual">คะแนน</label><input id="bd-manual" name="manual" class="input" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="done" placeholder="เช่น 25" aria-describedby="bd-mnow"></div>
+        <div class="field bd-mnote"><label for="bd-note">หมายเหตุ (ไม่บังคับ)</label><input id="bd-note" name="note" class="input" maxlength="${BONUS_NOTE_MAX}" autocomplete="off" enterkeyhint="done" placeholder="เช่น กล่องโหวต"></div>
+      </div>
+      <p class="small bd-mnow" id="bd-mnow" aria-live="polite"></p>
+    </fieldset>`;
   formDialog('', noTypes
-    ? `<div class="banner banner-info">${icon('alert')}<span>ยังไม่ได้ตั้งประเภทคะแนนพิเศษ ไปตั้งที่แท็บ “ตั้งค่างาน” ก่อน เช่น พวงมาลัยเล็ก = 1 คะแนน</span></div>
-       <button type="button" class="btn" data-go-settings>${icon('settings')}ไปที่ตั้งค่างาน</button>
-       <div id="bd-hist">${hist()}</div>`
+    ? `${manual}
+       <p class="small muted bd-notypes">อยากกด −/+ ตามของ เช่น พวงมาลัยเล็ก = 1 คะแนน? ตั้งประเภทได้ที่ <button type="button" class="linkbtn" data-go-settings>แท็บตั้งค่างาน</button></p>
+       ${histBox}`
     : `<ul class="bd-types">${types.map((x) => `<li class="bd-type">
         <label class="bd-name" for="bd-q-${x.id}"><b>${esc(x.name)}</b><span class="small muted">${fmt(x.points)} คะแนน/หน่วย</span></label>
         <div class="bd-qty">
@@ -1130,21 +1248,24 @@ function bonusDialog(topicId, cid) {
           <button type="button" class="btn icon-btn bd-step" data-step="1" aria-label="เพิ่ม ${esc(x.name)}">${icon('plus')}</button>
         </div>
         <span class="bd-sub" aria-live="polite"></span></li>`).join('')}</ul>
-      <div id="bd-hist">${hist()}</div>`,
-  noTypes ? null : 'เพิ่มคะแนน', async (f) => {
-    const items = [...f.querySelectorAll('[data-type]')].map((i) => ({ typeId: i.dataset.type, qty: Math.floor(Number(i.value) || 0) })).filter((i) => i.qty > 0);
-    if (!items.length) throw new Error('ใส่จำนวนอย่างน้อย 1 ประเภท');
-    const sum = items.reduce((n, i) => n + i.qty * (types.find((x) => x.id === i.typeId)?.points || 0), 0);
+      ${manual}
+      ${histBox}`,
+  'เพิ่มคะแนน', async (f) => {
+    const items = [...f.querySelectorAll('[data-type]')].map((i) => ({ typeId: i.dataset.type, qty: clamp(i.value) })).filter((i) => i.qty > 0);
+    const m = readManual(f);
+    if (m.bad) throw new Error(`คะแนนที่ใส่เองต้องเป็นจำนวนเต็ม 1–${fmt(BONUS_MANUAL_MAX)}`);
+    if (m.pts) items.push({ manual: m.pts, note: f.querySelector('#bd-note').value.trim() });
+    if (!items.length) throw new Error(noTypes ? 'ใส่คะแนนก่อน' : 'ใส่จำนวนอย่างน้อย 1 ประเภท หรือใส่คะแนนเอง');
+    const sum = items.reduce((n, i) => n + (i.manual || i.qty * (types.find((x) => x.id === i.typeId)?.points || 0)), 0);
     A.st = await api('POST', `/api/admin/topics/${topicId}/contestants/${cid}/bonus`, { items });
     renderMain();
     toast(`เพิ่มคะแนนพิเศษ +${fmt(sum)} ให้ ${c0.name} แล้ว`);
   }, (dlg) => {
-    const box = dlg.querySelector('#bd-hist'), go = dlg.querySelector('.dlg-actions .btn-primary');
+    const box = dlg.querySelector('#bd-hist'), msgAt = box.previousElementSibling, go = dlg.querySelector('.dlg-actions .btn-primary');
+    const mIn = dlg.querySelector('#bd-manual'), mNow = dlg.querySelector('#bd-mnow');
     dlg.querySelector('[data-go-settings]')?.addEventListener('click', () => { dlg.close(); goTab('settings', 'bonus-box'); });
     const inputs = [...dlg.querySelectorAll('[data-type]')];
-    const clamp = (v) => Math.min(999, Math.max(0, Math.floor(Number(v)) || 0));
     const upd = () => {
-      if (noTypes) return;
       let grand = 0;
       for (const i of inputs) {
         const sub = clamp(i.value) * Number(i.dataset.pts);
@@ -1153,8 +1274,15 @@ function bonusDialog(topicId, cid) {
         row.querySelector('.bd-sub').textContent = sub ? `+${fmt(sub)}` : '';
         row.classList.toggle('on', sub > 0);
       }
-      go.textContent = grand ? `เพิ่ม +${fmt(grand)} คะแนน` : 'เพิ่มคะแนน';
-      go.disabled = !grand;
+      const m = readManual(dlg);
+      grand += m.pts;
+      mIn.setAttribute('aria-invalid', m.bad ? 'true' : 'false');
+      mNow.classList.toggle('is-bad', m.bad);
+      const now = sumHave();
+      mNow.textContent = m.bad ? `ใส่เป็นตัวเลขจำนวนเต็ม 1–${fmt(BONUS_MANUAL_MAX)}`
+        : grand ? `มีแล้ว +${fmt(now)} → รวมเป็น +${fmt(now + grand)} คะแนน` : `ตอนนี้มีคะแนนพิเศษแล้ว +${fmt(now)}`;
+      go.textContent = grand && !m.bad ? `เพิ่ม +${fmt(grand)} คะแนน` : 'เพิ่มคะแนน';
+      go.disabled = !grand || m.bad;
     };
     dlg.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
       const i = b.closest('.bd-qty').querySelector('input');
@@ -1165,18 +1293,33 @@ function bonusDialog(topicId, cid) {
       i.addEventListener('focus', () => i.select());
       i.addEventListener('blur', () => { i.value = String(clamp(i.value)); upd(); });
     });
+    mIn.addEventListener('input', upd);
     upd();
     box.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-bdel]');
       if (!b) return;
       b.disabled = true;
+      const at = [...box.querySelectorAll('[data-bdel]')].indexOf(b);
       try {
         A.st = await api('DELETE', `/api/admin/topics/${topicId}/bonus/${b.dataset.bdel}`); renderMain();
         box.innerHTML = hist(); box.querySelector('details')?.setAttribute('open', '');
-        dlg.querySelector('[data-have]').textContent = `+${fmt(sumHave())}`; toast('ลบรายการแล้ว');
-      } catch (er) { b.disabled = false; toast(er.message || 'ลบไม่สำเร็จ'); }
+        dlg.querySelector('[data-have]').textContent = `+${fmt(sumHave())}`; upd();
+        // the deleted row's button is gone: focus the row that took its place (or the one above), else the close button
+        const left = [...box.querySelectorAll('[data-bdel]')];
+        (left[Math.min(at, left.length - 1)] || dlg.querySelector('[data-cancel]')).focus();
+        // said inside the sheet: a toast would sit under the open dialog
+        dlgSay(dlg, 'ลบรายการแล้ว', false, msgAt);
+      } catch (er) { b.disabled = false; dlgFail(dlg, er, 'ลบไม่สำเร็จ', msgAt); }
     });
-  }, { head, cls: ['dlg-sheet', 'dlg-bonus'], cancelLabel: 'ปิด', focus: false });
+  }, { head, cls: ['dlg-sheet', 'dlg-bonus'], cancelLabel: 'ปิด', focus: noTypes ? undefined : false });
+}
+/** the sheet's typed-in points: pts 0 when empty; bad when something is typed that is not a whole number 1–9999
+ *  (Thai digits are read too, as a phone keyboard may give them) */
+function readManual(root) {
+  const raw = (root.querySelector('#bd-manual')?.value || '').trim().replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50)).replace(/,/g, '');
+  if (!raw) return { pts: 0, bad: false };
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= BONUS_MANUAL_MAX ? { pts: n, bad: false } : { pts: 0, bad: true };
 }
 
 /* departments guests pick from on the costume entry form ("ส่งประกวดชุด"); none = guests type their own */
@@ -1220,7 +1363,16 @@ function bind(main) {
   const sl = main.querySelector('#sl-all');
   if (sl) sl.addEventListener('toggle', () => { A.stepsOpen = sl.open; });
   const nt = main.querySelector('details#new-topic-box');
-  if (nt) nt.addEventListener('toggle', () => { A.newTopicOpen = nt.open; if (nt.open) nt.querySelector('input')?.focus(); });
+  if (nt) {
+    // a re-render rebuilds the box already open and the browser fires 'toggle' for it: note that now, so only a real
+    // open by the admin moves focus (a live update must not pop the keyboard or scroll the page)
+    if (nt.open) A.newTopicOpen = true;
+    nt.addEventListener('toggle', () => {
+      const was = A.newTopicOpen;
+      A.newTopicOpen = nt.open;
+      if (nt.open && !was) nt.querySelector('input')?.focus({ preventScroll: true });
+    });
+  }
   main.querySelectorAll('details[data-srow]').forEach((d) => d.addEventListener('toggle', () => {
     if (d.open) A.setOpen.add(d.id); else A.setOpen.delete(d.id);
     saveSetOpen();
@@ -1269,6 +1421,7 @@ function onSubmit(e) {
   if (kind === 'new-topic') {
     act(btn, 'new-topic', async () => {
       const t = await api('POST', '/api/admin/topics', { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark });
+      if (WIDE.matches) A.openTopics.clear(); // wide: one opened topic at a time, the new one
       A.openTopics.add(t.id); saveOpen();
     }, 'สร้างหัวข้อแล้ว');
   } else if (kind === 'event') {
@@ -1343,8 +1496,18 @@ async function onAct(e) {
       break;
     }
     case 'toggle':
-      A.openTopics.has(id) ? A.openTopics.delete(id) : A.openTopics.add(id); saveOpen(); renderMain();
+      // wide layout: one opened topic at a time, so opening one closes the other (and closing leaves none open)
+      if (topicOpen(id)) { if (WIDE.matches) A.openTopics.clear(); else A.openTopics.delete(id); }
+      else { if (WIDE.matches) A.openTopics.clear(); A.openTopics.add(id); }
+      saveOpen(); renderMain();
       document.querySelector(`[data-act=toggle][data-id="${id}"]`)?.focus();
+      // wide layout: the opened topic sits at the top of the right column; opened from lower down the list it would be
+      // above the screen, so bring it into view (scroll-margin keeps it clear of the top bar)
+      if (WIDE.matches && topicOpen(id)) {
+        const card = document.querySelector('.t-detail .topic-card');
+        const top = card?.getBoundingClientRect().top;
+        if (card && (top < 0 || top > innerHeight * 0.6)) card.scrollIntoView({ block: 'start' });
+      }
       break;
     case 'close-in':
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { closeInMin: Number(b.dataset.min) }), `“${t.title}” จะปิดโหวตใน ${b.dataset.min} นาที`); break;
@@ -1358,8 +1521,13 @@ async function onAct(e) {
     }
     case 'close-clear':
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { closesAt: null }), 'ยกเลิกเวลาปิดแล้ว'); break;
-    case 'status':
-      act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { status: b.dataset.to }), b.dataset.to === 'open' ? `เปิดโหวต “${t.title}” แล้ว` : `ปิดโหวต “${t.title}” แล้ว`); break;
+    case 'status': {
+      // closing a topic turned its photo intake off; reopening does not turn it back on, so say so
+      const reopen = b.dataset.to === 'open' && t.status === 'closed' && !t.entries?.open;
+      const msg = b.dataset.to !== 'open' ? `ปิดโหวต “${t.title}” แล้ว`
+        : reopen ? `เปิดโหวต “${t.title}” อีกครั้งแล้ว · รับรูปจากแขกยังปิดอยู่ เปิดได้ที่ “รับรูปจากแขก”` : `เปิดโหวต “${t.title}” แล้ว`;
+      act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { status: b.dataset.to }), msg); break;
+    }
     case 'move':
       act(b, area, () => api('POST', `/api/admin/topics/${id}/move`, { dir: b.dataset.dir })); break;
     case 'edit-t': topicDialog(t); break;
@@ -1473,6 +1641,14 @@ async function onAct(e) {
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { entries: { open: on } }), on ? `เปิดรับรูปหัวข้อ “${t.title}” แล้ว` : `ปิดรับรูปหัวข้อ “${t.title}” แล้ว`);
       break;
     }
+    case 'gv': {
+      const on = b.dataset.to === '1';
+      // votes cast before the switch still count in the total: say so (t.voters: guests who voted in this topic)
+      const kept = t.voters ? ` · โหวตที่แขกส่งไว้แล้ว ${nf(t.voters)} ใบยังนับรวม` : '';
+      act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { guestVoting: on }), on ? `เปิดให้แขกโหวต “${t.title}” แล้ว` : `“${t.title}” แข่งด้วยคะแนนพิเศษอย่างเดียวแล้ว · แขกกดโหวตไม่ได้${kept}`);
+      break;
+    }
+    case 'gv-note': guestNoteDialog(t); break;
     case 'in-mode':
       act(b, area, () => api('PUT', `/api/admin/topics/${id}`, { entries: { mode: b.dataset.mode } }), b.dataset.mode === 'auto' ? 'รูปจากแขกจะขึ้นทันที' : 'รูปจากแขกจะรอให้อนุมัติก่อน');
       break;
@@ -1497,6 +1673,8 @@ async function onAct(e) {
     }
     case 'entries-clear': {
       const es = A.st.entries || [];
+      const intake = A.st.topics.filter((x) => x.entries?.open);
+      if (intake.length) { A.errors.danger = `ยังรับรูปอยู่ใน ${intake.map((x) => `“${x.title}”`).join(', ')} · ปิดรับรูปทุกหัวข้อก่อน จึงล้างได้`; renderMain(); break; }
       const n = (f) => es.filter(f).length;
       const ok = await bigConfirm({
         title: 'ล้างรายการรูปจากแขก?',
@@ -1505,7 +1683,7 @@ async function onAct(e) {
           `รูปที่แขกขอเปลี่ยนและยังรอตรวจ <b>${nf(n((e) => e.change))}</b> รูป ถูกลบ`,
           `รายการทั้งหมด <b>${nf(es.length)}</b> รายการ หายจากหน้านี้ แขกแก้รูปที่ส่งไปแล้วไม่ได้อีก`,
         ],
-        keep: 'ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่ในหัวข้อตามเดิม พร้อมรูปและคะแนน',
+        keep: 'ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่ในหัวข้อตามเดิม พร้อมรูปและคะแนน · ใช้หลังจบงาน ต้องปิดรับรูปทุกหัวข้อก่อน',
         word: 'ล้างรูป', confirmLabel: 'ล้างรายการ',
       });
       if (ok) act(b, 'danger', () => api('DELETE', '/api/admin/entries'), 'ล้างรายการแล้ว');
@@ -1547,36 +1725,62 @@ async function delContestant(b, t, cid) {
     body: pts ? `คะแนนที่ได้ไปแล้ว ${pts} คะแนน${row.bonus ? ` (รวมคะแนนพิเศษ ${row.bonus})` : ''} จะหายไปด้วย` : 'ยังไม่มีใครโหวตคนนี้',
     confirmLabel: 'ลบผู้เข้าประกวด', cancelLabel: 'เก็บไว้',
   });
-  if (ok) act(b, 't-' + t.id, () => api('DELETE', `/api/admin/topics/${t.id}/contestants/${cid}`), 'ลบผู้เข้าประกวดแล้ว');
+  if (!ok) return;
+  await act(b, 't-' + t.id, () => api('DELETE', `/api/admin/topics/${t.id}/contestants/${cid}`), 'ลบผู้เข้าประกวดแล้ว');
+  // the row is gone: keyboard focus moves to the topic's "+ เพิ่ม" (on failure the row and its ⋯ stay)
+  const sel = (a) => document.querySelector(`#main [data-act="${a}"][data-id="${t.id}"]${a === 'c-menu' ? `[data-cid="${cid}"]` : ''}`);
+  (sel('c-menu') || sel('add-c'))?.focus({ preventScroll: true });
 }
 /* ---------- dialogs (not touched by live re-render) ---------- */
 
 /** a form in a dialog. opts: head (html instead of the title), cls (extra classes), cancelLabel,
  *  note (html left of the buttons), focus (false: focus a button rather than the first field). No submitLabel = close only. */
+/** an error inside an open dialog, where a toast would sit hidden under it; 401 closes it and asks to sign in again */
+function dlgFail(dlg, er, fallback = 'ทำรายการไม่สำเร็จ ลองอีกครั้ง', at) {
+  if (er && er.status === 401) { dlg.close(); renderLogin('หมดเวลาเข้าสู่ระบบ กรุณาเข้าใหม่'); return; }
+  dlgSay(dlg, (er && er.message) || fallback, true, at);
+}
+/** a message line in a dialog (`at`: one of its .dlg-msg boxes, default the one at the top): an error (role=alert)
+ *  or what just happened (the box's role=status line); '' clears it. Scrolled into view, as a sheet may be scrolled. */
+function dlgSay(dlg, msg, bad = false, at = dlg.querySelector('.dlg-msg')) {
+  const err = at?.querySelector('.dlg-err'), ok = at?.querySelector('.dlg-ok'); // ok: a live region from the start
+  if (!err || !ok) return;
+  dlg.querySelectorAll('.dlg-err, .dlg-ok').forEach((x) => { x.innerHTML = ''; });
+  err.innerHTML = msg && bad ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(msg)}</span></div>` : '';
+  ok.innerHTML = msg && !bad ? `<div class="banner banner-success">${icon('check')}<span>${esc(msg)}</span></div>` : '';
+  if (msg) at.scrollIntoView({ block: 'nearest' });
+}
+const DLG_MSG = '<div class="dlg-msg"><div class="dlg-err"></div><div class="dlg-ok" role="status"></div></div>';
 function formDialog(title, fieldsHtml, submitLabel, onSave, afterOpen, opts = {}) {
   const dlg = document.createElement('dialog');
   dlg.className = ['dlg', ...(opts.cls || [])].join(' ');
   dlg.setAttribute('aria-labelledby', 'dlg-h');
   dlg.innerHTML = `<form class="dlg-body" novalidate>
     ${opts.head || `<h2 id="dlg-h" class="dlg-title">${esc(title)}</h2>`}
-    <div class="dlg-err"></div>
+    ${DLG_MSG}
     ${fieldsHtml}
     <div class="dlg-actions">${opts.note ? `<span class="dlg-note">${opts.note}</span>` : ''}<button type="button" class="btn btn-ghost" data-cancel>${esc(opts.cancelLabel || 'ยกเลิก')}</button>${submitLabel ? `<button class="btn btn-primary">${esc(submitLabel)}</button>` : ''}</div>
   </form>`;
+  // the control that opened the dialog: a save re-renders the page, so the browser's own return of focus may find
+  // that button gone; then focus goes to its new copy instead of the top of the page
+  const main = $('#main'), back = main && focusKey(main);
   document.body.append(dlg);
   const form = dlg.querySelector('form');
   dlg.querySelector('[data-cancel]').addEventListener('click', () => dlg.close());
-  dlg.addEventListener('close', () => { dlg.remove(); if (A.pending) { A.pending = false; renderMain(); } });
+  dlg.addEventListener('close', () => {
+    dlg.remove();
+    if (A.pending) { A.pending = false; renderMain(); }
+    const ae = document.activeElement;
+    if (back && (!ae || ae === document.body || !ae.isConnected)) $('#main')?.querySelector(back)?.focus({ preventScroll: true });
+  });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const go = form.querySelector('.btn-primary');
     if (!go || go.disabled) return;
     busy(go, async () => {
-      try { await onSave(form); dlg.close(); }
-      catch (er) {
-        if (er.status === 401) { dlg.close(); return renderLogin('หมดเวลาเข้าสู่ระบบ กรุณาเข้าใหม่'); }
-        dlg.querySelector('.dlg-err').innerHTML = `<div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(er.message)}</span></div>`;
-      }
+      // a success clears every error banner on the page, like act(): old failures are no longer current
+      try { await onSave(form); A.errors = {}; A.pending = true; dlg.close(); }
+      catch (er) { dlgFail(dlg, er); }
     });
   });
   // bottom sheets: a tap on the backdrop closes them like the close button
@@ -1610,7 +1814,12 @@ function nextNumber(t) {
 /* bring contestants over from another topic, e.g. round-one finalists into the final (a copy: round one keeps its votes) */
 function copyContestantsDialog(t) {
   const sources = A.st.topics.filter((x) => x.id !== t.id && x.contestants.length);
-  const already = new Set(t.contestants.map((c) => c.copiedFrom).filter(Boolean));
+  // compare by the original contestant: the server stores the root of a copy chain in copiedFrom; older data may
+  // hold the immediate source, so follow the chain (A→B→C: C's root is A), guarding against loops
+  const byId = new Map(A.st.topics.flatMap((x) => x.contestants.map((c) => [c.id, c])));
+  const origin = (id) => { const seen = new Set(); let c = byId.get(id); let o = id;
+    while (c && c.copiedFrom && !seen.has(o)) { seen.add(o); o = c.copiedFrom; c = byId.get(o); } return o; };
+  const already = new Set(t.contestants.map((c) => origin(c.id)));
   const pick = sources.find((x) => x.status === 'closed') || sources[0];
   const STATUS_TEXT = { draft: 'ยังไม่เปิดโหวต', open: 'เปิดโหวตอยู่', closed: 'ปิดโหวตแล้ว' };
   const listHtml = (src) => {
@@ -1624,7 +1833,7 @@ function copyContestantsDialog(t) {
         <div class="copy-count"><span class="small" data-count></span>
           <button type="button" class="btn btn-ghost btn-sm" data-top="0">ล้างที่เลือก</button></div></div>
       <ul class="copy-list">${src.results.map((c) => {
-        const has = already.has(c.id);
+        const has = already.has(origin(c.id));
         const sub = has ? 'มีในหัวข้อนี้แล้ว' : voted || c.total ? `อันดับ ${c.rank} · ${c.total} คะแนน${c.bonus ? ` (พิเศษ ${c.bonus})` : ''}` : '';
         return `<li><label class="copy-row${has ? ' is-done' : ''}">
           <input type="checkbox" name="cid" value="${c.id}" data-rank="${voted ? c.rank : 0}" ${has ? 'disabled' : ''}>

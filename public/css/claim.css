@@ -6,9 +6,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: 12px; back
 .claim { padding-top: calc(12px + var(--sp-6)); padding-bottom: var(--sp-12); display: grid; gap: var(--sp-4); }
 .claim h1 { font-size: var(--fs-28); line-height: 1.35; }
 .claim .ev { color: var(--color-text-muted); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; min-height: 1.5em; }
-.claim .lead { color: var(--color-text); line-height: 1.6; }
-.claim .note { font-size: var(--fs-14); color: var(--color-text-muted); text-align: center; line-height: 1.5; }
-.claim .hint { line-height: 1.5; }
+.claim .lead { color: var(--color-text); line-height: 1.6; text-align: center; text-wrap: balance; }
+.claim .note { font-size: var(--fs-14); color: var(--color-text-muted); text-align: center; line-height: 1.5; text-wrap: balance; }
+.claim .hint { line-height: 1.5; text-align: center; text-wrap: balance; } /* lines up with the centred notes around it */
 .claim .btn-big { min-height: 56px; font-size: var(--fs-18); width: 100%; }
 .claim .actions { display: grid; gap: var(--sp-3); }
 
@@ -60,7 +60,21 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: 12px; back
 .claim .banner-error { background: var(--color-danger-bg); color: var(--color-danger); border-color: transparent; box-shadow: none; }
 .c-paper { border-style: dashed; background: transparent; color: var(--color-text-muted); }
 
-/* phones: Thai stays at 15px or more (step labels, stub, notes, the warning and the event name step up) */
-@media (max-width: 639px) { body { --fs-12: 0.9375rem; --fs-14: 0.9375rem; } }
+/* phones, held either way: Thai stays at 15px or more (step labels, stub, notes, the warning and the event name step up) */
+@media (max-width: 639px), (max-height: 500px) { body { --fs-12: 0.9375rem; --fs-14: 0.9375rem; } }
 /* "ใช้เครื่องนี้รับบัตรให้อีกคน": a full touch target */
 .claim .btn-sm { min-height: 44px; }
+
+/* a phone already signed in without a stored card: who is signed in, then "for someone else" first */
+.c-who { display: flex; gap: var(--sp-2); align-items: flex-start; justify-content: center; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);
+  background: var(--color-success-bg); color: var(--color-success); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.c-who .icon { margin-top: 2px; flex: none; }
+.c-who-code { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .03em; white-space: nowrap; }
+.claim > a.btn-sm, .c-switch > .btn-sm { justify-self: center; }
+.c-switch { display: grid; gap: var(--sp-3); margin-top: var(--sp-2); padding-top: var(--sp-4); border-top: 1px solid var(--color-border); }
+.c-switch-box { display: grid; gap: var(--sp-3); }
+.c-switch-box .btn-sm { justify-self: center; }
+/* one column a long button cannot widen; the confirm button wraps on narrow phones and large text */
+.claim { grid-template-columns: minmax(0, 1fr); }
+.c-switch-box .btn-big { white-space: normal; line-height: 1.35; padding: var(--sp-2) var(--sp-4); text-align: center; }
+.c-nowrap { white-space: nowrap; }

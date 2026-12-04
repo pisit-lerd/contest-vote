@@ -115,6 +115,8 @@ if (['entriesOpen', 'entriesAuto', 'entriesTopicId'].some((k) => k in db.event))
 }
 for (const t of db.topics) if (!t.entries || typeof t.entries !== 'object') t.entries = { open: false, mode: 'auto' };
 for (const t of db.topics) if (t.status === 'closed') t.entries.open = false; // a closed topic takes no photos
+for (const t of db.topics) if (typeof t.guestVoting !== 'boolean') t.guestVoting = true; // db.json from before "ให้แขกโหวต"
+for (const t of db.topics) if (typeof t.guestNote !== 'string') t.guestNote = '';
 const DEPT_MAX = 100;
 const DEPT_NAME_MAX = 24; // characters in one department name (the admin's list, a guest's entry and profile)
 
@@ -863,9 +865,10 @@ function bonusOf(topic) {
   for (const b of db.bonus[topic.id] || []) out[b.contestantId] = (out[b.contestantId] || 0) + b.total;
   return out;
 }
-/** what the big screen calls the special points: the type's name when the topic only has one kind, else a general word */
+/** what the big screen calls the special points: the type's name when the topic only has one kind, else a general
+ * word. Points typed in by hand count as the general word, so their admin-only note never reaches the screen. */
 function bonusLabel(topic) {
-  const names = new Set((db.bonus[topic.id] || []).map((b) => b.name));
+  const names = new Set((db.bonus[topic.id] || []).map((b) => (b.typeId ? b.name : 'คะแนนพิเศษ')));
   return names.size === 1 ? [...names][0] : 'คะแนนพิเศษ';
 }
 // rows carry votes, special points (bonus) and total = votes + bonus; the ranking goes by total
@@ -907,11 +910,14 @@ function voterView() {
     voteUrl: voteUrl(),
     booth: { drive: !!GDRIVE },
     // live: the auto topic is open, so a new entry shows at once (otherwise it waits for voting to open)
-    // topics taking guest photos: only id and title (and how a new photo shows) — never a draft's contestants
-    entries: { topics: entryTopics().map((t) => ({ id: t.id, title: t.title, auto: t.entries.mode !== 'review', live: t.status === 'open' })), departments: db.event.departments },
+    // topics taking guest photos: only id and title (and how a new photo shows) — never a draft's contestants;
+    // guestVoting false: a special-points-only round, so the landing page does not promise votes
+    entries: { topics: entryTopics().map((t) => ({ id: t.id, title: t.title, auto: t.entries.mode !== 'review', live: t.status === 'open', guestVoting: t.guestVoting !== false })), departments: db.event.departments },
     topics: db.topics
       .filter((t) => t.status !== 'draft')
-      .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, contestants: t.contestants.map(pub) })),
+      // guestVoting false: a special-points-only round (no pick buttons); its guestNote (e.g. where to buy) is public only
+      // then, and not after the round closes (buying is over)
+      .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, guestVoting: t.guestVoting !== false, ...(t.guestVoting === false && t.status !== 'closed' && t.guestNote ? { guestNote: t.guestNote } : {}), contestants: t.contestants.map(pub) })),
   };
 }
 // now: pages correct their countdowns for a phone clock that is off. It changes on every snapshot, so pages leave
@@ -930,7 +936,8 @@ function screenState() {
     screen.intro = { title: topic.title, total: n, index: i, shown: topic.contestants.slice(0, i + 1).map(pub) };
     return { ...voterState(), screen, cheers: cheerFeed() };
   }
-  if (topic) {
+  // a draft's contestants are private (outside the intro): its ids, counts and voter number never reach the screen
+  if (topic && topic.status !== 'draft') {
     const t = tally(topic);
     screen.voters = t.voters;
     if (s.mode === 'live') {
@@ -1057,19 +1064,23 @@ let lastVoterJson = '';
 let gen = 0; // bumped on every change; keys the snapshot cache below
 function changed() { dirty = true; gen++; save(); }
 
-/** the same JSON for every poller until something changes (2 s cap: voteUrl follows the network) */
+/** the same JSON for every poller until something changes (2 s cap: voteUrl follows the network). The server clock
+ * (now) is not in it: a cached copy would carry a clock up to 2 s old, and a clock in the body would make every
+ * reply differ. sendSnapshot puts the clock of each reply in the X-Server-Now header instead (liveStream reads it). */
 const snapCache = {};
 function snapshotJson(key, build) {
   const c = snapCache[key]; const now = Date.now();
   const v = key === 'screen' ? gen + ':' + cheerSeq : gen; // cheers change the screen without a db change
   if (c && c.gen === v && now - c.at < 2000) return c.json;
-  const json = JSON.stringify(build());
+  const { now: _, ...rest } = build(); // eslint-disable-line no-unused-vars
+  const json = JSON.stringify(rest);
   snapCache[key] = { gen: v, at: now, json };
   return json;
 }
-/** no-cache = always revalidate; express adds an ETag, so an unchanged snapshot is a 304 */
+/** no-cache = always revalidate; express adds an ETag, so an unchanged snapshot is a 304 (the browser keeps the
+ * header of the 304, so the clock stays fresh) */
 function sendSnapshot(res, json, priv = false) {
-  res.set('Cache-Control', (priv ? 'private, ' : '') + 'no-cache').type('json').send(json);
+  res.set({ 'Cache-Control': (priv ? 'private, ' : '') + 'no-cache', 'X-Server-Now': String(Date.now()) }).type('json').send(json);
 }
 
 // Quick Tunnel hostnames (documented: no SSE). The original Host header reaches the app.
@@ -1163,6 +1174,9 @@ app.use((req, res, next) => {
 const jsonBig = express.json({ limit: '4mb' });
 const jsonEntry = express.json({ limit: '1500kb' }); // a costume photo is at most 1 MB (base64 adds a third)
 const jsonSmall = express.json({ limit: '16kb' });
+// a deadline that has passed closes its topic before any API request is answered (state, streams, votes, entry
+// edits), so nobody sees or uses an open topic after its time even between the timer's ticks
+app.use('/api', (req, res, next) => { closeExpired(); next(); });
 app.use((req, res, next) => {
   if (req.method === 'POST' && req.path === '/api/booth') return boothGate(req, res, next);
   if (req.method === 'POST' && req.path === '/api/entries') return entryGate(req, res, next);
@@ -1187,8 +1201,9 @@ function entryGate(req, res, next) {
 function entryEditGate(req, res, next) {
   const site = req.get('sec-fetch-site');
   if (site && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'แก้ไขได้จากหน้าถ่ายรูปของงานเท่านั้น');
-  const id = decodeURIComponent(req.path.slice('/api/entries/'.length));
-  const e = db.entries.find((x) => x.id === id);
+  let id = '';
+  try { id = decodeURIComponent(req.path.slice('/api/entries/'.length)); } catch { /* malformed: no such entry */ }
+  const e = id && db.entries.find((x) => x.id === id);
   const who = e && entryOwner(req, e);
   if (!who) return fail(res, 404, 'ไม่พบรูปนี้ในรายการของคุณ');
   if (!entryEditMode(e)) return fail(res, 409, 'แก้ไขรูปนี้ไม่ได้แล้ว (ปิดโหวตแล้ว หรือแอดมินนำออกแล้ว)');
@@ -1409,9 +1424,20 @@ app.put('/api/me/profile', (req, res) => {
    if a phone's clock or countdown is off */
 function closeExpired() {
   const now = Date.now();
-  let any = false;
-  for (const t of db.topics) if (t.status === 'open' && t.closesAt && t.closesAt <= now) { t.status = 'closed'; t.entries.open = false; any = true; }
+  let any = false, next = Infinity;
+  for (const t of db.topics) {
+    if (t.status !== 'open' || !t.closesAt) continue;
+    if (t.closesAt <= now) { t.status = 'closed'; t.entries.open = false; any = true; } else next = Math.min(next, t.closesAt);
+  }
   if (any) changed();
+  armDeadline(next);
+}
+/* a timer for the nearest deadline, so streams hear of the close at once (the 1 s tick below is the fallback) */
+let deadlineTimer = null, deadlineAt = 0;
+function armDeadline(at) {
+  if (at === deadlineAt) return;
+  clearTimeout(deadlineTimer); deadlineTimer = null; deadlineAt = at;
+  if (Number.isFinite(at)) deadlineTimer = setTimeout(() => { deadlineAt = 0; closeExpired(); }, Math.max(0, at - Date.now()) + 5).unref();
 }
 setInterval(closeExpired, 1000).unref();
 
@@ -1423,6 +1449,7 @@ app.post('/api/vote', (req, res) => {
   const topic = findTopic(String(req.body.topicId || ''));
   if (!topic || topic.status === 'draft') return fail(res, 404, 'ไม่พบหัวข้อนี้');
   if (topic.status !== 'open') return fail(res, 409, topic.closesAt ? 'หมดเวลาโหวตหัวข้อนี้แล้ว' : 'หัวข้อนี้ปิดโหวตแล้ว');
+  if (topic.guestVoting === false) return fail(res, 409, 'หัวข้อนี้แข่งด้วยคะแนนพิเศษ ไม่เปิดให้โหวต');
   const picks = [...new Set(Array.isArray(req.body.picks) ? req.body.picks.map(String) : [])];
   if (picks.some((id) => !topic.contestants.some((c) => c.id === id))) return fail(res, 400, 'มีผู้เข้าประกวดที่ไม่อยู่ในหัวข้อนี้ ลองโหลดหน้าใหม่');
   if (picks.length > topic.maxVotes) return fail(res, 400, `หัวข้อนี้เลือกได้ไม่เกิน ${topic.maxVotes} คน`);
@@ -1757,13 +1784,16 @@ function cleanTopicInput(b, topic) {
   if (!(maxVotes >= 1 && maxVotes <= 50)) return { error: 'จำนวนที่เลือกได้ต้องอยู่ระหว่าง 1–50' };
   // remark: the admin's own note about the topic; admin pages only, never sent to guests or the big screen
   const remark = [...String(b.remark ?? topic?.remark ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')].slice(0, 1000).join('').trim();
-  return { title, maxVotes, remark };
+  // guestNote: shown to guests on the voting page only while guest voting is off ("ให้แขกโหวต"), e.g. where to buy
+  // garlands in a special-points-only round. Unlike the remark it is public then, so it is its own field.
+  const guestNote = [...String(b.guestNote ?? topic?.guestNote ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028-\u202e\u2066-\u2069]/g, ' ')].slice(0, 300).join('').trim();
+  return { title, maxVotes, remark, guestNote };
 }
 
 app.post('/api/admin/topics', (req, res) => {
   const v = cleanTopicInput(req.body || {});
   if (v.error) return fail(res, 400, v.error);
-  const topic = { id: newId('t'), ...v, status: 'draft', contestants: [], entries: { open: false, mode: 'auto' } };
+  const topic = { id: newId('t'), ...v, status: 'draft', guestVoting: true, contestants: [], entries: { open: false, mode: 'auto' } };
   db.topics.push(topic);
   changed();
   res.json(topic);
@@ -1786,6 +1816,8 @@ app.put('/api/admin/topics/:id', (req, res) => {
     if (!ent || typeof ent !== 'object') return fail(res, 400, 'ตั้งค่ารับรูปไม่ถูกต้อง');
     if (ent.mode !== undefined && !['auto', 'review'].includes(ent.mode)) return fail(res, 400, 'รูปแบบการรับรูปไม่ถูกต้อง');
   }
+  // "ให้แขกโหวต": off = a special-points-only round; status, screen and special points work as usual, votes are refused
+  if (b.guestVoting !== undefined && typeof b.guestVoting !== 'boolean') return fail(res, 400, 'ค่าการให้แขกโหวตไม่ถูกต้อง');
   if (b.status !== undefined) {
     if (!['draft', 'open', 'closed'].includes(b.status)) return fail(res, 400, 'สถานะไม่ถูกต้อง');
     if (b.status === 'open' && topic.contestants.length === 0) return fail(res, 400, 'เพิ่มผู้เข้าประกวดก่อนเปิดโหวต');
@@ -1802,11 +1834,12 @@ app.put('/api/admin/topics/:id', (req, res) => {
       if (status !== 'open') return fail(res, 409, 'ตั้งเวลาปิดได้เมื่อหัวข้อเปิดโหวตอยู่');
       if (!Number.isFinite(at) || at <= Date.now() + 5000) return fail(res, 400, 'เวลาปิดต้องอยู่ในอนาคต');
       if (at > Date.now() + 24 * 3600 * 1000) return fail(res, 400, 'ตั้งเวลาปิดได้ไม่เกิน 24 ชั่วโมงข้างหน้า');
-      at = Math.round(at / 1000) * 1000;
+      at = Math.floor(at); // never rounded up: the topic closes at the time the admin set, not up to half a second later
     }
     deadline = { at };
   }
   Object.assign(topic, v);
+  if (b.guestVoting !== undefined) topic.guestVoting = b.guestVoting; // votes already cast stay; only new ones are refused
   if (ent) {
     if (ent.open !== undefined) topic.entries.open = ent.open === true;
     if (ent.mode !== undefined) topic.entries.mode = ent.mode;
@@ -1823,7 +1856,10 @@ app.put('/api/admin/topics/:id', (req, res) => {
     }
   }
   if (deadline) topic.closesAt = deadline.at;
+  // a draft has no public contestants: live scores on the screen stop if a topic goes back to draft
+  if (topic.status === 'draft' && db.screen.topicId === topic.id && db.screen.mode === 'live') db.screen.mode = 'hidden';
   changed();
+  closeExpired(); // arms the timer for a new deadline
   res.json(topic);
 });
 
@@ -1915,7 +1951,9 @@ app.post('/api/admin/topics/:id/contestants', (req, res) => {
 });
 
 /* special points added by hand (e.g. garlands bought for a contestant). The admin sets the types once (name and
- * points per unit), then adds "type × quantity" to a contestant. They count toward the ranking like votes. */
+ * points per unit), then adds "type × quantity" to a contestant. They count toward the ranking like votes.
+ * A total counted elsewhere (e.g. on paper) can also be typed in as is: { manual: points, note }, no type needed. */
+const BONUS_MANUAL_MAX = 9999, BONUS_NOTE_MAX = 40;
 const BONUS_TYPES_MAX = 50;
 app.put('/api/admin/bonus-types', (req, res) => {
   const list = (req.body || {}).types;
@@ -1940,13 +1978,25 @@ app.post('/api/admin/topics/:id/contestants/:cid/bonus', (req, res) => {
   const topic = findTopic(req.params.id);
   const c = topic && topic.contestants.find((x) => x.id === req.params.cid);
   if (!c) return fail(res, 404, 'ไม่พบผู้เข้าประกวดนี้');
-  // several types at once ({ items: [{ typeId, qty }] }) or one ({ typeId, qty }); all are checked before any is saved
+  // several types at once ({ items: [{ typeId, qty }] }) or one ({ typeId, qty }); all are checked before any is saved.
+  // A manual item ({ manual, note }) is a whole number of points typed in by the admin; it is stored as an ordinary
+  // entry (typeId null, qty 1) so totals, results, CSV, the screen and deleting from the history treat it the same.
   const b = req.body || {};
   const items = Array.isArray(b.items) ? b.items : [b];
   if (!items.length) return fail(res, 400, 'ใส่จำนวนอย่างน้อย 1 ประเภท');
   if (items.length > 50) return fail(res, 400, 'รายการเยอะเกินไป');
   const add = [];
   for (const it of items) {
+    if (it && typeof it === 'object' && 'manual' in it) {
+      const points = it.manual;
+      if (typeof points !== 'number' || !Number.isInteger(points) || points < 1 || points > BONUS_MANUAL_MAX) return fail(res, 400, `คะแนนที่ใส่เองต้องเป็นจำนวนเต็ม 1–${BONUS_MANUAL_MAX.toLocaleString('en-US')}`);
+      const raw = it.note == null ? '' : it.note;
+      if (typeof raw !== 'string' || /[\r\n\u2028\u2029]/.test(raw)) return fail(res, 400, 'หมายเหตุต้องเป็นข้อความบรรทัดเดียว');
+      const note = oneLine(raw, BONUS_NOTE_MAX + 1);
+      if ([...note].length > BONUS_NOTE_MAX) return fail(res, 400, `หมายเหตุยาวได้ไม่เกิน ${BONUS_NOTE_MAX} ตัวอักษร`);
+      add.push({ id: newId('x'), contestantId: c.id, typeId: null, name: 'ใส่เอง', note, points, qty: 1, total: points, at: new Date().toISOString() });
+      continue;
+    }
     const type = db.bonusTypes.find((x) => x.id === String(it?.typeId || ''));
     if (!type) return fail(res, 400, 'เลือกประเภทคะแนนพิเศษ');
     const qty = Number(it.qty);
@@ -1977,6 +2027,20 @@ function copyPhoto(url) {
   fs.copyFileSync(src, path.join(UPLOAD_DIR, name));
   return '/uploads/' + name;
 }
+/** the contestant a copy was first made from (its own id when it is no copy). New copies store that original in
+ * copiedFrom; older data stored only the one it was copied from, so the chain is followed through every topic (it
+ * stops at an original that was deleted since). */
+function originOf(c) {
+  let id = c.id, from = c.copiedFrom;
+  const seen = new Set([id]);
+  while (from && !seen.has(from)) {
+    seen.add(from); id = from;
+    let up = null;
+    for (const t of db.topics) { up = t.contestants.find((x) => x.id === from); if (up) break; }
+    from = up && up.copiedFrom;
+  }
+  return id;
+}
 app.post('/api/admin/topics/:id/contestants/copy', (req, res) => {
   const topic = findTopic(req.params.id);
   if (!topic) return fail(res, 404, 'ไม่พบหัวข้อนี้');
@@ -1986,9 +2050,15 @@ app.post('/api/admin/topics/:id/contestants/copy', (req, res) => {
   if (from === topic) return fail(res, 400, 'เลือกหัวข้ออื่นที่ไม่ใช่หัวข้อนี้');
   if (!Array.isArray(b.contestantIds) || !b.contestantIds.length) return fail(res, 400, 'เลือกผู้เข้าประกวดอย่างน้อย 1 คน');
   const want = new Set(b.contestantIds.map(String));
-  // already here: copied in before, a copy of someone in this topic (A→B then B→A), or a copy of the same original
-  const have = new Set([...topic.contestants.map((c) => c.id), ...topic.contestants.map((c) => c.copiedFrom).filter(Boolean)]);
-  const picked = from.contestants.filter((c) => want.has(c.id) && !have.has(c.id) && !(c.copiedFrom && have.has(c.copiedFrom)));
+  // the same person is already here when they share an original: copied in before, a copy of someone in this topic
+  // (A→B then B→A), or copies of the same original through any chain of topics (A→B→C→A, B→C then A→C)
+  const have = new Set(topic.contestants.map(originOf));
+  const picked = from.contestants.filter((c) => {
+    if (!want.has(c.id)) return false;
+    const o = originOf(c);
+    if (have.has(o)) return false;
+    have.add(o); return true;
+  });
   if (!picked.length) return fail(res, 409, 'ผู้เข้าประกวดที่เลือกอยู่ในหัวข้อนี้แล้ว');
   // keep each number that is still free in this topic; the clashing ones then get the next numbers after the highest
   const used = new Set(topic.contestants.map((c) => c.number));
@@ -1998,7 +2068,7 @@ app.post('/api/admin/topics/:id/contestants/copy', (req, res) => {
   for (const c of picked) {
     let number = c.number;
     if (!keep.has(c)) { do next++; while (used.has(String(next))); number = String(next); used.add(number); }
-    topic.contestants.push({ id: newId('c'), number, name: c.name, photo: copyPhoto(c.photo), copiedFrom: c.id });
+    topic.contestants.push({ id: newId('c'), number, name: c.name, photo: copyPhoto(c.photo), copiedFrom: originOf(c) });
   }
   topic.contestants.sort((x, y) => x.number.localeCompare(y.number, 'th', { numeric: true }));
   changed();
@@ -2067,6 +2137,7 @@ app.get('/api/admin/codes', async (req, res) => {
     Object.keys(db.codes).filter(isCardCode).map(async (code) => ({
       code,
       used: used.has(code),
+      link: codeLink(base, code), // the card's signed link, for sending it as text (admin only)
       qr: req.query.qr ? await QRCode.toString(codeLink(base, code), { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }) : undefined,
     })),
   );
@@ -2231,6 +2302,10 @@ app.put('/api/admin/screen', (req, res) => {
       const t = s.topicId && findTopic(s.topicId);
       if (!t || !t.contestants.length) return fail(res, 409, 'เพิ่มผู้เข้าประกวดก่อนเริ่มแนะนำตัว');
     }
+    if (b.mode === 'live') {
+      const t = s.topicId && findTopic(s.topicId);
+      if (!t || t.status === 'draft') return fail(res, 409, 'เปิดโหวตหัวข้อนี้ก่อนแสดงคะแนนสด');
+    }
     if (b.mode === 'reveal') {
       const t = s.topicId && findTopic(s.topicId);
       if (!t || t.status !== 'closed') return fail(res, 409, 'ต้องปิดโหวตหัวข้อนี้ก่อนประกาศผล');
@@ -2344,7 +2419,11 @@ app.post('/api/admin/entries/:id/change/reject', (req, res) => {
   res.json(adminState());
 });
 app.delete('/api/admin/entries', (req, res) => {
-  // clear the list after the event (approved photos stay with their contestants)
+  // clear the list after the event (approved photos stay with their contestants). Not while a topic takes photos:
+  // the list is what ties a guest to their entry, so without it a guest whose photo is still a contestant could
+  // send a second one to that topic. After the event every topic is closed, and closing switches photos off.
+  const taking = entryTopics();
+  if (taking.length) return fail(res, 409, `ยังเปิดรับรูปอยู่ในหัวข้อ ${taking.map((t) => `“${t.title}”`).join(', ')} ปิดรับรูปก่อนแล้วค่อยล้างรายการ`);
   for (const e of db.entries) { if (e.status === 'pending') removePhoto(e.photo); if (e.change) removePhoto(e.change.photo); }
   db.entries = [];
   changed();
@@ -2377,10 +2456,15 @@ function participants() {
   return { list, byDept: Object.entries(byDept).sort((a, b) => b[1] - a[1]).map(([dept, n]) => ({ dept, n })), joined: list.length, filled: list.filter((p) => p.name && p.dept).length };
 }
 app.get('/api/admin/participants', (req, res) => res.json(participants()));
+/** "2026-12-04 19:05:09" in Thai time (UTC+7, no daylight saving) whatever the server's time zone, for CSV files */
+function thaiTime(t) {
+  const ms = new Date(t).getTime();
+  return Number.isFinite(ms) ? new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ') : '';
+}
 app.get('/api/admin/participants.csv', (req, res) => {
   const lines = [['ชื่อ', 'แผนก', 'เข้าด้วย', 'เข้าร่วมเมื่อ'].map(csvCell).join(',')];
-  for (const p of participants().list) lines.push([p.name, p.dept, HOW_TH[p.how], p.joinedAt].map(csvCell).join(','));
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  for (const p of participants().list) lines.push([p.name, p.dept, HOW_TH[p.how], thaiTime(p.joinedAt)].map(csvCell).join(','));
+  const stamp = thaiTime(Date.now()).slice(0, 16).replace(/[- :]/g, '');
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="participants-${stamp}.csv"`);
   res.send('\uFEFF' + lines.join('\r\n'));
@@ -2394,16 +2478,48 @@ app.get('/api/admin/results.csv', (req, res) => {
     const r = tally(t);
     for (const row of r.sorted) lines.push([t.title, statusTh[t.status], row.rank, row.number, row.name, row.votes, row.bonus, row.total, r.voters].map(esc).join(','));
   }
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const stamp = thaiTime(Date.now()).slice(0, 16).replace(/[- :]/g, ''); // Thai time, like participants.csv
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="vote-results-${stamp}.csv"`);
   res.send('﻿' + lines.join('\r\n'));
 });
 
 app.use('/api', (req, res) => fail(res, 404, 'ไม่พบ API นี้'));
+/* unknown pages: a Thai page with the way back, not Express's English "Cannot GET" */
+const NOT_FOUND_HTML = `<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<title>ไม่พบหน้านี้</title>
+<link rel="stylesheet" href="/fonts/anuphan/400.css">
+<link rel="stylesheet" href="/fonts/anuphan/600.css">
+<link rel="stylesheet" href="/css/base.css">
+</head>
+<body>
+<main style="max-width:28rem;margin:0 auto;padding:max(15vh,var(--sp-6,24px)) var(--sp-4,16px) var(--sp-6,24px);text-align:center;display:grid;gap:var(--sp-4,16px)">
+<h1 style="font-size:var(--fs-24,24px)">ไม่พบหน้านี้</h1>
+<p class="muted" style="margin:0">ลิงก์อาจพิมพ์ผิดหรือหมดอายุแล้ว</p>
+<div style="display:flex;gap:var(--sp-2,8px);justify-content:center;flex-wrap:wrap">
+<a class="btn btn-primary" href="/vote">ไปหน้าโหวต</a>
+<a class="btn" href="/">หน้าแรกของงาน</a>
+</div>
+</main>
+</body>
+</html>`;
+function notFound(req, res) {
+  if (req.path.startsWith('/api/') || req.path === '/api') return fail(res, 404, 'ไม่พบข้อมูลนี้');
+  res.status(404).type('html').set('Cache-Control', 'no-cache').send(NOT_FOUND_HTML);
+}
+app.use(notFound);
 app.use((err, req, res, next) => {
   if (err.type === 'entity.too.large') return fail(res, 413, 'ไฟล์ใหญ่เกินไป');
   if (err.type === 'entity.parse.failed') return fail(res, 400, 'ข้อมูลที่ส่งมาไม่ถูกต้อง');
+  // a malformed %-escape in the address (Express can't decode a route parameter, or static can't read the path):
+  // nothing can match it, so answer like any unknown address instead of a 500 with a stack trace in the log
+  if (err instanceof URIError) return notFound(req, res);
   console.error(err);
   fail(res, 500, 'ระบบขัดข้อง ลองอีกครั้ง');
 });

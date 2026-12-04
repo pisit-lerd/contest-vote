@@ -26,64 +26,145 @@ function stepBar(at) {
 const QR_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2M20 14v2"/></svg>';
 const SCAN_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 12h10"/></svg>';
 
-function renderStart(err = '') {
+// forOther: this phone has its own card already and is claiming one for someone else ("ใช้เครื่องนี้รับบัตรให้อีกคน").
+// That card is only shown to be scanned or saved: this phone keeps its own card and sign-in.
+function renderStart(err = '', forOther = false) {
+  $('#app').dataset.view = 'start';
   $('#app').innerHTML = `
     <p class="ev" id="ev">${esc(eventName)}</p>
-    ${stepBar(1)}
-    <h1>รับบัตรโหวตของคุณ</h1>
+    ${forOther ? '' : stepBar(1)}
+    <h1>${forOther ? 'รับบัตรให้อีกคน' : 'รับบัตรโหวตของคุณ'}</h1>
     <div class="c-art" aria-hidden="true"><span class="c-art-top"></span><span class="c-art-qr">${QR_GLYPH}</span><span class="c-art-code"></span></div>
-    <p class="lead">บัตรนี้ใช้เชียร์และโหวตได้ตลอดงาน · คนละ 1 ใบ</p>
+    ${forOther ? `<p class="warn">${icon('alert')}<span>บัตรของคุณในเครื่องนี้ยังอยู่ ไม่ถูกแทนที่ · บัตรใบใหม่ให้เจ้าของสแกน QR ด้วยมือถือของเขาเอง</span></p>`
+      : '<p class="lead">บัตรนี้ใช้เชียร์และโหวตได้ตลอดงาน · คนละ 1 ใบ</p>'}
     ${err ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(err)}</span></div>` : ''}
-    <button class="btn btn-primary btn-big" id="claim">รับบัตร</button>
-    <p class="note">ยังไม่ใช้สิทธิ์จนกว่าจะกดปุ่มนี้</p>`;
-  $('#claim').addEventListener('click', (e) => busy(e.currentTarget, claim));
+    <button class="btn btn-primary btn-big" id="claim">${forOther ? 'รับบัตรให้อีกคน' : 'รับบัตร'}</button>
+    <p class="note">ยังไม่ใช้สิทธิ์จนกว่าจะกดปุ่มนี้</p>
+    ${forOther ? '<button class="btn btn-ghost btn-sm" id="mine">กลับไปบัตรของฉัน</button>' : ''}`;
+  $('#claim').addEventListener('click', (e) => busy(e.currentTarget, () => claim(forOther)));
+  $('#mine')?.addEventListener('click', backToMine);
 }
 
+/* This phone has no stored card but is already signed in (a printed or emailed card, or a typed code): scanning the
+ * desk QR here is most likely for a friend, so claiming never replaces that sign-in silently. The main action claims
+ * for someone else (nothing stored); switching this phone to the new card needs a second, explicit confirmation. */
+let joinedMe = null; // GET /api/me of this phone's own session, when it has one and no stored card
+const lastFour = (c) => { const k = codeKey(c); return k.length > 4 ? `••••-${k.slice(-4)}` : showCode(k); };
+function renderJoined(err = '') {
+  const me = joinedMe;
+  const who = me.profile?.name || me.fixedName || '';
+  $('#app').dataset.view = 'joined';
+  $('#app').innerHTML = `
+    <p class="ev" id="ev">${esc(eventName)}</p>
+    <h1>เครื่องนี้เข้าร่วมงานแล้ว</h1>
+    <div class="c-who" role="status">${icon('check')}<span>ใช้บัตร <b class="c-who-code">${esc(lastFour(me.label))}</b>${who ? ` · <b>${esc(who)}</b>` : ''} อยู่</span></div>
+    <p class="lead">จะรับบัตรใบใหม่ให้เพื่อน? กดปุ่มด้านล่าง บัตรของคุณในเครื่องนี้ยังอยู่ ไม่ถูกแทนที่</p>
+    ${err ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(err)}</span></div>` : ''}
+    <button class="btn btn-primary btn-big" id="claim">รับบัตรให้อีกคน</button>
+    <p class="note">ยังไม่ใช้สิทธิ์จนกว่าจะกดปุ่มนี้</p>
+    <a class="btn btn-ghost btn-sm" href="/vote">${icon('chevronLeft')}กลับไปหน้าโหวต</a>
+    <div class="c-switch">
+      <button class="btn btn-ghost btn-sm" id="switch" aria-expanded="false" aria-controls="switch-box">ใช้บัตรใบใหม่นี้กับเครื่องนี้แทน</button>
+      <div class="c-switch-box" id="switch-box" hidden>
+        <p class="warn">${icon('alert')}<span>เครื่องนี้จะออกจากบัตร <span class="c-nowrap">${esc(lastFour(me.label))}</span> และใช้บัตรใบใหม่แทน · โหวตที่ส่งไปแล้วยังนับอยู่ แต่จะไม่เห็นในเครื่องนี้ และต้องกรอกชื่อกับแผนกใหม่</span></p>
+        <button class="btn btn-danger btn-big" id="switch-go">ยืนยัน ใช้บัตรใบใหม่กับเครื่องนี้</button>
+        <button class="btn btn-ghost btn-sm" id="switch-no">ยกเลิก</button>
+      </div>
+    </div>`;
+  $('#claim').addEventListener('click', (e) => busy(e.currentTarget, () => claim(true)));
+  const sw = $('#switch'), box = $('#switch-box');
+  sw.addEventListener('click', () => { box.hidden = false; sw.hidden = true; sw.setAttribute('aria-expanded', 'true'); $('#switch-go').focus(); });
+  $('#switch-no').addEventListener('click', () => { box.hidden = true; sw.hidden = false; sw.setAttribute('aria-expanded', 'false'); sw.focus(); });
+  $('#switch-go').addEventListener('click', (e) => busy(e.currentTarget, () => claim(false)));
+}
+
+// "กลับไปบัตรของฉัน": the stored card, or (signed in without one) the voting page
+function backToMine() {
+  const have = stored();
+  if (have) renderCard(have);
+  else if (joinedMe) location.href = '/vote';
+  else renderStart();
+}
+const mineBtn = (cls) => (stored() || joinedMe
+  ? `<button class="btn ${cls}" id="mine">${icon('chevronLeft')}${stored() ? 'กลับไปบัตรของฉัน' : 'กลับไปหน้าโหวต'}</button>` : '');
+
 // the desk QR was used already, ran out, or was never scanned: send the guest back to the desk
+// (a phone with its own card, or signed in, gets a way back to it instead of the paper-card line)
 function renderExpired(msg) {
+  const mine = mineBtn('btn-primary btn-big');
+  $('#app').dataset.view = 'expired';
   $('#app').innerHTML = `
     <p class="ev" id="ev">${esc(eventName)}</p>
     <h1>QR นี้ใช้ไม่ได้แล้ว</h1>
     <div class="banner banner-error" role="alert">${icon('alert')}<span>${esc(msg)}</span></div>
     <div class="c-art c-art-scan" aria-hidden="true"><span class="c-art-qr">${SCAN_GLYPH}</span><span class="c-art-code"></span></div>
     <p class="c-next"><b>สแกน QR ใหม่บนจอที่โต๊ะลงทะเบียน</b><span>แล้วกด “รับบัตร” ทันที</span></p>
-    <p class="c-paper">สแกนไม่ได้? ขอบัตรกระดาษจากเจ้าหน้าที่</p>`;
+    ${mine ? mine : '<p class="c-paper">สแกนไม่ได้? ขอบัตรกระดาษจากเจ้าหน้าที่</p>'}`;
+  $('#mine')?.addEventListener('click', backToMine);
 }
 
-async function claim() {
+let ticketUsed = false; // the desk ticket on this page was claimed (or refused as used): no more claims from it
+async function claim(forOther = false) {
   try {
     const r = await api('POST', '/api/desk/claim', { t: ticket });
+    ticketUsed = true;
     const card = { eventName: r.eventName, code: r.code, qr: r.qr, link: r.link, voteUrl: r.link.split('?')[0] };
+    // someone else's card: never stored here, and this phone's own sign-in stays (the new session goes unused)
+    if (forOther) return renderOther(card);
     keep(card);
     try { localStorage.setItem(TOKEN_KEY, r.token); } catch { /* storage blocked */ }
     renderCard(card, true);
   } catch (e) {
-    if (e.status === 410) renderExpired(e.message); else renderStart(e.message);
+    if (e.status === 410) { ticketUsed = true; renderExpired(e.message); } else if (joinedMe && !stored()) renderJoined(e.message); else renderStart(e.message, forOther);
   }
 }
 
-function renderCard(card, fresh = false) {
-  $('#app').innerHTML = `
-    ${stepBar(card.saved ? 3 : 2)}
-    <h1>${fresh ? 'ได้บัตรแล้ว 🎉' : 'บัตรโหวตของคุณ'}</h1>
-    <div class="ticket" id="ticket">
+const ticketHtml = (card) => `<div class="ticket" id="ticket">
       <div class="t-head"><b>บัตรโหวต</b><span>${esc(card.eventName)}</span></div>
       <div class="t-body">
-        <span class="t-qr" role="img" aria-label="QR บัตรโหวตของคุณ">${card.qr}</span>
-        <span class="t-lbl">รหัสของคุณ</span>
+        <span class="t-qr" role="img" aria-label="QR บัตรโหวต">${card.qr}</span>
+        <span class="t-lbl">รหัส</span>
         <span class="t-code">${esc(showCode(card.code))}</span>
       </div>
       <div class="t-stub">สแกน QR หรือเข้า ${esc(shortUrl(card.voteUrl))} แล้วกรอกรหัส</div>
-    </div>
+    </div>`;
+
+// a card claimed for someone else: they scan it with their own phone, or it is saved and sent to them alone
+function renderOther(card) {
+  $('#app').dataset.view = 'other';
+  $('#app').innerHTML = `
+    <p class="ev" id="ev">${esc(card.eventName)}</p>
+    <h1>บัตรของอีกคน</h1>
+    ${ticketHtml(card)}
+    <p class="warn">${icon('alert')}<span>ให้เจ้าของบัตรสแกน QR นี้ด้วยมือถือของเขา หรือบันทึกรูปแล้วส่งให้เขาคนเดียว · บัตรนี้ไม่ได้เก็บไว้ในเครื่องนี้</span></p>
+    <div class="actions">
+      <button class="btn btn-big btn-gold" id="save">${icon('download')}บันทึกรูปบัตรใบนี้</button>
+      <div class="banner banner-error" id="save-err" role="alert" hidden>${icon('alert')}<span>บันทึกรูปไม่ได้ในเบราว์เซอร์นี้ แคปหน้าจอบัตรด้านบนแทนได้</span></div>
+      ${mineBtn('btn-primary btn-big')}
+      <p class="note">ออกจากหน้านี้แล้วจะเปิดบัตรใบนี้อีกไม่ได้</p>
+    </div>`;
+  $('#save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    try { await saveImage(card); $('#save-err').hidden = true; } catch { $('#save-err').hidden = false; }
+  }));
+  $('#mine')?.addEventListener('click', backToMine);
+}
+
+function renderCard(card, fresh = false) {
+  $('#app').dataset.view = 'card';
+  $('#app').innerHTML = `
+    ${stepBar(card.saved ? 3 : 2)}
+    <h1>${fresh ? 'ได้บัตรแล้ว 🎉' : 'บัตรโหวตของคุณ'}</h1>
+    ${S_lost ? `<div class="banner banner-warning" role="status">${icon('alert')}<span>${esc(S_lost)}</span></div>` : ''}
+    ${ticketHtml(card).replace('aria-label="QR บัตรโหวต"', 'aria-label="QR บัตรโหวตของคุณ"').replace('>รหัส<', '>รหัสของคุณ<')}
     <p class="warn">${icon('alert')}<span>รูปนี้คือสิทธิ์โหวตของคุณ อย่าโพสต์หรือส่งต่อ</span></p>
     <div class="actions">
       <button class="btn btn-big btn-gold${card.saved ? ' saved' : ''}" id="save">${card.saved ? `${icon('check')}บันทึกรูปแล้ว · บันทึกอีกครั้ง` : `${icon('download')}บันทึกรูปบัตร`}</button>
       <div class="banner banner-error" id="save-err" role="alert" hidden>${icon('alert')}<span>บันทึกรูปไม่ได้ในเบราว์เซอร์นี้ แคปหน้าจอบัตรด้านบนเก็บไว้แทนได้ ใช้ได้เหมือนกัน</span></div>
-      <a class="btn btn-primary btn-big" href="/vote">เข้าร่วมกิจกรรม${icon('chevronRight')}</a>
+      <a class="btn btn-primary btn-big" href="${esc(joinHref(card))}">เข้าร่วมกิจกรรม${icon('chevronRight')}</a>
       <p class="note">ถัดไปที่หน้าโหวต: กรอกชื่อและแผนกครั้งเดียว แล้วเริ่มโหวตได้</p>
     </div>
     <p class="hint">เปลี่ยนเครื่องหรือล้างเบราว์เซอร์? เปิดหน้าโหวตแล้วกด “ใช้รูปบัตรที่บันทึกไว้”</p>
-    ${ticket && !fresh ? `<button class="btn btn-ghost btn-sm" id="again">ใช้เครื่องนี้รับบัตรให้อีกคน</button>` : ''}`;
+    ${ticket && !fresh && !ticketUsed ? `<button class="btn btn-ghost btn-sm" id="again">ใช้เครื่องนี้รับบัตรให้อีกคน</button>` : ''}`;
   $('#save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const box = $('#save-err');
     try {
@@ -95,72 +176,13 @@ function renderCard(card, fresh = false) {
     }
   }));
   const again = $('#again');
-  if (again) again.addEventListener('click', () => renderStart());
+  if (again) again.addEventListener('click', () => renderStart('', true));
 }
 
-/* ---------- card as a picture ---------- */
+/* ---------- card as a picture (drawn by cardimage.js, the same picture as the admin's ZIP of cards) ---------- */
 
-function loadSvg(svg) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-    const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = reject;
-    img.src = url;
-  });
-}
-
-// wrap Thai text by measured width (Intl.Segmenter splits Thai into words where supported)
-function wrap(ctx, text, max) {
-  const seg = typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter('th', { granularity: 'word' }).segment(text)].map((x) => x.segment) : text.split(/(\s+)/);
-  const lines = []; let line = '';
-  for (const w of seg) {
-    if (ctx.measureText(line + w).width > max && line) { lines.push(line.trim()); line = w; } else line += w;
-  }
-  if (line.trim()) lines.push(line.trim());
-  return lines;
-}
-
-// the picture looks like the ticket on screen: theme colours come from the page's tokens
 async function saveImage(card) {
-  const css = getComputedStyle(document.documentElement);
-  const tok = (k) => css.getPropertyValue(k).trim();
-  const W = 1080, H = 1500, P = 72;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
-  await loadFonts(['700 56px Anuphan', '400 36px Anuphan', '400 30px Anuphan']);
-  const MAXW = W - 4 * P; // every line is also squeezed to fit, so nothing runs off the card whatever the font
-  ctx.fillStyle = tok('--curtain-1'); ctx.fillRect(0, 0, W, H);
-  const x = P, y0 = P, w = W - 2 * P, h = H - 2 * P, R = 44;
-  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y0, w, h, R); ctx.clip();
-  ctx.fillStyle = tok('--color-surface'); ctx.fillRect(x, y0, w, h);
-  // header band
-  const HB = 230;
-  ctx.fillStyle = tok('--color-primary'); ctx.fillRect(x, y0, w, HB);
-  ctx.restore();
-  ctx.textAlign = 'center'; ctx.fillStyle = tok('--color-primary-fg');
-  ctx.font = '700 56px Anuphan'; ctx.fillText('บัตรโหวต', W / 2, y0 + 92, MAXW);
-  ctx.font = '400 36px Anuphan';
-  let y = y0 + 150;
-  for (const l of wrap(ctx, card.eventName, MAXW).slice(0, 2)) { ctx.fillText(l, W / 2, y, MAXW); y += 46; }
-  const qr = await loadSvg(card.qr);
-  const Q = 600; ctx.imageSmoothingEnabled = false;
-  const qy = y0 + HB + 60;
-  ctx.drawImage(qr, (W - Q) / 2, qy, Q, Q);
-  ctx.fillStyle = tok('--color-text-muted'); ctx.font = '400 34px Anuphan';
-  ctx.fillText('รหัสของคุณ', W / 2, qy + Q + 70, MAXW);
-  ctx.fillStyle = tok('--color-text'); ctx.font = '700 100px ui-monospace, Menlo, monospace';
-  ctx.fillText(showCode(card.code), W / 2, qy + Q + 180, MAXW);
-  // perforation with notches
-  const py = qy + Q + 250;
-  ctx.strokeStyle = tok('--color-border-strong'); ctx.lineWidth = 3; ctx.setLineDash([16, 12]);
-  ctx.beginPath(); ctx.moveTo(x + 50, py); ctx.lineTo(x + w - 50, py); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = tok('--curtain-1');
-  for (const cx of [x, x + w]) { ctx.beginPath(); ctx.arc(cx, py, 28, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = tok('--color-text-muted'); ctx.font = '400 30px Anuphan';
-  let y2 = py + 70;
-  for (const l of wrap(ctx, `สแกน QR หรือเข้า ${shortUrl(card.voteUrl)} แล้วกรอกรหัส · อย่าโพสต์หรือส่งต่อ`, MAXW)) { ctx.fillText(l, W / 2, y2, MAXW); y2 += 44; }
-  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  const blob = await CardImage.toPng(await CardImage.draw(card));
   const name = `บัตรโหวต-${showCode(card.code)}.png`;
   const file = new File([blob], name, { type: 'image/png' });
   // iPhone: the share sheet has "Save Image" (a download would land in Files); Android and computers: a normal
@@ -177,7 +199,48 @@ async function saveImage(card) {
   return true;
 }
 
+/* A stored card whose code was deleted, or whose sign-in ended: checked with this phone's own session only (no join
+ * attempt here, so nothing counts against the room's shared typed-code limit). When this phone is not signed in
+ * with the card, "เข้าร่วมกิจกรรม" opens the card's own signed link: the voting page joins with it, or says the card
+ * was cancelled and forgets it. */
+let S_lost = '';      // shown on the card when its sign-in has ended
+let signedIn = null;  // null: not checked yet · true: signed in with this card · false: not (or another card)
+const codeKey = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// the card's own signed link, on this address (the printed link may carry the LAN or the public address)
+function joinHref(card) {
+  if (signedIn !== false || !card.link) return '/vote';
+  try {
+    const u = new URL(card.link, location.href), c = u.searchParams.get('c'), sg = u.searchParams.get('s');
+    return c ? `/vote?c=${encodeURIComponent(c)}${sg ? '&s=' + encodeURIComponent(sg) : ''}` : '/vote';
+  } catch { return '/vote'; }
+}
+async function checkCard(card) {
+  const token = (() => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } })();
+  let me = null;
+  if (token) {
+    try { me = await api('GET', '/api/me', undefined, { 'X-Voter-Token': token }); } catch (e) {
+      if (e.status !== 401) return; // offline or busy: leave the card as it is
+      S_lost = 'เครื่องนี้ออกจากระบบแล้ว กด “เข้าร่วมกิจกรรม” เพื่อเข้าใหม่ด้วยบัตรนี้ ถ้าบัตรถูกยกเลิก ระบบจะแจ้ง';
+    }
+  }
+  signedIn = !!me && codeKey(me.label) === codeKey(card.code);
+  if (!signedIn && $('#app').dataset.view === 'card') renderCard(card); // still on this card: point the button at it
+}
+
+// a ticket on a phone with no stored card: check its own sign-in first, so a signed-in phone is never switched silently
+async function startClaim() {
+  const token = (() => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } })();
+  if (token) {
+    $('#app').innerHTML = '<div class="center-state"><div class="spinner" role="img" aria-label="กำลังโหลด"></div></div>';
+    try {
+      const me = await api('GET', '/api/me', undefined, { 'X-Voter-Token': token });
+      if (me && me.label) joinedMe = me;
+    } catch { /* signed out (401) or offline: the plain start below */ }
+  }
+  if (joinedMe) renderJoined(); else renderStart();
+}
+
 const have = stored();
-if (have) renderCard(have);
-else if (ticket) { renderStart(); loadEvent(); }
+if (have) { renderCard(have); checkCard(have); }
+else if (ticket) { startClaim(); loadEvent(); }
 else { renderExpired('ไม่พบ QR ที่สแกน สแกน QR ที่จุดลงทะเบียนอีกครั้ง'); loadEvent(); }

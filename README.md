@@ -138,6 +138,10 @@ through the four steps, ticks them off by itself and goes away when all are done
 after "ล้างผลโหวตทั้งหมด" on that device). The settings tab is grouped "ก่อนงาน" / "ระหว่างงาน"; each row shows its
 current value and a badge (พร้อม, ต้องตั้ง, ล็อก, ไม่สำเร็จ N) and opens in place. A strip under the event name says
 what the big screen shows now and jumps to its controls; on phones the tabs sit in a bar at the bottom.
+On wide screens (1440 px and up) the admin page becomes a control panel: the topics are listed on the left and the
+opened topic (one at a time) fills the right, the big-screen controls and the cheer card sit side by side, the results
+topic picker stays on the left of the ranking, and the two settings groups sit side by side. Smaller laptops and
+phones keep the single-column layout, where several topics can be open at once.
 
 1. **Event settings**: set the event name and choose how people get in (new events start on vote codes, "รหัสโหวต").
    Then give out codes in any mix of these ways:
@@ -150,6 +154,21 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
      "ลบรหัสโหวตทั้งหมด" (delete all codes, in "โซนอันตราย"; type "ลบรหัส" to confirm) also removes cards taken at the registration desk and sets its "cards taken"
      count back to 0; emailed codes stay.
      One card can be signed in on up to 10 phones at a time; joining on an 11th signs out the oldest.
+   - Send each person a card picture, for example in a private chat: press "ดาวน์โหลดรูปบัตร (ZIP)" (download card
+     pictures) under the print button. The admin's browser draws one PNG per printed code (the same picture a guest
+     saves from the registration desk: event name, the card's signed QR, the code as ABCD-EFGH, short steps and "คนละ 1
+     ใบ · อย่าโพสต์หรือส่งต่อ") and downloads them as one ZIP, `card-001.png` … with `index.csv` (number, code, file,
+     used, link; opens in Excel) to note who got which. The link is the card's signed link (the same as its QR): it can
+     be sent as a text message instead of the picture, and one tap joins; it is a vote right just like the picture. Numbers follow the order the codes were made, so a card keeps its
+     number in a later ZIP. By default only cards not used yet are included; tick "รวมบัตรที่ใช้แล้ว" for all.
+     Emailed and desk codes are never included. 100 cards take a few seconds; 2,000 about half a minute and 250 MB.
+     The guest scans the QR with a phone camera (from a computer screen too), or opens the vote page, presses
+     "ลงชื่อโหวต" and then "ใช้รูปบัตรที่บันทึกไว้" (use saved card picture) and picks the image, or types the code.
+     **Each picture is a vote right**: send it privately, one per person, never in a group. Deleting the codes still
+     cancels these pictures and signs out whoever joined with them.
+     **Sending card pictures in Slack**: `tools/slack-cards/send-cards.js` sends each person their own picture in a
+     private Slack message from a company Slack App, one card per person, with a log so it can be re-run safely. See
+     [tools/slack-cards/README.md](tools/slack-cards/README.md) for the setup and the event-day steps.
    - Email codes. See "Email vote codes".
    - A registration desk where guests scan a screen to get a card on their phone. See "Registration desk".
 
@@ -160,7 +179,8 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
    "ดึงจากหัวข้ออื่น" copies contestants from another topic, for example round-one finalists into the final: pick the
    topic, tick people (or "3/5/10 อันดับแรก" by that topic's votes). It is a copy: the first topic keeps everyone and
    its votes, the copies start at 0, each has its own photo file, and someone already copied cannot be copied twice
-   (nor copied back into the topic they came from, nor into a topic that already has a copy of the same person).
+   (nor copied back into the topic they came from, nor into a topic that already has a copy of the same person, however
+   many topics the copies passed through).
    Numbers stay the same where free; a number already taken gets the next one after the highest.
    **Special points ("คะแนนพิเศษ")**, for example garlands guests buy for a contestant: first set the types on the
    settings tab ("คะแนนพิเศษ (เช่น พวงมาลัย)": a name and the points one unit is worth, up to 50 types). Then press
@@ -171,17 +191,36 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
    and on the podium; "ซ่อนคะแนน" hides special points like votes. The results tab and CSV have separate columns for
    votes, special points and total. Each entry keeps the type's name and points from when it was added, so deleting or
    changing a type later does not change points already given. Copied contestants start with no special points.
+   **"ใส่คะแนนเอง"** in the same dialog takes a total counted elsewhere (for example on paper): a whole number from 1 to
+   9,999 and an optional one-line note of up to 40 characters ("นับจากกล่องโหวต"). It works with no types set, shows
+   what the contestant already has and the new total, and is stored as an ordinary history row ("ใส่เอง · note +25"),
+   so it counts in the ranking, results, CSV, live screen and podium, and is deleted from the history like any other
+   row. There are no negative entries: to correct a mistake, delete the row and add it again. The big screen calls
+   typed points "คะแนนพิเศษ" (the note is shown on admin pages only).
+   **"ให้แขกโหวต"** (a switch in each topic, on by default) turned off makes the topic a special-points-only round, for
+   example round two made with "ดึงจากหัวข้ออื่น" and decided by garlands sold to guests. The topic still opens,
+   closes, shows live scores and reveals as usual, and the card shows "คะแนนพิเศษอย่างเดียว"; the server refuses votes
+   for it (votes already cast stay and still count), and it can be switched at any time. Guests still see the
+   contestants on `/vote`, without pick buttons, under "รอบนี้แข่งด้วยคะแนนพิเศษ", and it is not counted as a topic to
+   vote. The landing page counts only votable topics too: when only special-points rounds are open its pill says
+   "รอบนี้แข่งด้วยคะแนนพิเศษ" (with "ปิดรอบ" and a countdown when a closing time is set), Live Score becomes the main
+   button, and a guest's costume entry in such a topic reads "ขึ้น Live Score แล้ว" instead of promising votes. "ข้อความถึงแขก" (up to 300 characters, for example where to buy garlands) is shown there only while guest
+   voting is off and the round is not closed; the topic's "หมายเหตุ" stays admin-only. The big screen says "แข่งด้วยคะแนนพิเศษ" instead of the
+   voter count and its QR says "สแกนดูผู้เข้าประกวด".
 3. **Rehearse**: vote from real phones, then go to "ตั้งค่างาน" (event settings) → the red "โซนอันตราย" at the bottom →
    "ล้างผลโหวตทั้งหมด" (clear all votes). The confirm lists what will go, offers the results and participants CSV
    first, and needs the word "ล้างผล" typed. This clears special points too (the types stay).
 4. **Big screen**: open `/screen` on the projector computer and press F for full screen. Control it from the
    "จอใหญ่" (big screen) tab on the admin page, from a phone if you like.
    - Show the lobby (a big QR and the event name; while a topic takes costume photos, three short steps on how to
-     enter) or a specific topic.
+     enter) or a specific topic. With many topics open, the last ones in the lobby's list fold into "+ อีก N หัวข้อ"
+     so the QR and steps stay on screen.
    - "แนะนำตัว" (introduce) shows one contestant at a time, name on the left and photo on the right (a curtain card
      with the big number when there is no photo), with the department and concept of a guest's own entry. Text
      cheers run only in a band at the top, so they never cover the name. Guests can cheer from their phones during this part. See "Contestant intro and cheers". This is the only
-     mode that shows a topic that is not open for voting yet; the other modes need the topic open.
+     mode that shows a topic that is not open for voting yet; the other modes need the topic open. "โชว์คะแนนสด" is
+     refused for a topic not yet open, and a topic moved back to "not open" leaves live scores, so nothing about its
+     contestants reaches the screen.
    - "ซ่อนคะแนน" (hide scores) shows only how many people have voted; while the topic is open the contestant boxes
      swap places at random every few seconds to a looping `public/sounds/avengers.mp3`, so the room feels the race
      without seeing it (the order is random on the screen, never the real counts). Up to 12 contestants show as photo
@@ -190,13 +229,17 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
      scores) shows a live ranking: the top 3 as cards, everyone else in pages of 8 rows that turn every 6 seconds ("อันดับ 4–11 จาก N คน"),
      so everyone gets on screen. A page always stays its full 6 seconds, even while scores change; with reduced
      motion the pages turn without sliding. It re-sorts on every vote; ties share a place and nobody is placed on 0
-     votes. Rows on 0 points are counted apart in the page label. Live rows put the department on its own line.
-     Long names get smaller but never below 1.8% of the screen height; past that they end in "…". A topic that is
-     closed shows no vote QR. Phones scroll one full list.
+     votes. Rows on 0 points are counted apart in the page label, and the label's range is the places the rows show
+     (with ties "อันดับ 4–7" can cover 8 rows). With only 2 or 3 contestants the cards stand side by side next to a
+     smaller QR. Live rows put the department on its own line.
+     Long names get smaller but never below 1.8% of the screen height; a word is split only at that floor, and past
+     that they end in "…". A topic that is closed shows no vote QR. Phones scroll one full list.
    - "ประกาศผล" (announce results) works once voting is closed. Then reveal 3rd → 2nd → 1st one step at a time
      with the host, on a gold, silver and bronze podium; a tie shares the whole step ("เสมอ N คน"), which gets
-     lower. Confetti on 1st place.
-5. **Results**: visible at any time, and downloadable as CSV that opens in Excel with Thai text intact.
+     lower and wider. Nobody on 2nd or 3rd gets a bigger picture than 1st. Confetti on 1st place; it stops when the
+     screen moves on.
+5. **Results**: visible at any time, and downloadable as CSV that opens in Excel with Thai text intact (the file name
+   carries the Thai time, like the participants CSV).
 
 A typical evening: guests get in as they arrive (cards, email or the desk) → introduce each contestant on the big
 screen while guests cheer → performances (outside this app) → open voting → close → announce.
@@ -225,7 +268,7 @@ screen while guests cheer → performances (outside this app) → open voting �
   list, or the staff list in name mode) is shown as is and cannot be changed.
 - **"ผู้เข้าร่วม" (admin, settings tab, code mode).** Counts of guests who joined and who filled in their details; "ดูรายชื่อ"
   lists name · department · how they joined (card, desk, email) · time, with counts per department, a search box and a
-  CSV download. Nothing there says how anyone voted, and names never reach the big screen or other guests. Typed names
+  CSV download (times in Thai time, "2026-12-04 19:05:09"). Nothing there says how anyone voted, and names never reach the big screen or other guests. Typed names
   cannot be verified. They are personal data in `db.json`; "ล้างผลโหวตทั้งหมด" (or deleting the codes) removes them.
 - Topics come in three groups: waiting for your vote, voted, closed. The picking screen shows each contestant's photo
   (or the first letter of the name when there is none); tap the photo to view it large ("แตะรูปเพื่อดูรูปใหญ่"; Esc or
@@ -235,7 +278,9 @@ screen while guests cheer → performances (outside this app) → open voting �
 
 An open topic can close by itself: in its card on the topics tab press "ปิดใน 5 / 10 / 15 / 30 นาที", or pick a time
 and press "ตั้งเวลา" (a time already passed today means tomorrow; up to 24 hours ahead). "ยกเลิกเวลา" removes it.
-The server closes the topic at that moment and refuses votes after it, whatever a phone's clock says.
+The server closes the topic at that moment (the time is kept as set, not rounded) and refuses votes and changes to
+guests' costume photos after it, whatever a phone's clock says; any request that arrives after the deadline already
+sees the topic closed, and streams hear of it at once.
 
 The time left counts down on the landing page pill ("โหวตได้ถึง 21:30 น. · อีก 09:58", the soonest closing topic),
 on each topic card and topic page of `/vote`, on the big screen next to the title (and in the lobby's topic list),
@@ -347,7 +392,9 @@ contestant, the photo page hides that topic from new entries and the server refu
 their picture with "แก้ไข / เปลี่ยนรูป" (see below); they may still enter other topics. A rejected entry, or one whose
 contestant the admin removed, frees the slot (up to 5 tries per topic). This is counted per joined voter and per phone (a random key kept in the phone's storage, so clearing it starts again); the phone's key is kept with a joined guest's entry too, so after "ไม่ใช่คุณ?", a vote reset or deleted codes the same phone still sees and edits its entry and cannot send a second one. A photo refused as not a real picture or too big does not use up one of the guest's tries. The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
 Drive is set up also go to Drive when they are JPEG. Names and departments are personal data in `db.json`,
-like the rest; "ล้างรายการรูปจากแขก" in "โซนอันตราย" clears the list after the event (approved contestants stay).
+like the rest; "ล้างรายการรูปจากแขก" in "โซนอันตราย" clears the list after the event (approved contestants stay). It is
+refused while any topic still takes photos (the list is what stops a guest whose photo is a contestant from sending
+another), so switch "รับรูปจากแขก" off first; closing a topic does that.
 
 ### Saving booth pictures to Google Drive
 
@@ -400,6 +447,10 @@ screen from the big screen.
 - The phone shows the card with **"บันทึกรูปบัตร"** (save card picture). The picture's QR opens the voter page again
   on any phone. "เข้าร่วมกิจกรรม" (join) opens the voting page (`/vote`) already signed in, no code to type; it asks
   for name and department there. A step bar on the phone shows scan → card → picture → name and department.
+- A phone that already has a card, or is already signed in with a printed or emailed card, is never switched to the
+  new card without asking. It shows which card it is using and offers "รับบัตรให้อีกคน" (get a card for someone else:
+  shown to scan or save, not kept on this phone). "ใช้บัตรใบใหม่นี้กับเครื่องนี้แทน" (use the new card on this phone)
+  switches only after a second confirm. Votes already sent still count, but they no longer show on that phone.
 - Keep a few printed cards for guests who cannot scan. Desk codes are not counted as printed cards.
 - **Staff must watch the desk.** A new QR appears as soon as a card is taken, so someone filming the desk with a
   script could keep taking cards. Staff will see "card taken" with nobody there and the count jumping.
@@ -673,11 +724,18 @@ The voter page, big screen and admin page load their first state with a plain re
 `/api/screen/state`, `/api/admin/state`), so they always open, and then receive updates over a stream.
 If the stream delivers nothing within 6 seconds (a proxy is holding it back), the page drops the stream so it does not
 hold a connection open, and polls every ~3 seconds instead (the big screen every ~2 seconds). That device does not try
-the stream again for 6 hours. Each snapshot carries the server's clock (`now`) so countdowns are right on a phone whose
-clock is off; a poll that differs only in `now` corrects the clock without redrawing the page (so a form being typed
-in is left alone), and the voter stream sends nothing when only the clock moved.
+the stream again for 6 hours. Each stream message carries the server's clock (`now`), and each polled snapshot carries
+it in the `X-Server-Now` header (the clock of that reply, not of the cached copy; the body stays the same, so an
+unchanged snapshot is still a `304`), so countdowns are right on a phone whose clock is off. A poll that differs only
+in the clock corrects it without redrawing the page (so a form being typed in is left alone), and the voter stream
+sends nothing when only the clock moved.
 If a stream that was working goes quiet for over 40 seconds, the page polls too, and retries the stream every 30
 seconds.
+A tab left hidden for 30 seconds closes its stream (over plain http a browser opens only 6 connections to one
+server, and each open tab held one, so a few forgotten tabs made the next page wait); when the tab is shown again it
+reads the state at once and opens the stream again. The big screen (`/screen`) and the registration desk (`/checkin`)
+stay connected while hidden (detected from the page address; `liveStream(..., { alwaysOn: true })` does the same for
+any page).
 
 **Cloudflare Quick Tunnel** (`cloudflared tunnel --url ...`, giving a `*.trycloudflare.com` link) does not support SSE
 and allows about 200 in-flight requests per tunnel.

@@ -225,7 +225,7 @@
         </div>
         <div class="panel">
           <div class="opt">
-            <span class="opt-k" id="framesLbl">1 · กรอบ <small>(เลื่อนดูได้ →)</small></span>
+            <span class="opt-k" id="framesLbl">1 · กรอบ <small id="framesMore">(เลื่อนดูได้ →)</small></span>
             <div class="frames" id="frames" role="radiogroup" aria-labelledby="framesLbl"></div>
           </div>
           <div class="opt">
@@ -268,7 +268,7 @@
         <div class="editbar" id="editBar" hidden role="status">
           <svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg>
           <span class="eb-t"><b>กำลังแก้ไขรูป</b><small id="editBarSub"></small></span>
-          <button class="eb-cancel" id="editCancel" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-x"/></svg>ยกเลิก</button>
+          <button class="eb-cancel" id="editCancel" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-x"/></svg><span class="eb-ct">ยกเลิก</span></button>
         </div>
         <div class="ftarget" id="formTarget">
           <span class="k">ส่งเข้าหัวข้อ</span><b id="formTopic"></b>
@@ -301,12 +301,12 @@
           <div class="f-fields">
             <p class="ban info sm" id="prefillNote" hidden><svg class="ic s" aria-hidden="true"><use href="#i-check"/></svg><span>ชื่อและแผนกเติมจากข้อมูลตอนเข้าโหวต แก้ตรงนี้ได้</span></p>
             <div class="fl">
-              <label for="fName">ชื่อ</label>
+              <label for="fName">ชื่อ <span class="hint">(ไม่เกิน 24 ตัว)</span></label>
               <input id="fName" type="text" maxlength="24" autocomplete="off" placeholder="เช่น มายด์" aria-describedby="fNameErr">
               <p class="ferr" id="fNameErr" hidden><svg class="ic s" aria-hidden="true"><use href="#i-alert"/></svg>ใส่ชื่อ</p>
             </div>
             <div class="fl">
-              <label id="fDeptLabel" for="fDept">แผนก</label>
+              <label id="fDeptLabel" for="fDept">แผนก <span class="hint" id="fDeptHint">(ไม่เกิน 24 ตัว)</span></label>
               <select id="fDeptSel" hidden aria-describedby="fDeptErr"><option value="">— เลือกแผนก —</option></select>
               <input id="fDept" type="text" maxlength="24" autocomplete="off" placeholder="เช่น Customer Service" aria-describedby="fDeptErr">
               <p class="ferr" id="fDeptErr" hidden><svg class="ic s" aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
