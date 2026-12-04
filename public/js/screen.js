@@ -51,9 +51,14 @@ const chip = (c) => `<span class="chip">เบอร์ ${esc(c.number)}</span>`
 // name (+ department, muted) and the number chip; the number shows once, here
 const nameHtml = (c) => { const p = nameParts(c.name); return `<span class="nm-t">${esc(p.name)}</span>${p.dept ? ` <span class="nm-d">${esc(p.dept)}</span>` : ''} ${chip(c)}`; };
 const shortUrl = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+// the address, escaped, may wrap only after a "/" or ":" or before a "." (never in the middle of a word)
+const urlHtml = (u) => esc(shortUrl(u)).replace(/([/:])/g, '$1<wbr>').replace(/\./g, '<wbr>.');
 // the server always encodes its own vote link; ?u= only makes the image reload when that link changes
 const qrSrc = () => '/api/qr.svg?u=' + encodeURIComponent(state.voteUrl);
-const qrPanel = (top = '') => `<aside class="qr-panel">${top}<img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span class="lbl">สแกนเพื่อโหวต</span><span class="url">${esc(shortUrl(state.voteUrl))}</span></aside>`;
+// a special-points-only round (guest voting off) never invites voting: the QR then just leads to the voting page
+const bonusOnly = (topic) => topic && topic.guestVoting === false;
+const scanLbl = (topic) => (bonusOnly(topic) ? 'สแกนดูผู้เข้าประกวด' : 'สแกนเพื่อโหวต');
+const qrPanel = (top = '', topic = state.topics.find((t) => t.id === state.screen.topicId)) => `<aside class="qr-panel">${top}<img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span class="lbl">${scanLbl(topic)}</span><span class="url">${urlHtml(state.voteUrl)}</span></aside>`;
 const SVG = {
   tap: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 9.5a1.5 1.5 0 0 1 3 0V11"/><path d="M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L4.3 15.6a1.6 1.6 0 0 1 2.4-2.1L9 15.5"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/>',
@@ -63,25 +68,41 @@ const svg = (k) => `<svg class="st-ic" viewBox="0 0 24 24" aria-hidden="true">${
 
 /* Names must be readable from the back of the room. A .fit element keeps its CSS size when its text fits in
    data-lines lines (2 by default) and, with data-box, inside that box; otherwise it gets the largest size that fits,
-   but never less than the floor (1.8% of the screen height, or data-min of its own size). Words are never split;
-   if even the floor is too big, the last line ends in "…" instead of being cut through. */
+   but never less than the floor (1.8% of the screen height, or data-min of its own size). Words are never split
+   while they can fit a line at some size: only at the floor may a word too long for the line break (class "brk"),
+   and if even that is too big, the last line ends in "…" instead of being cut through. */
 const FLOOR_VH = 0.018;
+// a name cut with "…" would cut its number chip too (the chip comes last): while cut, the chip stands first instead,
+// on its own line (screen.css) so the name keeps the whole width. Returns true when the chip took a line of its own.
+function chipFirst(el, on) {
+  const c = el.querySelector(':scope > .chip');
+  if (!c) return false;
+  if (on && !c.classList.contains('lead')) { el._chipAfter = c.nextSibling; el.prepend(c); c.classList.add('lead'); }
+  else if (!on && c.classList.contains('lead')) { el.insertBefore(c, el._chipAfter?.parentNode === el ? el._chipAfter : null); c.classList.remove('lead'); }
+  return on && getComputedStyle(c).display !== 'inline-block';
+}
 function fitOne(el) {
-  el.style.fontSize = ''; el.classList.remove('clamp');
+  el.style.fontSize = ''; el.classList.remove('clamp', 'brk'); chipFirst(el, false);
   if (!el.clientWidth) return;
   const cs = getComputedStyle(el), base = parseFloat(cs.fontSize);
   const lh = (parseFloat(cs.lineHeight) || base * 1.3) / base;
   // a phone held upright scrolls: names there may take up to 4 lines
-  const lines = Math.max(Number(el.dataset.lines) || 2, phoneMq.matches ? 4 : 0);
-  const floor = Math.min(base, Math.max(12, innerHeight * FLOOR_VH, base * (Number(el.dataset.min) || 0)));
+  let lines = Math.max(Number(el.dataset.lines) || 2, phoneMq.matches ? 4 : 0);
+  // (a phone held upright keeps names at .875rem or more, so they follow its text size; so do name tags on a phone
+  // held sideways, whose rows grow to hold them)
+  const least = phoneMq.matches || (shortMq.matches && el.closest('.c-grid.tags'))
+    ? 0.875 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 12;
+  const floor = Math.min(base, Math.max(least, innerHeight * FLOOR_VH, base * (Number(el.dataset.min) || 0)));
   const box = el.dataset.box ? el.closest(el.dataset.box) : null;
   const range = document.createRange(); range.selectNodeContents(el);
+  let wide = false; // the last try failed because one word is wider than the line
   const fits = (size) => {
     el.style.fontSize = size.toFixed(1) + 'px';
+    wide = false;
     const r = range.getBoundingClientRect(), own = el.getBoundingClientRect();
     // a step that is popping in is scaled: measure in its own (unscaled) pixels
     const k = own.width && el.offsetWidth ? own.width / el.offsetWidth : 1;
-    if (r.width / k > el.clientWidth + 1) return false; // a word wider than the line
+    if (r.width / k > el.clientWidth + 1) { wide = true; return false; } // a word wider than the line
     // count lines by their baselines (the number chip sits a little higher, so allow half a line)
     const bottoms = [];
     for (const q of range.getClientRects()) if (q.width > 1 && !bottoms.some((b) => Math.abs(b - q.bottom) / k < size * lh * 0.5)) bottoms.push(q.bottom);
@@ -94,7 +115,18 @@ function fitOne(el) {
     return true;
   };
   if (fits(base)) { el.style.fontSize = ''; return; }
-  if (!fits(floor)) { el.classList.add('clamp'); el.style.setProperty('--lines', lines); return; }
+  if (!fits(floor)) {
+    // at the floor a word longer than the line may break (only then: other words stay whole); if the lines still run
+    // over, the last one ends in "…"
+    if (wide) el.classList.add('brk');
+    if (!wide || !fits(floor)) {
+      // the chip moves first; on a line of its own it adds one to the lines allowed, and the name, now on the whole
+      // width, may even fit without "…"
+      if (chipFirst(el, true)) { lines++; if (fits(floor)) return; }
+      el.classList.add('clamp'); el.style.setProperty('--lines', lines);
+    }
+    return;
+  }
   let lo = floor, hi = base;
   for (let i = 0; i < 7 && hi - lo > 0.5; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
   el.style.fontSize = lo.toFixed(1) + 'px';
@@ -102,7 +134,7 @@ function fitOne(el) {
 function fitText(root = document) {
   layoutHidden(); layoutTies();
   for (const el of root.querySelectorAll('.fit')) fitOne(el);
-  alignCards();
+  fitSingles(); alignCards(); fitLobby();
 }
 document.fonts?.addEventListener?.('loadingdone', () => fitText()); // names are measured again once the fonts arrive
 let fitT = null;
@@ -154,6 +186,23 @@ function layoutHidden() {
   grid.classList.toggle('nopic', !best.pic);
   grid.style.setProperty('--tag-f', best.f.toFixed(1) + 'px');
 }
+// lobby: with many topics open, the list of them gives way first (the last ones fold into "+ อีก N หัวข้อ"), so the
+// QR, the event name and the costume steps always stay on the screen
+const shortMq = matchMedia('(max-height: 500px)');
+function fitLobby() {
+  const lobby = document.querySelector('.lobby'), list = lobby?.querySelector('.lb-open');
+  if (!list) return;
+  const items = [...list.children].filter((li) => !li.classList.contains('more')), more = list.querySelector('.more');
+  for (const li of items) li.hidden = false;
+  more.hidden = true;
+  if (phoneMq.matches || shortMq.matches) return; // these pages scroll
+  const txt = lobby.querySelector('.lb-txt');
+  const over = () => txt.getBoundingClientRect().height > lobby.clientHeight + 1;
+  for (let shown = items.length - 1; shown >= 1 && over(); shown--) {
+    items[shown].hidden = true;
+    more.hidden = false; more.textContent = `+ อีก ${items.length - shown} หัวข้อ`;
+  }
+}
 // photo cards: every picture in the grid gets the same height, whatever the length of the names under it
 function alignCards() {
   const txts = [...document.querySelectorAll('.c-grid.cards .c-txt')];
@@ -163,38 +212,94 @@ function alignCards() {
   const h = Math.max(...txts.map((t) => t.offsetHeight));
   for (const t of txts) t.style.minHeight = h + 'px';
 }
+/* reveal, one person on a step: the picture takes the height the name (already fitted), the special points and
+   "N คะแนน" leave, so a long name never runs into the points under it; the picture gives way, not the name.
+   Nobody on 2nd or 3rd gets a bigger picture than 1st. offsetHeight ignores the pop-in scale. */
+function fitSingles() {
+  const pds = [...document.querySelectorAll('.podium .pd')].sort((a, b) => b.classList.contains('p1') - a.classList.contains('p1'));
+  let cap = Infinity;
+  const outerH = (el) => { const c = getComputedStyle(el); return el.offsetHeight + parseFloat(c.marginTop) + parseFloat(c.marginBottom); };
+  for (const pd of pds) {
+    const ppl = pd.querySelector('.ppl'), isFirst = pd.classList.contains('p1');
+    if (!ppl || phoneMq.matches) continue;
+    if (pd.classList.contains('many')) {
+      if (isFirst) { cap = pd.classList.contains('nopic') ? 0 : parseFloat(pd.style.getPropertyValue('--picw')) || Infinity; continue; }
+      const w = parseFloat(pd.style.getPropertyValue('--picw'));
+      if (cap < w) { pd.style.setProperty('--picw', Math.floor(cap) + 'px'); pd.classList.toggle('nopic', cap < px(5)); }
+      continue;
+    }
+    pd.style.removeProperty('--fitw'); pd.style.removeProperty('--cap'); pd.classList.remove('nopic');
+    const pic = pd.querySelector('.pd-pic'), person = ppl.firstElementChild;
+    if (!pic || !person) continue;
+    const top = pd.querySelector('.pd-top'), ts = getComputedStyle(top), gap = parseFloat(ts.rowGap) || 0;
+    const others = [...top.children].filter((el) => el !== ppl);
+    let free = top.clientHeight - parseFloat(ts.paddingTop) - parseFloat(ts.paddingBottom) - others.reduce((h, el) => h + outerH(el) + gap, 0);
+    const pg = parseFloat(getComputedStyle(person).rowGap) || 0;
+    for (const el of person.children) if (el !== pic) free -= el.offsetHeight + pg;
+    // 1st's gold frame sits outside the picture
+    const pcs = getComputedStyle(pic);
+    if (pcs.outlineStyle !== 'none') free -= parseFloat(pcs.outlineWidth) + parseFloat(pcs.outlineOffset);
+    const w = Math.min(pic.offsetWidth, free / 1.25, cap); // pictures are 4:5
+    if (w < px(4)) { pd.classList.add('nopic'); if (isFirst) cap = 0; continue; }
+    if (w < pic.offsetWidth - 0.5) pd.style.setProperty('--fitw', Math.floor(w) + 'px');
+    if (isFirst) cap = Math.floor(w);
+  }
+}
+
 /* reveal: people tied on one step share the whole step. The columns are picked for the biggest pictures that leave
-   room for a readable name (up to 3 lines with the number) under each; with very many, pictures make way for names. */
+   room for a readable name (up to 3 lines with the number) under each; with very many, pictures make way for names.
+   Widths come from getBoundingClientRect (clientWidth is rounded) and each person is a pixel narrower than its share,
+   so a row never wraps early. First place is laid out first: nobody on 2nd or 3rd gets a bigger picture than 1st. */
 function layoutTies() {
-  for (const pd of document.querySelectorAll('.pd.many')) {
+  const pds = [...document.querySelectorAll('.podium .pd')].sort((a, b) => b.classList.contains('p1') - a.classList.contains('p1'));
+  let cap = Infinity, capNoPic = false;
+  for (const pd of pds) {
+    pd.style.removeProperty('--cap'); pd.classList.remove('nopic');
     const ppl = pd.querySelector('.ppl');
-    if (phoneMq.matches || !ppl) { pd.style.removeProperty('--pw'); pd.style.removeProperty('--picw'); continue; }
+    if (!ppl) continue;
+    if (phoneMq.matches) { pd.style.removeProperty('--pw'); pd.style.removeProperty('--picw'); continue; }
+    const isFirst = pd.classList.contains('p1');
+    // a step that is popping in is scaled: measure in its own (unscaled) pixels
+    const top = pd.querySelector('.pd-top'), ts = getComputedStyle(top);
+    const sc = (top.getBoundingClientRect().width / pd.getBoundingClientRect().width) || 1;
+    if (!pd.classList.contains('many')) {
+      // one person: sized in fitSingles once the names are fitted; a tie on 2nd or 3rd starts from 1st's CSS size
+      // (fitSingles caps it again if 1st's picture then gets smaller)
+      if (isFirst) { const p = pd.querySelector('.pd-pic'); if (p) cap = p.getBoundingClientRect().width / sc; }
+      continue;
+    }
     const k = ppl.children.length;
     // the room above the step, less the "เสมอ" pill and the points under the people
-    const top = pd.querySelector('.pd-top'), ts = getComputedStyle(top);
     const others = [...top.children].filter((el) => el !== ppl);
-    const W = ppl.clientWidth;
-    const H = top.clientHeight - parseFloat(ts.paddingTop) - parseFloat(ts.paddingBottom)
-      - others.reduce((h, el) => h + el.offsetHeight + parseFloat(getComputedStyle(el).marginTop) + parseFloat(getComputedStyle(el).marginBottom), 0)
-      - (parseFloat(ts.rowGap) || 0) * others.length;
-    const gap = parseFloat(getComputedStyle(ppl).columnGap) || 0;
-    const name = pd.querySelector('.pname');
-    const f = parseFloat(getComputedStyle(name).fontSize);
+    const outer = (el) => { const c = getComputedStyle(el); return el.getBoundingClientRect().height / sc + parseFloat(c.marginTop) + parseFloat(c.marginBottom); };
+    const W = ppl.getBoundingClientRect().width / sc;
+    const H = top.getBoundingClientRect().height / sc - parseFloat(ts.paddingTop) - parseFloat(ts.paddingBottom)
+      - others.reduce((h, el) => h + outer(el), 0) - (parseFloat(ts.rowGap) || 0) * others.length;
+    const ps = getComputedStyle(ppl), gap = parseFloat(ps.columnGap) || 0, rowGap = parseFloat(ps.rowGap) || 0;
+    const f = parseFloat(getComputedStyle(pd.querySelector('.pname')).fontSize);
     const nameH = f * 1.3 * 3 + px(0.6);
     let best = null;
     for (let cols = 1; cols <= k; cols++) {
       const rows = Math.ceil(k / cols);
-      const cellW = (W - gap * (cols - 1)) / cols, cellH = (H - gap * (rows - 1)) / rows;
+      const cellW = (W - gap * (cols - 1)) / cols, cellH = (H - rowGap * (rows - 1)) / rows;
       if (cellW < f * 5 && cols > 1) break;
       const picW = Math.max(0, Math.min(cellW * 0.8, (cellH - nameH) * 0.8));
       const namesFit = cellH >= nameH;
-      // first: every name has room; then: the biggest pictures; with no room at all, as many columns as fit
-      const better = !best || (namesFit && !best.namesFit) || (namesFit === best.namesFit && (namesFit ? picW > best.picW : true));
-      if (better) best = { cols, cellW, picW, namesFit };
+      // a name needs about 8 em across (thinner cells break names into pieces and cut them), so a wide tie takes
+      // fewer, wider columns and more rows, as long as the pictures stay big enough to see (6% of the height)
+      const roomy = cellW >= f * 8 && picW >= px(6);
+      // first: every name has room; then: room across; then: the biggest pictures; with no room at all, as many
+      // columns as fit
+      const better = !best || (namesFit && !best.namesFit)
+        || (namesFit === best.namesFit && (!namesFit || (roomy && !best.roomy) || (roomy === best.roomy && picW > best.picW)));
+      if (better) best = { cols, cellW, picW, namesFit, roomy };
     }
-    pd.classList.toggle('nopic', best.picW < px(5));
-    pd.style.setProperty('--pw', Math.floor(best.cellW) + 'px');
-    pd.style.setProperty('--picw', Math.floor(best.picW) + 'px');
+    const picW = Math.min(best.picW, cap);
+    const noPic = picW < px(5) || capNoPic;
+    pd.classList.toggle('nopic', noPic);
+    pd.style.setProperty('--pw', Math.max(0, Math.floor(best.cellW) - 1) + 'px');
+    pd.style.setProperty('--picw', Math.floor(picW) + 'px');
+    if (isFirst) { cap = noPic ? 0 : Math.floor(picW); capNoPic = noPic; }
   }
 }
 
@@ -230,16 +335,39 @@ function floatEmoji(v) {
   el.className = 'ch-e'; el.textContent = v;
   // emoji rise beside the contestant's photo (or curtain card), never over it: in the margin to its right when there
   // is room, otherwise in the gap between the name and the photo
-  const size = Math.min(innerWidth * 0.042, innerHeight * 0.075);
+  let size = Math.min(innerWidth * 0.042, innerHeight * 0.075), dx = Math.random() * 1.6 - 0.8;
   const ph = document.querySelector('.i-photo, .i-curtain')?.getBoundingClientRect();
   let from = innerWidth * 0.8, to = innerWidth * 0.95 - size;
-  // (a curtain card stands on the left: the right side, away from it, stays as it was)
-  if (ph && ph.width && ph.left > innerWidth / 2 && !phoneMq.matches) {
+  if (phoneMq.matches && ph && ph.width) {
+    // a phone held upright: the photo takes the whole width, so the emoji rise straight up the thin margin on its
+    // right, sized to fit there
+    // (an emoji is about 1.2 em wide and grows 10% on its way up)
+    const room = innerWidth - ph.right - 4;
+    size = Math.max(12, Math.min(innerWidth * 0.1, room / 1.35));
+    el.style.fontSize = size.toFixed(0) + 'px';
+    from = to = ph.right + 2 + Math.max(0, (room - size * 1.35) / 2); dx = 0;
+  } else if (ph && ph.width && ph.left > innerWidth / 2) {
     if (innerWidth - ph.right - 8 >= size * 1.2) { from = ph.right + 8; to = innerWidth - size - 4; }
     else { from = Math.max(0, ph.left - size * 2.6); to = ph.left - size * 1.2; }
+  } else if (ph && ph.width) {
+    // no photo: the curtain card stands on the left and the name on the right. The emoji rise right of the
+    // longest line of text when there is room; otherwise in the gap between the card and the text, sized to fit
+    const info = document.querySelector('.i-info');
+    let textR = 0;
+    for (const el of info ? info.children : []) {
+      const r = document.createRange(); r.selectNodeContents(el);
+      textR = Math.max(textR, el.classList.contains('i-concept') ? el.getBoundingClientRect().right : r.getBoundingClientRect().right);
+    }
+    const frame = innerWidth * 0.0075; // the card's gold frame sits outside it
+    if (innerWidth - textR - 12 >= size * 1.35) { from = textR + 12; to = innerWidth - size * 1.2 - 4; }
+    else {
+      const left = ph.right + frame + 4, room = (info ? info.getBoundingClientRect().left : left + size * 1.35) - left - 4;
+      size = Math.max(12, Math.min(size, room / 1.35)); el.style.fontSize = size.toFixed(0) + 'px';
+      from = to = left + Math.max(0, (room - size * 1.35) / 2); dx = 0;
+    }
   }
   el.style.left = (from + Math.random() * Math.max(0, to - from)).toFixed(0) + 'px';
-  el.style.setProperty('--dx', (Math.random() * 1.6 - 0.8).toFixed(1) + 'vw');
+  el.style.setProperty('--dx', dx.toFixed(1) + 'vw');
   el.style.animationDuration = (2.8 + Math.random() * 1.2).toFixed(2) + 's';
   el.addEventListener('animationend', () => el.remove());
   cheerBox.append(el);
@@ -270,7 +398,8 @@ function pumpText() {
     // every cheer moves at the same speed (a screen width in 9 s), so a long one never catches a short one in its
     // lane; the next one in this lane starts once this one's tail is on screen plus a gap
     const w = el.offsetWidth, speed = innerWidth / 9000; // px per ms
-    if (!reducedMotion()) el.style.animationDuration = ((innerWidth + w) / speed / 1000).toFixed(2) + 's';
+    if (reducedMotion()) { laneFreeAt[lane] = now + 6000; continue; } // it fades in place for 6 s (screen.css)
+    el.style.animationDuration = ((innerWidth + w) / speed / 1000).toFixed(2) + 's';
     laneFreeAt[lane] = now + (w + innerWidth * 0.06) / speed;
   }
 }
@@ -280,7 +409,7 @@ function pumpText() {
 function draw() {
   const s = state.screen;
   const topic = state.topics.find((t) => t.id === s.topicId) || null;
-  const newSig = JSON.stringify([state.event.name, state.voteUrl, JSON.stringify(state.entries?.topics || []), s.topicId, s.mode, s.revealStep, s.intro, topic && topic.status, topic && topic.closesAt, topic && topic.maxVotes, topic && topic.contestants, !topic && state.topics.map((t) => [t.title, t.status, t.closesAt]), s.mode === 'reveal' && [s.podium, s.bonusLabel], s.mode === 'live' && [!!s.bonus, s.bonusLabel]]);
+  const newSig = JSON.stringify([state.event.name, state.voteUrl, JSON.stringify(state.entries?.topics || []), s.topicId, s.mode, s.revealStep, s.intro, topic && topic.status, topic && topic.closesAt, topic && topic.maxVotes, topic && topic.guestVoting, topic && topic.contestants, !topic && state.topics.map((t) => [t.title, t.status, t.closesAt, t.guestVoting]), s.mode === 'reveal' && [s.podium, s.bonusLabel], s.mode === 'live' && [!!s.bonus, s.bonusLabel]]);
   if (newSig !== sig) {
     sig = newSig;
     const el = $('#stage');
@@ -293,25 +422,29 @@ function draw() {
     else { el.innerHTML = hidden(topic); view = 'hidden'; }
     document.body.dataset.view = view;
     if (s.mode === 'reveal' && s.revealStep === 3 && lastStep !== null && lastStep !== 3) confetti();
+    else if (!(s.mode === 'reveal' && s.revealStep === 3)) stopConfetti(); // the next view starts clean
     lastStep = s.mode === 'reveal' ? s.revealStep : 0;
     lastVoters = null;
     fitText();
   }
   patch(topic, s);
-  hype(s.mode === 'hidden' && !!topic && topic.status === 'open');
+  // the music and the shuffle belong to the projector: a guest's phone (upright or sideways) keeps quiet and still
+  hype(s.mode === 'hidden' && !!topic && topic.status === 'open' && !phoneMq.matches && !shortMq.matches);
 }
 
 /* ---------- header ---------- */
 
 function header(topic, right = '') {
   const clock = topic.status === 'open' && topic.closesAt
-    ? `<p class="s-clock"><span>ปิดโหวตใน</span><b data-deadline="${topic.closesAt}" data-done="หมดเวลา">${fmtLeft(topic.closesAt - serverNow())}</b></p>` : '';
+    ? `<p class="s-clock"><span>${bonusOnly(topic) ? 'ปิดรอบใน' : 'ปิดโหวตใน'}</span><b data-deadline="${topic.closesAt}" data-done="หมดเวลา">${fmtLeft(topic.closesAt - serverNow())}</b></p>` : '';
   return `<header class="s-hd"><div class="s-ttl"><p class="s-event">${esc(state.event.name)}</p><h1 class="s-title">${esc(topic.title)}</h1></div>
     <div class="s-right">${right}${clock}</div></header>`;
 }
+// a special-points-only round has no voting to open or close: it speaks of the round instead
+const closedLbl = (topic) => (bonusOnly(topic) ? 'ปิดรอบแล้ว' : 'ปิดโหวตแล้ว');
 const statusPill = (topic) => {
-  if (topic.status === 'closed') return '<span class="pill">ปิดโหวตแล้ว</span>';
-  if (topic.status !== 'open') return '<span class="pill">ยังไม่เปิดโหวต</span>';
+  if (topic.status === 'closed') return `<span class="pill">${closedLbl(topic)}</span>`;
+  if (topic.status !== 'open') return `<span class="pill">${bonusOnly(topic) ? 'ยังไม่เปิดรอบ' : 'ยังไม่เปิดโหวต'}</span>`;
   return '';
 };
 
@@ -324,8 +457,8 @@ function lobby() {
     <div class="lb-qr"><img class="qr-big" src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"></div>
     <div class="lb-txt">
       <h1 class="lb-name fit" data-lines="3" data-min=".55">${esc(state.event.name)}</h1>
-      <p class="scan">สแกน QR เพื่อเข้าร่วม</p><p class="url">${esc(shortUrl(state.voteUrl))}</p>
-      ${open.length ? `<ul class="lb-open">${open.map((t) => `<li>${esc(t.title)}${t.closesAt ? ` · ปิดโหวตใน <b data-deadline="${t.closesAt}" data-done="หมดเวลา">${fmtLeft(t.closesAt - serverNow())}</b>` : ''}</li>`).join('')}</ul>` : ''}
+      <p class="scan">สแกน QR เพื่อเข้าร่วม</p><p class="url">${urlHtml(state.voteUrl)}</p>
+      ${open.length ? `<ul class="lb-open">${open.map((t) => `<li>${esc(t.title)}${bonusOnly(t) ? ' · คะแนนพิเศษ' : ''}${t.closesAt ? ` · ${bonusOnly(t) ? 'ปิดรอบใน' : 'ปิดโหวตใน'} <b data-deadline="${t.closesAt}" data-done="หมดเวลา">${fmtLeft(t.closesAt - serverNow())}</b>` : ''}</li>`).join('')}<li class="more" hidden></li></ul>` : ''}
       ${taking ? entryHowTo() : ''}
     </div></div>`;
 }
@@ -355,9 +488,10 @@ function hidden(topic) {
   const tags = n > 12;
   const cols = tags ? (n > 40 ? 5 : 4) : n <= 4 ? n : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : 6;
   const rows = Math.ceil(n / cols);
-  const rule = topic.status === 'open' ? `<span class="pill">เลือกได้ ${topic.maxVotes} คน · ประกาศผลตอนปิดโหวต</span>` : '';
+  const rule = topic.status !== 'open' ? '' : bonusOnly(topic) ? '<span class="pill">แข่งด้วยคะแนนพิเศษ · ประกาศผลตอนปิดรอบ</span>'
+    : `<span class="pill">เลือกได้ ${topic.maxVotes} คน · ประกาศผลตอนปิดโหวต</span>`;
   const nm = (c) => { const p = nameParts(c.name); return `<span class="nm fit" data-lines="${tags ? 2 : 3}"><span class="nm-t">${esc(p.name)}</span>${p.dept ? ` <span class="nm-d">${esc(p.dept)}</span>` : ''}</span>`; };
-  const counter = '<div class="counter"><span class="n" id="voters">0</span><span class="t">คนโหวตแล้ว</span></div>';
+  const counter = bonusOnly(topic) ? '' : '<div class="counter"><span class="n" id="voters">0</span><span class="t">คนโหวตแล้ว</span></div>';
   const grid = n ? `<div class="c-grid ${tags ? 'tags' : 'cards'}${n <= 3 ? ' few' : ''}" style="--cols:${cols};--rows:${rows}">${cs.map((c) => `<div class="c-card">
       ${pic(c, 'c-pic')}<span class="c-txt">${chip(c)}${nm(c)}</span></div>`).join('')}</div>`
     : '<p class="empty-stage">ยังไม่มีผู้เข้าประกวด</p>';
@@ -365,7 +499,7 @@ function hidden(topic) {
   // 13 and more: the counter moves above the QR and the rule into the header, so the names get the whole height
   if (tags) {
     return header(topic, rule + statusPill(topic)) + `<div class="s-body"><div class="s-main dense">${grid}</div>
-      ${closed ? `<aside class="qr-panel">${counter}</aside>` : qrPanel(counter)}</div>`;
+      ${closed ? (counter ? `<aside class="qr-panel">${counter}</aside>` : '') : qrPanel(counter)}</div>`;
   }
   return header(topic, statusPill(topic)) + `<div class="s-body"><div class="s-main">
     <div class="h-row">${counter}${rule}</div>
@@ -402,12 +536,18 @@ function intro(it) {
    counts are totals (votes + special points); s.bonus has the special points of those who have any, shown apart. */
 
 const PAGE_ROWS = 8, PAGE_MS = 6000;
-let rankSig = '', livePage = 0, pageTimer = null, liveList = [], liveMax = 1, liveBonusLabel = '', liveHasBonus = false;
+// up to this many people, everyone is a card side by side (a list of one or two rows would leave its panel empty)
+const TOP_ONLY = 5;
+const topOnly = () => !phoneMq.matches && liveList.length >= 2 && liveList.length <= TOP_ONLY;
+let rankSig = '', livePage = 0, pageTimer = null, liveList = [], liveMax = 1, liveBonusLabel = '', liveHasBonus = false, liveBonusOnly = false;
 function stopPager() { clearInterval(pageTimer); pageTimer = null; livePage = 0; }
 
 function live(topic, s) {
   rankSig = '';
-  const legend = s.bonus ? `<span class="legend"><span><i class="lg-v"></i>โหวต</span><span><i class="lg-b"></i>${esc(s.bonusLabel || 'คะแนนพิเศษ')}</span></span>` : '';
+  const legend = `<span class="legend"${s.bonus ? '' : ' hidden'}><span><i class="lg-v"></i>โหวต</span><span><i class="lg-b"></i>${esc(s.bonusLabel || 'คะแนนพิเศษ')}</span></span>`;
+  // special points only: no voter count; the legend shows only while bars carry votes cast before guest voting was
+  // turned off next to special points (drawRank)
+  if (bonusOnly(topic)) return header(topic, `${legend}<span class="pill pill-n">แข่งด้วยคะแนนพิเศษ</span>${statusPill(topic)}`) + `<div class="live" id="rank"></div>`;
   return header(topic, `${legend}<span class="pill pill-n"><b id="voters">${fmtN(s.voters)}</b> คนโหวตแล้ว</span>${statusPill(topic)}`) + `<div class="live" id="rank"></div>`;
 }
 
@@ -420,12 +560,13 @@ function rankList(topic, counts, bonus) {
 const medal = (c) => `<span class="medal m${c.place > 0 && c.place <= 3 ? c.place : 0}">${c.place || '–'}</span>`;
 // votes in cyan, special points in striped gold after them
 const bar = (c) => `<span class="bar"><i class="bv" style="width:${((c.n - c.b) / liveMax) * 100}%"></i><i class="bb" style="width:${(c.b / liveMax) * 100}%"></i></span>`;
-const split = (c) => (c.b ? `<span class="split">โหวต ${fmtN(c.n - c.b)} · ${esc(liveBonusLabel)} ${fmtN(c.b)}</span>` : '');
+// a special-points-only round shows the split only for votes cast before guest voting was turned off
+const split = (c) => (c.b && !(liveBonusOnly && c.n === c.b) ? `<span class="split">โหวต ${fmtN(c.n - c.b)} · ${esc(liveBonusLabel)} ${fmtN(c.b)}</span>` : '');
 
 function topCard(c, i) {
   return `<article class="t-card t${i + 1}${c.place === 1 ? ' lead' : ''}" data-id="${c.id}">
     <div class="t-photo">${pic(c, 't-pic')}${medal(c)}</div>
-    <div class="t-name fit">${nameHtml(c)}</div>
+    <div class="t-name fit"${liveList.length <= TOP_ONLY ? ' data-lines="3"' : ''}>${nameHtml(c)}</div>
     <div class="t-score"><b>${fmtN(c.n)}</b>${split(c) || '<span class="split">คะแนน</span>'}</div>
     ${bar(c)}</article>`;
 }
@@ -445,18 +586,18 @@ function rankHtml(topic, s) {
     // phones: the leader as a card, then everyone else in one list that scrolls (no pages)
     return `<div class="lv-top">${topCard(list[0], 0)}</div><ol class="rows all">${list.slice(1).map(rowHtml).join('')}</ol>`;
   }
-  const top = list.slice(0, 3), rest = list.slice(3);
+  const top = list.slice(0, topOnly() ? TOP_ONLY : 3), rest = list.slice(top.length);
   const tops = `<div class="lv-top">${topCard(top[0], 0)}${top.length > 1 ? `<div class="t-pair">${top.slice(1).map((c, i) => topCard(c, i + 1)).join('')}</div>` : ''}</div>`;
   // voting closed: nothing left to scan, so no QR and no "สแกนเพื่อโหวต"
   const closed = topic.status === 'closed';
   if (!rest.length) {
     return tops + (closed ? '<div class="lv-list lv-qr lv-closed"><b>รอประกาศผล</b></div>'
-      : `<div class="lv-list lv-qr"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><b>สแกนเพื่อโหวต</b><span>${esc(shortUrl(state.voteUrl))}</span></div>`);
+      : `<div class="lv-list lv-qr"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><b>${scanLbl(topic)}</b><span>${urlHtml(state.voteUrl)}</span></div>`);
   }
   return tops + `<div class="lv-list"><div class="pg-h"><b id="pgLabel"></b><span id="pgCount"></span></div>
     <ol class="rows" id="rows"></ol>
     <div class="pg-f"><div class="dots" id="dots"></div><span class="hint" id="pgHint">พลิกหน้าเองทุก 6 วินาที</span>
-      ${closed ? '' : `<aside class="mq"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span><b>สแกนเพื่อโหวต</b>${esc(shortUrl(state.voteUrl))}</span></aside>`}</div></div>`;
+      ${closed ? '' : `<aside class="mq"><img src="${qrSrc()}" alt="QR สำหรับเข้าโหวต"><span><b>${scanLbl(topic)}</b>${urlHtml(state.voteUrl)}</span></aside>`}</div></div>`;
 }
 
 // one page of rows 4–11, 12–19, …; the timer keeps running through score updates, so a page always stays 6 s
@@ -468,12 +609,15 @@ function drawPage(animate) {
   if (livePage >= pages) livePage = 0;
   const from = livePage * PAGE_ROWS, part = rest.slice(from, from + PAGE_ROWS);
   ol.innerHTML = part.map(rowHtml).join('');
-  ol.style.setProperty('--rows', PAGE_ROWS);
-  // only rows with points hold a place; rows on 0 points show "–" and are counted apart
-  const placed = part.filter((c) => c.place).length, unplaced = part.length - placed;
-  const first = from + 4, last = from + 3 + placed;
-  $('#pgLabel').textContent = !placed ? `ยังไม่มีคะแนน ${part.length} คน`
-    : `อันดับ ${placed === 1 ? first : `${first}–${last}`} จาก ${liveList.length} คน${unplaced ? ` · ยังไม่มีคะแนน ${unplaced} คน` : ''}`;
+  // one page of only a few rows (6 to 8 people): the rows share the panel (at least 4 high) instead of leaving most
+  // of it empty; with several pages every page keeps 8 rows, so rows never change height while paging
+  ol.style.setProperty('--rows', pages > 1 ? PAGE_ROWS : Math.max(rest.length, 4));
+  // only rows with points hold a place; rows on 0 points show "–" and are counted apart. The range is the places the
+  // rows really show, so ties ("4, 4, 4, 7") never contradict it
+  const placed = part.filter((c) => c.place), unplaced = part.length - placed.length;
+  const first = placed.length && placed[0].place, last = placed.length && placed[placed.length - 1].place;
+  $('#pgLabel').textContent = !placed.length ? `ยังไม่มีคะแนน ${part.length} คน`
+    : `อันดับ ${first === last ? first : `${first}–${last}`} จาก ${liveList.length} คน${unplaced ? ` · ยังไม่มีคะแนน ${unplaced} คน` : ''}`;
   $('#pgCount').textContent = pages > 1 ? `หน้า ${livePage + 1}/${pages}` : '';
   $('#dots').innerHTML = pages > 1 ? Array.from({ length: pages }, (_, i) => `<i class="${i === livePage ? 'on' : ''}"></i>`).join('') : '';
   $('#pgHint').hidden = pages < 2;
@@ -489,13 +633,21 @@ function drawRank(topic, s) {
   liveBonusLabel = s.bonusLabel || 'คะแนนพิเศษ';
   liveList = rankList(topic, s.counts, s.bonus || {});
   liveMax = Math.max(1, liveList[0]?.n || 0);
-  liveHasBonus = liveList.some((c) => c.b);
+  liveBonusOnly = bonusOnly(topic);
+  liveHasBonus = liveList.some((c) => c.b && !(liveBonusOnly && c.n === c.b));
+  // a special-points-only round: the two-colour legend only while some bar has both votes and special points
+  const lg = document.querySelector('.s-hd .legend');
+  if (lg && liveBonusOnly) lg.hidden = !(liveHasBonus && liveList.some((c) => c.n > c.b));
   rank.classList.toggle('phone', phoneMq.matches);
+  // 2 to 5 people: no list to page through, so the cards stand side by side and the QR takes only its own column
+  rank.classList.toggle('toponly', topOnly());
+  rank.classList.toggle('wide5', topOnly() && liveList.length > 3);
   rank.innerHTML = rankHtml(topic, s);
   drawPage(false);
   fitText(rank);
 }
-phoneMq.addEventListener?.('change', () => { rankSig = ''; if (state) patch(state.topics.find((t) => t.id === state.screen.topicId), state.screen); });
+phoneMq.addEventListener?.('change', () => { rankSig = ''; if (state) draw(); });
+shortMq.addEventListener?.('change', () => { if (state) draw(); });
 
 /* ---------- reveal: a real podium, 3 → 2 → 1; ties stand together on one step ---------- */
 
@@ -510,7 +662,7 @@ function reveal(topic, s) {
     if (shown) {
       const many = shown.winners.length > 1;
       const person = (w) => `<div class="person">${pic(w, 'pd-pic')}<span class="pname fit" data-lines="3">${nameHtml(w)}</span>
-        ${!many && w.bonus ? `<span class="psplit">โหวต ${fmtN(w.votes)} · ${esc(label)} ${fmtN(w.bonus)}</span>` : ''}</div>`;
+        ${!many && w.bonus && !(bonusOnly(topic) && !w.votes) ? `<span class="psplit">โหวต ${fmtN(w.votes)} · ${esc(label)} ${fmtN(w.bonus)}</span>` : ''}</div>`;
       inner = `${many ? `<span class="tie">เสมอ ${shown.winners.length} คน</span>` : ''}
         <div class="ppl">${shown.winners.map(person).join('')}</div>
         <span class="pvotes"><b>${fmtN(shown.votes)}</b> คะแนน</span>`;
@@ -521,8 +673,10 @@ function reveal(topic, s) {
       !revealedYet ? 'waiting' : '', revealedYet && place === 4 - s.revealStep ? 'pop' : ''].filter(Boolean).join(' ');
     return `<div class="${cls}"><div class="pd-top">${inner}</div><div class="pd-step"><span>${place}</span></div></div>`;
   };
-  const drum = s.revealStep === 0 ? '<p class="drum">ผลโหวตกำลังจะประกาศ…</p>' : s.revealStep === 3 ? '<p class="drum">ขอแสดงความยินดี 🎉</p>' : '<p class="drum"></p>';
-  return header(topic, '<span class="pill">ปิดโหวตแล้ว</span>') + `<div class="reveal">${drum}<div class="podium">${slot(2)}${slot(1)}${slot(3)}</div></div>`;
+  const drum = s.revealStep === 0 ? `<p class="drum">${bonusOnly(topic) ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'}</p>` : s.revealStep === 3 ? '<p class="drum">ขอแสดงความยินดี 🎉</p>' : '<p class="drum"></p>';
+  // a step with several people on it gets a wider column (only steps already revealed are in the podium)
+  const weight = (place) => { const k = podium.find((p) => p.place === place)?.winners.length || 1; return ((place === 1 ? 1.15 : 1) * (1 + 0.3 * (Math.min(k, 6) - 1))).toFixed(2); };
+  return header(topic, `<span class="pill">${closedLbl(topic)}</span>`) + `<div class="reveal">${drum}<div class="podium" style="--w1:${weight(1)}fr;--w2:${weight(2)}fr;--w3:${weight(3)}fr">${slot(2)}${slot(1)}${slot(3)}</div></div>`;
 }
 
 /* ---------- live numbers ---------- */
@@ -674,8 +828,11 @@ function clash(el, from, to, other, side) {
   ], { duration: 1100, easing: 'cubic-bezier(.3,.9,.4,1.15)' });
 }
 
+let confettiT = null;
+function stopConfetti() { clearTimeout(confettiT); $('#confetti').replaceChildren(); }
 function confetti() {
   if (reducedMotion()) return;
+  clearTimeout(confettiT);
   const box = $('#confetti');
   const cs = getComputedStyle(document.body);
   const colors = ['--stage-gold', '--stage-bar', '--stage-accent', '--stage-text', '--medal-gold-2'].map((k) => cs.getPropertyValue(k).trim()).filter(Boolean);
@@ -683,5 +840,5 @@ function confetti() {
     const d = 2.5 + Math.random() * 2.5;
     return `<i style="left:${Math.random() * 100}vw;background:${colors[Math.floor(Math.random() * colors.length)]};animation-duration:${d}s;animation-delay:${Math.random() * 1.2}s"></i>`;
   }).join('');
-  setTimeout(() => { box.innerHTML = ''; }, 6000);
+  confettiT = setTimeout(() => { box.innerHTML = ''; }, 6000);
 }

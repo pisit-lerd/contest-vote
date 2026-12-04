@@ -69,6 +69,17 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
   body.has-tabbar .toast { bottom: calc(60px + var(--sp-4) + env(safe-area-inset-bottom)); }
   .ns-lab { display: none; }
 }
+@media (min-width: 900px) {
+  .a-top > .wrap { display: grid; grid-template-columns: minmax(10em, 1fr) fit-content(55%) auto auto; align-items: center; column-gap: var(--sp-3); }
+  .a-top-in { display: contents; }
+  .a-top h1 { line-height: 56px; }
+  #now-strip { grid-column: 2; grid-row: 1; min-width: 0; }
+  #now-strip:empty { display: none; }
+  .now-strip { margin-bottom: 0; min-height: 40px; }
+  .conn-dot { grid-column: 3; grid-row: 1; }
+  #logout { grid-column: 4; grid-row: 1; }
+  .a-top .tabs { grid-column: 1 / -1; }
+}
 
 /* ---------- shared bits ---------- */
 .panel { padding: var(--sp-4); display: grid; gap: var(--sp-4); }
@@ -98,6 +109,8 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 .badge-time b { font-family: var(--font-round); font-variant-numeric: tabular-nums; }
 .badge-time b.urgent { color: var(--color-danger); }
 .badge-intake { background: var(--color-warning-bg); color: var(--color-warning); box-shadow: inset 0 0 0 1px var(--color-highlight); }
+.badge-bonus { background: var(--color-warning-bg); color: var(--color-warning); }
+.badge-bonus .icon { width: 14px; height: 14px; }
 .badge { font-size: var(--fs-12); line-height: 1.9; }
 .panel code { font-size: .9em; background: var(--color-surface-2); padding: 0 4px; border-radius: 4px; }
 @media (max-width: 480px) { .hide-sm { display: none; } }
@@ -186,6 +199,12 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 /* "รับรูปจากแขก": switch + two-way mode + photos waiting */
 .intake { display: grid; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
 .intake.on, .intake.has-work { border-color: var(--color-highlight); box-shadow: inset 4px 0 0 var(--color-highlight); }
+/* "ให้แขกโหวต" switch: same card as the intake; off (special points only) is marked like a live intake */
+.intake.gv .in-ic { background: var(--color-success-bg); color: var(--color-success); }
+.intake.gv-off { border-color: var(--color-highlight); box-shadow: inset 4px 0 0 var(--color-highlight); }
+.intake.gv-off .in-ic { background: var(--color-warning-bg); color: var(--color-warning); }
+.gv-note { display: grid; gap: var(--sp-2); justify-items: start; }
+.gv-text { margin: 0; white-space: pre-line; overflow-wrap: anywhere; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-control); background: var(--color-surface-2); justify-self: stretch; }
 .in-row { display: flex; align-items: center; gap: var(--sp-3); }
 .in-ic { width: 40px; height: 40px; flex: none; border-radius: var(--radius-control); background: var(--color-warning-bg); color: var(--color-warning); display: grid; place-items: center; }
 .in-t { flex: 1 1 auto; min-width: 0; display: grid; line-height: 1.5; }
@@ -200,12 +219,21 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 .switch[aria-checked="true"] i { background: var(--color-success); }
 .switch[aria-checked="true"] i::after { left: 21px; }
 .switch[aria-busy="true"] { opacity: .6; }
+.switch:disabled { cursor: not-allowed; opacity: .55; }
+.in-lock { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--color-text-muted); }
+.in-lock .icon { width: 16px; height: 16px; flex: none; margin-top: .25em; }
 .in-mode { display: grid; gap: 6px; }
-.seg2 { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; gap: 4px; border-radius: var(--radius-pill); background: var(--color-surface-2); border: 1px solid var(--color-border); }
+.seg2 { container-type: inline-size; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 4px; gap: 4px; border-radius: var(--radius-pill); background: var(--color-surface-2); border: 1px solid var(--color-border); }
 .seg2 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; border-radius: var(--radius-pill); background: transparent; font: inherit; font-weight: 600; color: var(--color-text-muted); cursor: pointer; padding: 0 var(--sp-2); }
 .seg2 button .icon { width: 18px; height: 18px; }
-.seg2 button span { white-space: nowrap; }
+.seg2 button { min-width: 0; }
+.seg2 button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* em here follows the page's text size, so large text switches to "รออนุมัติ" too */
 .seg2 .s-short { display: none; }
+@container (max-width: 20em) {
+  .seg2 .s-long { display: none; }
+  .seg2 .s-short { display: inline; }
+}
 .seg2 button[aria-pressed="true"] { background: var(--color-primary); color: var(--color-primary-fg); }
 .q-head { display: grid; gap: 2px; padding-top: var(--sp-3); border-top: 1px dashed var(--color-border-strong); }
 .q-head b { font-family: var(--font-display); font-weight: 500; font-size: var(--fs-18); color: var(--color-warning); }
@@ -285,13 +313,18 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 .ms-no { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: var(--fs-14); background: var(--color-primary-bg); color: var(--color-primary); }
 .ms-t { display: grid; min-width: 0; line-height: 1.35; }
 .ms-sub { font-size: var(--fs-12); color: var(--color-text-muted); }
-.mstep[aria-pressed="true"] { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-fg); }
+.mstep[aria-pressed="true"], .mstep[aria-pressed="true"]:hover:not(:disabled) { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-fg); }
 .mstep[aria-pressed="true"] .ms-no { background: var(--color-primary-fg); color: var(--color-primary); }
 .mstep[aria-pressed="true"] .ms-sub { color: var(--color-primary-bg); }
 .mstep.is-blocked { cursor: not-allowed; border-style: dashed; border-color: var(--color-border-strong); background: var(--color-surface-2); color: var(--color-text-muted); }
 .mstep.is-blocked .ms-sub { color: var(--color-warning); font-weight: 600; }
 @media (max-width: 720px) { .msteps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 360px) { .msteps { grid-template-columns: minmax(0, 1fr); } .mstep { min-height: 52px; } }
+@media (max-width: 360px) {
+  .msteps { gap: 6px; }
+  .mstep { min-height: 52px; padding: 6px var(--sp-2); gap: 6px; }
+  .ms-no { width: 22px; height: 22px; font-size: var(--fs-12); }
+  .ms-t { line-height: 1.25; }
+}
 @media (max-width: 480px) {
   .scr-prev { aspect-ratio: auto; min-height: 150px; padding-top: var(--sp-8); }
   .pv-intro b, .pv-c > b { font-size: var(--fs-16); }
@@ -334,6 +367,8 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 .chip { min-height: 44px; padding: 6px var(--sp-4); line-height: 1.35; text-align: left; border-radius: var(--radius-pill); border: 1px solid var(--color-border-strong); background: var(--color-surface); font: inherit; font-weight: 600; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
 .chip[aria-pressed="true"] { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-fg); }
 .turnout { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-14); flex-wrap: wrap; }
+/* special points only: a badge and a line in place of the turnout */
+.turnout.to-gv { gap: var(--sp-1) var(--sp-2); }
 .to-bar { flex: 1 1 120px; height: 8px; border-radius: 4px; background: var(--color-tint); overflow: hidden; }
 .to-bar i { display: block; height: 100%; background: var(--color-success); }
 .to-pct { font-variant-numeric: tabular-nums; }
@@ -357,7 +392,18 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 .rk-sc > span { white-space: nowrap; }
 @media (max-width: 480px) {
   .rk { gap: var(--sp-2); padding-inline: var(--sp-2); } .rk img, .rk .photo-ph, .rk .c-ph { display: none; } .rk-sc > b { font-size: var(--fs-20); }
-  .rk-sc { min-width: 5.5em; } .rk-sc > span { white-space: normal; }
+  /* the name gets the row (score number beside it); the bar and the votes/special line go under it */
+  .rk { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: var(--sp-2); row-gap: 4px; align-items: center; }
+  .rk-main, .rk-sc { display: contents; }
+  .rk-no { grid-row: 1 / 4; align-self: start; }
+  .rk-nm { grid-column: 2; grid-row: 1; }
+  .rk-sc > b { grid-column: 3; grid-row: 1; justify-self: end; line-height: 1.2; }
+  .rbar { grid-column: 2 / 4; grid-row: 2; }
+  .rk-sc > span { grid-column: 2 / 4; grid-row: 3; justify-self: end; white-space: normal; text-align: right; line-height: 1.3; }
+  /* no special points: "โหวต" sits after the number, so the row needs no third line */
+  .rk.nb .rk-no { grid-row: 1 / 3; }
+  .rk.nb .rk-sc { display: flex; align-items: baseline; gap: 4px; min-width: 0; grid-column: 3; grid-row: 1; justify-self: end; }
+  .rk.nb .rk-sc > b, .rk.nb .rk-sc > span { grid-column: auto; grid-row: auto; }
 }
 /* phones: topics in one row that scrolls sideways */
 @media (max-width: 640px) {
@@ -499,14 +545,30 @@ dialog.dlg-copy .dlg-actions .btn-primary { min-width: 120px; }
 .bd-step { width: 48px; height: 48px; min-width: 48px; border-color: var(--color-border-strong); }
 .bd-sub { font-weight: 700; color: var(--color-primary); text-align: right; white-space: nowrap; }
 .bd-histbox summary { cursor: pointer; font-size: var(--fs-14); color: var(--color-text-muted); min-height: 36px; display: flex; align-items: center; }
+/* a message about the history (deleted / could not delete) sits just above it */
+.bd-histwrap { min-width: 0; }
+.bd-histwrap .dlg-msg .banner { margin-bottom: var(--sp-2); }
 .bd-hist { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-2); max-height: 30vh; overflow: auto; }
 .bd-hist li { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
 .bd-h { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .bd-t { font-weight: 700; white-space: nowrap; }
+.bd-hist li.is-manual .bd-t { color: var(--color-warning); }
+/* "ใส่คะแนนเอง": a total counted elsewhere, typed in as is */
+.bd-manual { margin: 0; padding: var(--sp-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); display: grid; gap: var(--sp-2); min-width: 0; }
+.bd-manual:has(#bd-manual:not(:placeholder-shown)) { border-color: var(--color-primary); background: var(--color-primary-bg); }
+.bd-manual legend { padding: 0 var(--sp-1); font-weight: 700; }
+.bd-manual .hint { margin: 0; }
+.bd-mrow { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: var(--sp-3); align-items: end; }
+.bd-mrow .field { margin: 0; min-width: 0; }
+.bd-mpts .input { font-weight: 700; font-size: var(--fs-18); text-align: center; }
+.bd-mnow { margin: 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.bd-mnow.is-bad { color: var(--color-danger); font-weight: 600; }
+.bd-notypes { margin: 0; }
 @media (max-width: 560px) {
   .bd-type { grid-template-columns: minmax(0, 1fr) auto; }
   .bd-name { grid-column: 1 / -1; }
 }
+@media (max-width: 360px) { .bd-mrow { grid-template-columns: minmax(0, 1fr); } }
 
 /* big destructive confirm */
 dialog.dlg-danger { width: min(460px, calc(100vw - 32px)); }
@@ -529,6 +591,10 @@ dialog.dlg-danger .dlg-actions { display: grid; grid-template-columns: minmax(0,
   .seg2 .s-long { display: none; }
   .seg2 .s-short { display: inline; }
   .t-body { padding: var(--sp-2); }
+  .now-strip { padding: 0 var(--sp-2); gap: 6px; }
+  .ns-mode { max-width: 45%; }
+  .ns-go-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ns-go { padding-left: 0; }
   .intake { padding: var(--sp-2); }
 }
 /* phones: every target at least 44px high */
@@ -544,6 +610,29 @@ dialog.dlg-danger .dlg-actions { display: grid; grid-template-columns: minmax(0,
   .sl-all summary, .in-rest summary, .bd-histbox summary, .intro-ctl details summary { min-height: 44px; }
   .dept-list .icon-btn { min-height: 44px; min-width: 44px; }
 }
+/* short screens: the big-screen controls come first so "ถัดไป" is visible without scrolling */
+@media (max-height: 600px) and (max-width: 720px), (max-height: 500px) {
+  .scr-grid, .scr-pick { display: contents; }
+  .scr .scr-prev { display: none; }
+  .scr-pick .field { order: -4; }
+  .scr > .banner-error { order: -3; }
+  .scr-ctl { order: -2; }
+  .scr .msteps { order: -1; }
+  .scr .cheer-line { order: 2; }
+  .scr.panel { gap: var(--sp-3); }
+  .scr .field { gap: 2px; }
+  .ic-next, .ic-prev { min-height: 48px; }
+  .intro-ctl { padding: var(--sp-2) var(--sp-3); gap: var(--sp-2); }
+}
+/* very short screens (568x320): the topic picker goes under the controls and the progress dots go, so "ถัดไป"
+   clears the tab bar without scrolling */
+@media (max-height: 360px) {
+  .scr-pick .field { order: 1; }
+  .ic-dots { display: none; }
+}
+@media (max-height: 500px) and (min-width: 721px) {
+  .mstep { min-height: 52px; }
+}
 /* short screens (phone landscape, 320x568): the top bar scrolls away instead of covering the page */
 @media (max-height: 600px) {
   .a-top { position: static; }
@@ -555,4 +644,68 @@ dialog.dlg-danger .dlg-actions { display: grid; grid-template-columns: minmax(0,
   #now-strip { display: none; }
   .a-top-in { min-height: 48px; }
   .tab { min-height: 44px; }
+}
+
+/* card pictures (ZIP) under "พิมพ์บัตรรหัส": a full-size tick target, and the progress on its own line */
+.card-zip .cz-used { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 44px; padding-right: var(--sp-2); cursor: pointer; }
+.card-zip .cz-used input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-primary); flex: none; }
+.card-zip .cz-status { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
+.card-zip .cz-status:empty { margin: 0; } /* stays in the page: a live region that appears is often not read out */
+
+/* ---------- wide screens (>= 1440px, keep in step with WIDE in admin.js): a control-panel layout ----------
+   topics: list on the left, the one opened topic on the right (admin.js renders .t-split only here);
+   big screen: control card and cheer card side by side; results: topic picker left, ranking right;
+   settings: "ก่อนงาน" and "ระหว่างงาน" side by side, the danger zone under both. 1280-1439 keeps the layout above:
+   a 420px list there leaves the opened topic too narrow. --top-h is the top bar height (set from admin.js). */
+.t-split { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+.t-list { display: grid; gap: var(--sp-4); min-width: 0; }
+.t-detail { min-width: 0; }
+.t-detail .topic-card, .t-detail .t-head .btn { scroll-margin-top: calc(var(--top-h, 160px) + var(--sp-4)); }
+.t-list .t-head { padding: var(--sp-3) var(--sp-4); }
+.t-list .t-title { flex-basis: 100%; }
+.t-list .t-title h2 { font-size: var(--fs-18); }
+.t-list .t-main { width: 100%; }
+.t-list .t-main-btn { flex: 1; }
+.t-pick-hint { display: grid; place-items: center; align-content: center; gap: var(--sp-2); min-height: 240px; padding: var(--sp-6); border: 2px dashed var(--color-border-strong); border-radius: var(--radius-card); color: var(--color-text-muted); text-align: center; }
+.t-pick-hint p { margin: 0; max-width: 34em; }
+.t-pick-hint .icon { width: 28px; height: 28px; }
+.t-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--sp-4); align-items: start; }
+.t-sw, .t-people { display: grid; gap: var(--sp-4); min-width: 0; }
+.t-sw > *, .t-people > * { min-width: 0; }
+@media (min-width: 1440px) {
+  .wrap { max-width: 1240px; }
+
+  /* big screen: the control card left, cheers right (banners span both) */
+  main[data-tab=screen] { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
+  main[data-tab=screen] > * { grid-column: 1 / -1; }
+  main[data-tab=screen] > .scr { grid-column: 1; }
+  main[data-tab=screen] > #cheer-box { grid-column: 2; }
+  .scr .scr-prev { max-height: 46vh; }
+
+  /* results: the topic picker stays in view on the left; a long list scrolls inside it */
+  main[data-tab=results] { grid-template-columns: 340px minmax(0, 1fr); align-items: start; }
+  main[data-tab=results] > * { grid-column: 1 / -1; }
+  main[data-tab=results] > .res-head { grid-column: 1; position: sticky; top: calc(var(--top-h, 160px) + var(--sp-4)); max-height: calc(100vh - var(--top-h, 160px) - var(--sp-8)); overflow-y: auto; }
+  main[data-tab=results] > .res-rank { grid-column: 2; }
+  .res-chips { flex-direction: column; }
+  .res-chips .chip { border-radius: var(--radius-control); width: 100%; }
+
+  /* settings: everything is in view, so the section menu is not needed */
+  .set-wrap { grid-template-columns: minmax(0, 1fr); }
+  .set-nav { display: none; }
+  .set-main { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .set-main > .danger-zone { grid-column: 1 / -1; }
+}
+/* 1440-1599: the contestants column is narrow, so "คะแนนพิเศษ" shows as its icon (the button keeps its aria-label) */
+@media (min-width: 1440px) and (max-width: 1599px) {
+  .t-people .bonus-btn .hide-sm { display: none; }
+  .t-people .bonus-btn { min-width: 44px; padding-inline: 0; }
+}
+/* a short wide window: the top bar scrolls away (see max-height: 600px above), so sticky parts start at the top */
+@media (min-width: 1440px) and (max-height: 600px) {
+  main[data-tab=results] > .res-head { top: var(--sp-4); max-height: calc(100vh - var(--sp-8)); }
+  .t-detail .topic-card, .t-detail .t-head .btn { scroll-margin-top: var(--sp-4); }
+}
+@media (min-width: 1600px) {
+  .wrap { max-width: 1520px; }
 }

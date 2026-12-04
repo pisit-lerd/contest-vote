@@ -23,7 +23,7 @@ p{margin:0}
 button,input{font:inherit;color:inherit}
 .mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
 .wrap{max-width:1140px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-:focus-visible{outline:2px solid var(--cyan-2);outline-offset:2px;border-radius:8px}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:8px}
 
 /* header */
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--ink-glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
@@ -1332,7 +1332,7 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
 .ic.s{width:18px;height:18px}
 .ic.big{width:34px;height:34px;color:var(--cyan)}
 .back{min-height:44px;padding:8px 16px}
-.back:focus-visible,.lnk:focus-visible{outline:3px solid var(--cyan-2);outline-offset:3px}
+.back:focus-visible,.lnk:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 
 /* ---------- hero: two icon cards + gold "ลงชื่อโหวต" + Live Score, stat pills ---------- */
 .bh-actions{display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,1.1vw,32px);width:min(clamp(720px,38vw,1400px),100%);margin-top:clamp(24px,4.5vh,90px)}
@@ -1355,6 +1355,9 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
 .bh-chip>svg{width:1.2em;height:1.2em;flex:none}
 .bh-chip.vote{background:var(--hi);color:var(--on-hi);box-shadow:0 10px 22px -12px rgba(var(--shadow-rgb),.8)}
 .bh-chip:hover{transform:translateY(-2px)}
+/* only special-points rounds are open: nothing to vote for, so Live Score takes the gold and "ลงชื่อโหวต" steps back */
+.bh-actions.bonus-round .bh-chip.vote{background:var(--chip-bg);color:var(--cream);box-shadow:inset 0 0 0 1px rgba(255,251,244,.3)}
+.bh-actions.bonus-round .bh-chip.live:not([aria-disabled="true"]){background:var(--hi);color:var(--on-hi);box-shadow:0 10px 22px -12px rgba(var(--shadow-rgb),.8)}
 .live-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:var(--live);color:#fff;font:600 max(0.6875rem,.6em)/1.2 Fredoka,sans-serif;letter-spacing:.08em}
 .live-badge i{width:7px;height:7px;border-radius:50%;background:#fff;animation:blink 1.2s ease-in-out infinite}
 .bh-chip[aria-disabled="true"]{opacity:.5;cursor:not-allowed;box-shadow:inset 0 0 0 1.5px rgba(255,251,244,.45)}
@@ -1381,7 +1384,7 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
   color:var(--fg);font:500 1.0625rem/1.25 Mitr,Anuphan,sans-serif;text-align:center;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
 .pbtn:hover{border-color:var(--cyan)}
 .pbtn:active{transform:scale(.98)}
-.pbtn:focus-visible{outline:3px solid var(--cyan-2);outline-offset:3px}
+.pbtn:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 .pbtn.block{width:100%}
 .pbtn.sm{min-height:46px;padding:0 14px;font-size:1rem}
 .pbtn.pri{background:var(--cyan);border-color:var(--cyan);color:#fff;box-shadow:0 12px 22px -14px rgba(var(--primary-rgb),.9)}
@@ -1419,14 +1422,14 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
 .fr-th canvas{display:block;width:auto;height:auto;max-width:100%;max-height:76px;border-radius:4px}
 .fr-n{font-size:0.875rem;line-height:1.2;text-align:center;color:var(--muted)}
 .fr[aria-checked="true"] .fr-n{color:var(--fg);font-weight:700}
-.fr:focus-visible{outline:3px solid var(--cyan-2);outline-offset:2px}
+.fr:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 .psegs{display:grid;gap:8px}
 .pseg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:16px;background:var(--raised)}
 .pseg.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .pseg button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 6px;border:0;border-radius:12px;background:transparent;color:var(--muted);
   font:500 1.0625rem/1.2 Mitr,Anuphan,sans-serif;cursor:pointer;white-space:nowrap}
 .pseg button[aria-checked="true"]{background:#fff;color:var(--cyan);box-shadow:0 6px 14px -8px rgba(var(--shadow-rgb),.6)}
-.pseg button:focus-visible{outline:3px solid var(--cyan-2);outline-offset:1px}
+.pseg button:focus-visible{outline:3px solid var(--cyan);outline-offset:1px}
 .pseg .u{display:none}
 .pseg [aria-checked="true"] .u{display:inline}
 .booth-go{display:grid;gap:8px}
@@ -1461,7 +1464,11 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
 .con-head h3{font-size:clamp(1.375rem,2.4vw,1.75rem);color:var(--fg)}
 .con-head p{font-size:0.9375rem;color:var(--muted)}
 .tgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:start}
-.tgrid.one{grid-template-columns:minmax(0,560px)}
+/* a single card fills the column like the heading above it (a 560px cap left it stuck to the left on wide screens);
+   its own buttons stay a comfortable width */
+.tgrid.one{grid-template-columns:minmax(0,1fr)}
+.tgrid.one>.tcard>.pbtn.block{width:100%;max-width:440px}
+.tgrid.one>.tcard.empty>.pbtn.block{margin-inline:auto}
 .tcard{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:20px;background:#fff;border:1px solid var(--line);box-shadow:var(--shadow)}
 .tcard>.pbtn:last-child{margin-top:2px}
 .tc-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
@@ -1534,7 +1541,7 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
   .form2{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start}
   .f-pic{position:sticky;top:calc(var(--top-h) + 16px)}
 }
-.shutter:focus-visible{outline:3px solid var(--cyan-2);outline-offset:3px}
+.shutter:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 
 /* ---------- booth result + entry sent ---------- */
 @media (max-width:819px){.result-side{order:0}.result{gap:18px}}
@@ -1673,3 +1680,46 @@ html.editing{scroll-padding-top:calc(var(--top-h) + var(--eb-h,62px) + 20px)}
   .shoot-go{width:72px;height:72px}.shoot-go::after{width:52px;height:52px}
   .shoot-tap{white-space:normal;max-width:180px;padding:8px 16px;text-align:center}
 }
+
+/* ===== QA round 2: landing ===== */
+/* short, very wide windows (e.g. 2133 × 875): the wordmark and event name follow the height too,
+   so the four buttons stay on the first screen */
+@media (min-width:821px){
+  .bh-logo{font-size:clamp(4rem,min(11.5vw,22vh),15.625rem)!important}
+  .bh-sub{font-size:clamp(1.25rem,min(2.7vw,4.6vh),5rem)}
+}
+@media (min-width:821px) and (max-height:760px){.bh-logo{font-size:clamp(4rem,min(11.5vw,20vh),15.625rem)!important}}
+/* 4K screens: the inner pages (booth, entry, result) are drawn larger instead of filling 40% of the screen.
+   party.js reads the zoom back when it sizes the preview. The camera overlay sits outside them: its controls and
+   hint get the same zoom, the live picture does not. */
+@media (min-width:2400px){body.studio-screen .top,body.studio-screen main,.shoot-top,.shoot-hint,.shoot-go,.shoot-tap,#shootThumbs{zoom:1.5}body.studio-screen main{min-height:calc((100dvh - 180px) / 1.5)}.result-img img{max-height:calc(70vh / 1.5)}}
+@media (min-width:3400px){body.studio-screen .top,body.studio-screen main,.shoot-top,.shoot-hint,.shoot-go,.shoot-tap,#shootThumbs{zoom:2}body.studio-screen main{min-height:calc((100dvh - 240px) / 2)}.result-img img{max-height:35vh}}
+/* text on phones stays at 14px or more */
+.stage-note{font-size:0.875rem}
+.flow .fn{font-size:0.875rem}
+.live-badge{font-size:max(0.875rem,.6em)}
+@media (max-height:500px) and (orientation:landscape){.top .eyebrow{font-size:0.875rem;letter-spacing:.06em;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+/* "(เลื่อนดูได้ →)" only when the frame row really scrolls */
+#framesMore[hidden]{display:none!important}
+/* topic cards side by side: the buttons line up at the bottom */
+.tgrid{align-items:stretch}
+.tcard>.pbtn:last-child{margin-top:auto}
+/* "ส่งอีกหัวข้อ: …" keeps up to two lines of a long topic name */
+.done-acts .next{min-height:56px;padding-top:8px;padding-bottom:8px}
+.done-acts .next .bt{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-align:left}
+/* edit bar on a narrow phone: "ยกเลิก" becomes an X so the entry's name gets the room */
+@media (max-width:400px){.eb-t small{-webkit-line-clamp:3}.eb-cancel .eb-ct{position:absolute;width:1px;height:1px;overflow:hidden;clip:inset(50%);white-space:nowrap}.eb-cancel{min-width:44px;padding:0 12px;justify-content:center}}
+/* camera, phone held upright: the hint sits between the sheet and the shutter instead of over the sheet's
+   bottom stripe; its row is kept while hidden so the sheet does not jump between shots */
+@media (min-height:501px),(orientation:portrait){
+  .shoot{grid-template-rows:auto minmax(0,1fr) auto auto}
+  .shoot-hint{position:static;transform:none;justify-self:center}
+}
+.shoot .shoot-hint[hidden]{display:block!important;visibility:hidden}
+.shoot.no-hint .shoot-hint[hidden]{display:none!important}
+
+/* ===== QA round 3: landing ===== */
+/* phone held sideways: the small English line under each hero button ("Photo Booth") no longer spills past the
+   button with larger text; on the smallest phones it goes (the Thai name says the same) */
+@media (max-height:500px) and (orientation:landscape) and (max-width:1023px){.bh-tile .s{letter-spacing:0;overflow:hidden;text-overflow:ellipsis}}
+@media (max-height:500px) and (orientation:landscape) and (max-width:760px){.bh-tile .s{display:none}}

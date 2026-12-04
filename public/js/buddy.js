@@ -100,10 +100,22 @@ const Buddy = (() => {
       let b = slot.querySelector('.bd-bubble');
       if (!b) { b = document.createElement('span'); b.className = 'bd-bubble'; slot.append(b); }
       b.textContent = line;
+      // lines it says on its own never cover the step chip above it ("รหัสถูกต้อง · อีกขั้นเดียว"); a tap still talks
+      if (!hearts && covers(wrap, slot, b)) { b.classList.remove('show'); return true; }
       b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
       clearTimeout(bubbleT); bubbleT = setTimeout(() => b.classList.remove('show'), 2200);
     }
     return true;
+  }
+
+  // where the bubble will sit once shown (above the otter, left-aligned; offset sizes ignore its pop-in scale)
+  function covers(wrap, slot, b) {
+    const r = slot.getBoundingClientRect();
+    const box = { left: r.left, right: r.left + b.offsetWidth, bottom: r.top - 6, top: r.top - 6 - b.offsetHeight };
+    return [...wrap.querySelectorAll('.stepchip')].some((el) => {
+      const c = el.getBoundingClientRect();
+      return c.left < box.right && c.right > box.left && c.top < box.bottom && c.bottom > box.top;
+    });
   }
 
   /** a short jump with the broom before moving on */

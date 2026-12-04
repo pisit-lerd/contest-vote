@@ -22,6 +22,7 @@ memory and written to `data/db.json`.
 | `scripts/smoke-test.js` | End-to-end test, including 200 simultaneous voters and email via a local Brevo stand-in |
 | `scripts/mail-test.js` | Gmail/SMTP tests against local stand-in mail servers (needs `openssl`) |
 | `scripts/demo.js` | Sample data on port 3456, admin password `demo` |
+| `tools/slack-cards/` | `send-cards.js` sends each person their card picture (from the admin ZIP) in a Slack DM; `README.md` is the event-day runbook. Token only from `SLACK_BOT_TOKEN`; tested in the smoke test |
 
 ## Commands
 
@@ -77,8 +78,9 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **Desk tickets are one-time and never show a code.** The desk receives only a QR picture; a ticket is used up by the
   first claim (checked with 30 at once), expires after a minute, and is replaced by "เปลี่ยน QR".
 - **Topics not yet open stay private except during the intro**, and then only the contestants already introduced
-  are sent. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title and whether photos go
-  live at once (`entries.topics` in the public state), never its contestants.
+  are sent. Live mode is refused for a draft and the screen state carries no ids, counts or voter count for one. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title, whether photos go
+  live at once, whether it is live and whether guests vote in it (`entries.topics` in the public state: `id`, `title`,
+  `auto`, `live`, `guestVoting`), never its contestants.
 - **Cheers are only accepted during the intro, from joined guests, and are never written to disk.** Fixed emoji set,
   short single-line text, no links, blocked words, per-guest and room-wide limits, no sender identity sent anywhere.
 - **Names given by the admin are fixed.** A name from the roster or an emailed recipient's name is never replaced from a
@@ -109,7 +111,8 @@ Each line below fixes a real problem found by a security check. Keep it working,
   (`change`) and stays private (old photo and name stay public) until the admin approves it.
 - **Old card links keep working.** `/?c=…` redirects to `/vote?c=…`.
 - **Pages work without the live stream.** First state comes from a plain request and pages poll when the stream is
-  blocked (Cloudflare Quick Tunnels carry no Server-Sent Events).
+  blocked (Cloudflare Quick Tunnels carry no Server-Sent Events). Polled snapshots send the server clock in `X-Server-Now`, not in the
+  cached body, so an unchanged snapshot is a 304 and the countdown clock is still fresh.
 
 ## Limits that are accepted, not bugs
 

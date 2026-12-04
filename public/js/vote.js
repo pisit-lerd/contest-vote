@@ -26,13 +26,25 @@ const urlNext = ['booth', 'contest'].includes(new URLSearchParams(location.searc
 const backToPhotoPage = () => { location.replace('/#' + urlNext); return true; };
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 
+// short screens and large text get the compact layout ("short screens" in vote.css): 600px tall or less, counted
+// in the page's text size. Left alone while typing, so the phone keyboard opening never reshuffles the page.
+function fitCompact() {
+  if (document.activeElement?.matches('input, select, textarea')) return;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const zoom = parseFloat(getComputedStyle($('#app')).zoom) || 1; // 4K screens scale the page up (vote.css)
+  document.documentElement.classList.toggle('compact', innerHeight * 16 / rem / zoom <= 600);
+}
+fitCompact(); window.addEventListener('resize', fitCompact); window.addEventListener('load', fitCompact);
+
 $('#offline-icon').innerHTML = icon('wifiOff');
 Bgm.enable($('#bgmBtn')); // background music carried over from the landing page
 $('#back').innerHTML = icon('chevronLeft') + '<span>หัวข้อทั้งหมด</span>';
 $('#back').addEventListener('click', () => go({ name: 'list' }));
 // the page keeps room for the picking bar (and the toast sits above it) at whatever height it has
 if ('ResizeObserver' in window) new ResizeObserver(() => document.body.style.setProperty('--bar-h', $('#bar').offsetHeight + 'px')).observe($('#bar'));
+let photoBack = false; // closing the large photo steps history back itself: that step is not a page change
 window.addEventListener('popstate', () => {
+  if (photoBack) { photoBack = false; return; }
   const v = $('dialog.viewer[open]');
   if (v) { v.dataset.popped = '1'; v.close(); return; } // back closes the large photo, not the page
   S.view = history.state?.view || { name: 'list' }; resetTopicUi(); render();
@@ -96,6 +108,16 @@ async function joinByName(name, onSlow) {
   }
 }
 
+// a signed card link whose code is not found: the card was cancelled (codes deleted). Say so, and forget it if it is
+// the card the claim page keeps on this phone (cv_card), so that page stops showing it as valid.
+function cardGone(card, e) {
+  if (e.status !== 404 || !card.sig) return '';
+  try {
+    const kept = JSON.parse(localStorage.getItem('cv_card') || 'null');
+    if (kept && codeKey(kept.code) === codeKey(card.code)) localStorage.removeItem('cv_card');
+  } catch { /* storage blocked */ }
+  return 'บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน';
+}
 const codeKey = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 let urlCardUsed = false; // the card link is tried once; after that the guest chooses
 async function ensureSession() {
@@ -115,7 +137,7 @@ async function ensureSession() {
   if (card) {
     urlCardUsed = true;
     try { await join(card); S.joinError = ''; S.view = { name: 'list' }; return render(); }
-    catch (e) { S.joinError = e.message; }
+    catch (e) { S.joinError = cardGone(card, e) || e.message; }
   }
   S.view = { name: 'join' }; render();
 }
@@ -136,12 +158,15 @@ function noteOpened(data) {
   }
   openBefore = openNow;
 }
+// a closed topic arrives without its deadline: remember the last one, so "time's up" can be told from closed by hand
+const lastDeadline = {};
+function noteDeadlines(data) { for (const t of data.topics) if (t.status === 'open') lastDeadline[t.id] = t.closesAt || null; }
 const isFresh = (t) => t.status === 'open' && fresh[t.id] && Date.now() - fresh[t.id] < FRESH_MS;
 
 liveStream('/api/stream', async (data) => {
   noteServerTime(data.now); noteTopics(data.topics);
   const first = !S.pub;
-  noteOpened(data);
+  noteOpened(data); noteDeadlines(data);
   S.pub = data;
   document.title = 'โหวต · ' + data.event.name;
   if (first || data.event.accessMode !== lastMode) {
@@ -236,12 +261,13 @@ function renderJoin() {
     const lbl = $('.pic-btn');
     busy(lbl, async () => {
       const old = lbl.innerHTML; lbl.innerHTML = '<span class="spin" aria-hidden="true"></span>กำลังอ่าน QR…';
+      let card = null;
       try {
-        const card = await readCardPicture(f);
+        card = await readCardPicture(f);
         await join(card);
         await Buddy.cheer($('#join-form'));
         S.joinError = ''; go({ name: 'list' }, false);
-      } catch (err2) { const typed = $('#j-in').value; S.joinError = err2.message; renderJoin(); $('#j-in').value = typed; }
+      } catch (err2) { const typed = $('#j-in').value; S.joinError = (card && cardGone(card, err2)) || err2.message; renderJoin(); $('#j-in').value = typed; }
       finally { if (lbl.isConnected) lbl.innerHTML = old; }
     });
   });
@@ -388,7 +414,7 @@ function otherCardHtml() {
   if (!S.otherCard || !S.me) return '';
   const who = S.me.profile?.name || S.me.fixedName;
   return `<section class="card other-card" role="status" aria-labelledby="oc-h">
-    <h2 id="oc-h">${icon('alert')}<span>เครื่องนี้เข้าร่วมด้วยบัตร${who ? `ของ <b>${esc(who)}</b>` : 'อีกใบ'}อยู่แล้ว</span></h2>
+    <h2 id="oc-h">${icon('alert')}<span>เครื่องนี้เข้าร่วมด้วยบัตร${who ? `ของ <b>${esc(who)}</b> ` : 'อีกใบ'}อยู่แล้ว</span></h2>
     <p class="hint">บัตรที่เพิ่งเปิดยังไม่ได้ใช้ · ถ้าเป็นบัตรของคุณ กดใช้บัตรใบนี้แทน (โหวตเดิมยังอยู่กับบัตรเดิม)</p>
     <div class="two-btn"><button type="button" class="btn" id="oc-keep">ใช้บัตรเดิมต่อ</button>
       <button type="button" class="btn btn-primary" id="oc-use">ใช้บัตรใบนี้แทน</button></div></section>`;
@@ -399,14 +425,19 @@ function bindOtherCard() {
     const card = S.otherCard;
     forget(); localStorage.removeItem(NICK_KEY); S.drafts = {}; S.profileDraft = null; S.otherCard = null;
     try { await join(card); S.joinError = ''; go({ name: 'list' }, false); }
-    catch (err) { S.joinError = err.message; go({ name: 'join' }, false); }
+    catch (err) { S.joinError = cardGone(card, err) || err.message; go({ name: 'join' }, false); }
   }));
 }
 
 /* ---------- 2 · topic list ---------- */
 
 const ruleText = (t) => (t.maxVotes === 1 ? 'เลือก 1 คน' : `เลือกได้ ${t.maxVotes} คน`);
-const openTodo = () => S.pub.topics.filter((t) => t.status === 'open' && !savedPicks(t).length);
+// a topic with guest voting off is a special-points-only round: listed, but never "to vote" (the server refuses votes),
+// open or closed. Votes cast before the admin switched guest voting off still count; the guest sees theirs, read-only.
+const votable = (t) => t.status === 'open' && t.guestVoting !== false;
+const bonusRound = (t) => t.guestVoting === false;
+const keptVoteText = (picks) => `คุณโหวตไว้: หมายเลข ${numsText(picks)} · ยังนับอยู่`;
+const openTodo = () => S.pub.topics.filter((t) => votable(t) && !savedPicks(t).length);
 const topicNo = (t) => `หัวข้อที่ ${S.pub.topics.indexOf(t) + 1} จาก ${S.pub.topics.length}`;
 const pill = (t) => (t.status !== 'open' ? `<span class="pill pill-closed">${icon('lock')}ปิดแล้ว</span>`
   : isFresh(t) ? '<span class="pill pill-new">เพิ่งเปิด</span>' : '<span class="pill pill-open">เปิดอยู่</span>');
@@ -431,7 +462,7 @@ const waitingHtml = (title, text) => `<section class="card waiting" role="status
   <h2>${title}</h2><p>${text}</p></section>`;
 
 function progressHtml() {
-  const open = S.pub.topics.filter((t) => t.status === 'open');
+  const open = S.pub.topics.filter(votable);
   if (!open.length) return '';
   const done = open.filter((t) => savedPicks(t).length).length;
   const todo = openTodo();
@@ -444,6 +475,13 @@ function progressHtml() {
 }
 
 function rowHtml(t) {
+  if (bonusRound(t)) {
+    const kept = pickedOf(t, savedPicks(t));
+    const closed = t.status !== 'open';
+    const sub = kept.length ? keptVoteText(kept) : closed ? 'ปิดแล้ว · ไม่มีการโหวต' : `ไม่ต้องโหวต · ${t.contestants.length} คน`;
+    return `<li><button class="trow bonus${closed ? ' closed' : ''}" data-id="${t.id}"><span class="tt">${esc(t.title)}</span>
+      <span class="ts"><span class="pill pill-bonus">คะแนนพิเศษ</span><span>${sub}</span></span><span class="go">ดู${icon('chevronRight')}</span></button></li>`;
+  }
   const picks = pickedOf(t, savedPicks(t));
   const kind = t.status !== 'open' ? 'closed' : picks.length ? 'done' : 'todo';
   const mine = picks.length === 1 ? `คุณเลือก <b>${esc(picks[0].number)}</b> · ${esc(picks[0].name)}` : `คุณเลือก <b>${numsText(picks)}</b>`;
@@ -464,12 +502,13 @@ function renderList() {
     body = waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอเริ่มกิจกรรม', waitText('เมื่อผู้จัดเปิดโหวต รายชื่อและรูปผู้เข้าประกวดจะขึ้นตรงนี้ทันที'));
   } else {
     const todo = openTodo();
-    const voted = topics.filter((t) => t.status === 'open' && savedPicks(t).length);
+    const voted = topics.filter((t) => votable(t) && savedPicks(t).length);
+    const bonus = topics.filter((t) => bonusRound(t) && t.status === 'open');
     const closed = topics.filter((t) => t.status === 'closed');
     const section = (title, list) => (list.length ? `<h2 class="section-title">${title} (${list.length})</h2><ul class="t-rows">${list.map(rowHtml).join('')}</ul>` : '');
     body = progressHtml()
-      + (todo.length || voted.length ? '' : waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอหัวข้อถัดไป', waitText('ผู้จัดเปิดหัวข้อใหม่เมื่อไร จะขึ้นตรงนี้ทันที')))
-      + section('รอคุณโหวต', todo) + section('โหวตแล้ว', voted) + section('ปิดรับโหวตแล้ว', closed);
+      + (todo.length || voted.length || bonus.length ? '' : waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอหัวข้อถัดไป', waitText('ผู้จัดเปิดหัวข้อใหม่เมื่อไร จะขึ้นตรงนี้ทันที')))
+      + section('รอคุณโหวต', todo) + section('โหวตแล้ว', voted) + section('แข่งด้วยคะแนนพิเศษ', bonus) + section('ปิดรับโหวตแล้ว', closed);
   }
   // open mode, nickname form open: update only the list under it, so typing (caret, keyboard) is never touched
   const keepHead = !!(editingNick && $('#nick-form') && $('#app .list-body'));
@@ -498,8 +537,11 @@ function showPhoto(c, from) {
   document.body.append(dlg);
   history.pushState({ view: S.view, photo: true }, '');
   dlg.addEventListener('close', () => {
-    if (!dlg.dataset.popped && history.state?.photo) history.back();
-    dlg.remove(); from?.focus();
+    if (!dlg.dataset.popped && history.state?.photo) { photoBack = true; history.back(); }
+    dlg.remove();
+    // back to the photo that opened it (found again if a live update redrew the list meanwhile)
+    const back = from?.isConnected ? from : $(`[data-zoom="${c.id}"]`);
+    back?.focus({ preventScroll: true });
   });
   dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
   dlg.showModal();
@@ -507,6 +549,7 @@ function showPhoto(c, from) {
 }
 
 function renderTopic(t) {
+  if (bonusRound(t)) return renderBonusRound(t);
   const open = t.status === 'open';
   const saved = savedPicks(t);
   if (open && saved.length && !S.view.change) return renderDone(t, saved);
@@ -516,7 +559,16 @@ function renderTopic(t) {
   const full = !single && draft.length >= t.maxVotes;
   const rule = single ? 'เลือก 1 คน' : `เลือกได้สูงสุด ${t.maxVotes} คน`;
   let msg = S.topicMsg;
-  if (!open) msg = { kind: 'info', text: saved.length ? 'หัวข้อนี้ปิดโหวตแล้ว ด้านล่างคือที่คุณเลือกไว้' : 'หัวข้อนี้ปิดโหวตแล้ว คุณไม่ได้โหวตหัวข้อนี้' };
+  if (!open) {
+    // closed while a selection was still on this phone: say it was not sent, not "you did not vote"
+    const left = S.drafts[t.id] ? draftPicks(t) : saved;
+    const unsent = !same(left, saved) && (left.length > 0 || saved.length > 0);
+    const at = lastDeadline[t.id];
+    const end = at && serverNow() >= at - 2000 ? 'หมดเวลา' : 'หัวข้อนี้ปิดโหวตแล้ว';
+    msg = unsent && !saved.length ? { kind: 'warning', text: `${end} · ที่เลือกไว้ยังไม่ได้ส่ง จึงไม่ได้โหวตหัวข้อนี้` }
+      : unsent ? { kind: 'warning', text: `${end} · ที่เปลี่ยนไว้ยังไม่ได้บันทึก ด้านล่างคือที่โหวตไว้` }
+      : { kind: 'info', text: saved.length ? 'หัวข้อนี้ปิดโหวตแล้ว ด้านล่างคือที่คุณเลือกไว้' : 'หัวข้อนี้ปิดโหวตแล้ว คุณไม่ได้โหวตหัวข้อนี้' };
+  }
   const msgHtml = msg ? `<div class="banner banner-${msg.kind}" role="status">${icon(msg.kind === 'success' ? 'check' : msg.kind === 'info' ? 'lock' : 'alert')}<span>${esc(msg.text)}</span></div>` : '';
   const zoomNote = t.contestants.some((c) => c.photo) ? 'แตะรูปเพื่อดูรูปใหญ่' : '';
   const headNote = !open ? zoomNote
@@ -556,6 +608,27 @@ function renderTopic(t) {
 
   if (open) renderBar(t, { saved, draft, single, changing, rule });
 }
+// special-points-only round: the contestants without pick buttons, and the organisers' note (where to buy and so on)
+// (closed: a "closed" line instead of "no voting needed"); a vote cast before guest voting was switched off is shown, read-only
+function renderBonusRound(t) {
+  const closed = t.status !== 'open';
+  const kept = pickedOf(t, savedPicks(t));
+  const lead = closed ? '<b>รอบนี้แข่งด้วยคะแนนพิเศษ</b> ปิดแล้ว · รอประกาศผลบนจอใหญ่' : '<b>รอบนี้แข่งด้วยคะแนนพิเศษ</b> ไม่ต้องโหวต';
+  $('#app').innerHTML = `<div class="stack">
+    <div class="topic-head"><p class="kicker"><span class="tno">${topicNo(t)}</span><span class="pill pill-bonus">คะแนนพิเศษ</span>${closed ? `<span class="pill pill-closed">${icon('lock')}ปิดแล้ว</span>` : ''}</p><h2>${esc(t.title)}</h2></div>
+    <div class="banner banner-info bonus-round" role="status">${icon('gift')}<span>${lead}${kept.length ? `<span class="kept-vote">${keptVoteText(kept)}</span>` : ''}${t.guestNote ? `<span class="g-note">${esc(t.guestNote)}</span>` : ''}</span></div>
+    <ul class="choices closed" aria-label="${esc(t.title)}">
+      ${t.contestants.map((c) => `<li><div class="choice" aria-disabled="true">
+        <span class="bno"><span class="sr">หมายเลข </span>${esc(c.number)}</span>
+        <span class="thumb">${c.photo ? '' : avatar(c, 64)}</span>
+        <span class="grow"><span class="name">${esc(c.name)}${kept.some((k) => k.id === c.id) ? ' <span class="was-t">ที่โหวตไว้</span>' : ''}</span></span></div>
+        ${c.photo ? `<button class="zoom" data-zoom="${c.id}" aria-label="ดูรูปใหญ่ หมายเลข ${esc(c.number)} ${esc(c.name)}">${avatar(c, 80)}<span class="zi">${icon('expand')}</span></button>` : ''}</li>`).join('')}
+    </ul></div>`;
+  $('#app').querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
+    const c = t.contestants.find((x) => x.id === b.dataset.zoom);
+    if (c) showPhoto(c, b);
+  }));
+}
 // re-rendering replaces the buttons: keep keyboard focus on the one just pressed
 const refocus = (id) => { const b = $(`.choice[data-id="${id}"]`); if (b && document.activeElement === document.body) b.focus({ preventScroll: true }); };
 
@@ -568,18 +641,21 @@ function renderBar(t, { saved, draft, single, changing, rule }) {
   const err = S.sendErr ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>ส่งไม่สำเร็จ · ${esc(S.sendErr)}<span class="err-more"> · ที่เลือกไว้ยังอยู่ กดส่งอีกครั้งได้</span></span></div>` : '';
   const sendBtn = (label, extra = '') => `<button class="btn btn-vote btn-block btn-lg${extra}" id="save" ${S.sending ? 'disabled aria-busy="true"' : ''}>${S.sending ? '<span class="spin" aria-hidden="true"></span>กำลังส่ง…' : label}</button>`;
   const undo = '<button class="btn btn-ghost btn-block" id="undo">ยกเลิก ใช้ของเดิม</button>';
+  // last minute with something not sent yet: the time left sits by the button (the countdown at the top has
+  // scrolled away). Always in the markup when there is a deadline; shown from one minute before (tickBarDeadline).
+  const dl = t.closesAt ? `<p class="bar-dl" data-at="${t.closesAt}"${t.closesAt - serverNow() > 60000 ? ' hidden' : ''}>${icon('alert')}<span>${changing ? 'บันทึก' : 'ส่ง'}ก่อนหมดเวลา <b data-deadline="${t.closesAt}" data-done="หมดเวลา">${fmtLeft(t.closesAt - serverNow())}</b></span></p>` : '';
   let html;
   if (!changing && !draft.length) {
     html = `<p class="bar-hint">${icon('chevronUp')}<span>ยังไม่ได้เลือก · ${rule}</span></p>`;
   } else if (!changing) {
     html = `<div class="bar-picks"><span class="small muted">คุณเลือก</span>${chipsHtml(picks)}<span class="small muted bar-note">ยังไม่ได้ส่ง</span></div>
-      ${warn}${err}${sendBtn((S.sendErr ? 'ส่งโหวตอีกครั้ง' : 'ส่งโหวต') + (single ? '' : ` (${draft.length}/${t.maxVotes})`))}`;
+      ${warn}${err}${dl}${sendBtn((S.sendErr ? 'ส่งโหวตอีกครั้ง' : 'ส่งโหวต') + (single ? '' : ` (${draft.length}/${t.maxVotes})`))}`;
   } else if (!changed) {
     html = `<div class="bar-picks"><span class="small muted">โหวตไว้</span>${chipsHtml(picks)}<span class="small muted bar-note">แตะคนอื่นเพื่อเปลี่ยน</span></div>${warn}${undo}`;
   } else {
     const from = numsText(pickedOf(t, saved)), to = draft.length ? numsText(picks) : 'ไม่เลือกใคร';
     html = `<p class="bar-change">เปลี่ยนจาก <b>${from}</b> เป็น <b>${to}</b> · ยังไม่ได้บันทึก</p>
-      ${warn}${err}${draft.length ? sendBtn(S.sendErr ? 'บันทึกอีกครั้ง' : 'บันทึกการเปลี่ยนใจ') : sendBtn('ถอนโหวตหัวข้อนี้', ' btn-danger-solid')}${undo}`;
+      ${warn}${err}${dl}${draft.length ? sendBtn(S.sendErr ? 'บันทึกอีกครั้ง' : 'บันทึกการเปลี่ยนใจ') : sendBtn('ถอนโหวตหัวข้อนี้', ' btn-danger-solid')}${undo}`;
   }
   bar.innerHTML = `<div class="wrap bar-in">${html}</div>`;
   const chips = bar.querySelector('.pickchips');
@@ -597,6 +673,12 @@ function renderBar(t, { saved, draft, single, changing, rule }) {
   $('#undo')?.addEventListener('click', () => { delete S.drafts[t.id]; go({ name: 'topic', id: t.id }, false); });
   $('#save')?.addEventListener('click', () => sendVote(t, draft));
 }
+
+function tickBarDeadline() {
+  const el = $('#bar .bar-dl');
+  if (el) { const hide = Number(el.dataset.at) - serverNow() > 60000; if (el.hidden !== hide) el.hidden = hide; }
+}
+setInterval(tickBarDeadline, 1000);
 
 async function sendVote(t, picks) {
   if (S.sending) return;
@@ -672,7 +754,7 @@ function renderDock() {
 function buildDock() {
   dock.dataset.built = '1';
   dock.innerHTML = `<div class="wrap dock-in">
-    <p class="dock-hd">${icon('megaphone')}<span><span id="dk-who"></span> <span class="muted">· ไม่แสดงชื่อคุณ</span></span></p>
+    <p class="dock-hd">${icon('megaphone')}<span id="dk-who" class="dk-who"></span><span class="muted dk-anon">ไม่แสดงชื่อคุณ</span></p>
     <div class="dock-emo" id="dk-emo">${S.pub.cheer.set.map((e) => `<button type="button" class="dk-e" data-e="${esc(e)}" aria-label="ส่ง ${esc(e)} ขึ้นจอ">${esc(e)}</button>`).join('')}</div>
     <p class="small muted" id="dk-emo-off" hidden>แอดมินปิดการส่ง emoji อยู่</p>
     <p class="dock-st" id="dk-st" role="status" aria-live="polite"></p>

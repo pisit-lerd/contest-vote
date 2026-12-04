@@ -101,6 +101,14 @@ async function nameJoin(name) {
   return req('POST', '/api/join', { name, pow: { c: ch.c, x: solve(ch) } });
 }
 const ok = (r) => { assert.ok(r.status < 300, JSON.stringify(r.data)); return r.data; };
+/* the admin's "clear the guest photo list" is refused while a topic takes photos (a guest whose photo is still a
+   contestant could then send another): switch intake off around it, as the admin would, and back on after */
+async function clearEntries() {
+  const taking = ok(await req('GET', '/api/admin/state')).topics.filter((t) => t.entries.open);
+  for (const t of taking) ok(await req('PUT', `/api/admin/topics/${t.id}`, { entries: { open: false } }));
+  ok(await req('DELETE', '/api/admin/entries'));
+  for (const t of taking) ok(await req('PUT', `/api/admin/topics/${t.id}`, { entries: { open: true } }));
+}
 
 async function mailIdle() {
   for (let i = 0; i < 100; i++) {
@@ -229,7 +237,7 @@ async function photoPageChecks() {
   cookie = adminCookie;
   ok(await setIn(topic.id, { open: true, mode: 'review' }));
   pub = ok(await req('GET', '/api/state'));
-  assert.deepEqual(pub.entries.topics, [{ id: topic.id, title: topic.title, auto: false, live: topic.status === 'open' }], 'pages see only id, title and how photos show');
+  assert.deepEqual(pub.entries.topics, [{ id: topic.id, title: topic.title, auto: false, live: topic.status === 'open', guestVoting: topic.guestVoting !== false }], 'pages see only id, title, how photos show and whether guests vote');
   assert.equal((await entry({}, {})).status, 400, 'no voter and no device key');
   assert.equal((await entry({}, { ...H, 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'other sites cannot send entries');
   assert.equal((await entry({ concept: ' ' })).status, 400);
@@ -288,7 +296,7 @@ async function photoPageChecks() {
   assert.ok(!ok(await req('GET', '/api/admin/state')).entries.some((e) => e.id === eB.id), 'its entries are gone');
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(!fs.existsSync(path.join(DATA, 'uploads', path.basename(eBphoto))), 'and their waiting photos');
-  ok(await req('DELETE', '/api/admin/entries'));
+  await clearEntries();
   assert.equal(ok(await req('GET', '/api/admin/state')).entries.length, 0);
   assert.ok(fs.existsSync(path.join(DATA, 'uploads', path.basename(added.photo))), 'approved photo stays with its contestant');
 
@@ -304,7 +312,7 @@ async function photoPageChecks() {
   st = ok(await req('GET', '/api/admin/state'));
   assert.ok(st.entries.some((e) => e.id === a1.id) && !st.entries.some((e) => 'device' in e), 'admin sees it, without the device key');
   assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('แขก'), 'waiting entry stays private');
-  ok(await req('DELETE', '/api/admin/entries'));
+  await clearEntries();
 
   // departments: the admin sets the list, guests must pick from it; an empty list lets them type
   assert.deepEqual(ok(await req('GET', '/api/state')).entries.departments, []);
@@ -316,7 +324,7 @@ async function photoPageChecks() {
   assert.equal((await entry({ name: 'นอกรายการ', dept: 'Finance' }, D2)).status, 400, 'department not on the list refused');
   ok(await entry({ name: 'ในรายการ', dept: 'IT' }, D2));
   ok(await req('PUT', '/api/admin/event', { departments: [] }));
-  ok(await req('DELETE', '/api/admin/entries'));
+  await clearEntries();
 
   // "ขึ้นทันที" on this topic: an entry joins it at once and shows on the voting page / Live Score
   ok(await setIn(topic.id, { mode: 'auto' }));
@@ -339,7 +347,7 @@ async function photoPageChecks() {
   const later = ok(await req('POST', '/api/admin/topics', { title: 'Best Costume รอบหน้า', maxVotes: 1 }));
   ok(await setIn(later.id, { open: true, mode: 'auto' }));
   pub = ok(await req('GET', '/api/state'));
-  assert.deepEqual(pub.entries.topics.find((t) => t.id === later.id), { id: later.id, title: later.title, auto: true, live: false });
+  assert.deepEqual(pub.entries.topics.find((t) => t.id === later.id), { id: later.id, title: later.title, auto: true, live: false, guestVoting: true });
   const G3 = dev();
   const early = ok(await entry({ name: 'เมฆ', topicId: later.id }, G3)).entry;
   assert.equal(early.status, 'approved'); assert.equal(early.live, false);
@@ -493,7 +501,7 @@ async function entryEditChecks() {
   for (let i = 0; i < 3; i++) ok(await put(p5.id, D5, { name: 'ครั้งที่ ' + i }));
   assert.equal((await put(p5.id, D5)).status, 429, 'edits are rate limited');
 
-  ok(await req('DELETE', '/api/admin/entries'));
+  await clearEntries();
   ok(await req('DELETE', `/api/admin/topics/${T.id}`));
 }
 
@@ -795,16 +803,21 @@ async function deadlineChecks() {
   assert.equal((await req('PUT', `/api/admin/topics/${t.id}`, { closesAt: Date.now() - 1000 })).status, 400, 'past time refused');
   assert.equal((await req('PUT', `/api/admin/topics/${t.id}`, { closesAt: 'soon' })).status, 400);
   assert.equal((await req('PUT', `/api/admin/topics/${t.id}`, { closeInMin: 60 * 25 })).status, 400, 'at most 24 hours ahead');
-  const at = Date.now() + 6500;
-  ok(await req('PUT', `/api/admin/topics/${t.id}`, { closesAt: at }));
-  let pub = ok(await req('GET', '/api/state'));
-  assert.ok(Math.abs(pub.now - Date.now()) < 3000, 'pages get the server clock');
-  assert.ok(Math.abs(pub.topics.find((x) => x.id === t.id).closesAt - at) <= 1000, 'pages get the closing time');
+  const at = Date.now() + 6500.7;
+  // the deadline is kept as set (never rounded up), and the wait below starts from what the server returned
+  const closesAt = ok(await req('PUT', `/api/admin/topics/${t.id}`, { closesAt: at })).closesAt;
+  assert.equal(closesAt, Math.floor(at), 'deadline not rounded to the second');
+  let r = await req('GET', '/api/state'), pub = ok(r);
+  assert.ok(Math.abs(Number(r.headers.get('x-server-now')) - Date.now()) < 3000, 'pages get the server clock');
+  assert.equal(pub.topics.find((x) => x.id === t.id).closesAt, closesAt, 'pages get the closing time');
   const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
   const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
   ok(await req('POST', '/api/vote', { topicId: t.id, picks: [c.id] }, H));
-  await new Promise((r) => setTimeout(r, at - Date.now() + 1300));
-  pub = ok(await req('GET', '/api/state'));
+  // same clock on both sides: a request made after closesAt must find the topic closed, however busy the machine is
+  // (the server closes expired topics before answering any API request, not only on its timer)
+  await new Promise((r) => setTimeout(r, Math.max(0, closesAt - Date.now()) + 30));
+  r = await req('GET', '/api/state'); pub = ok(r);
+  assert.ok(Number(r.headers.get('x-server-now')) >= closesAt, 'reply is from after the deadline');
   assert.equal(pub.topics.find((x) => x.id === t.id).status, 'closed', 'closed by the server on time');
   const late = await req('POST', '/api/vote', { topicId: t.id, picks: [] }, H);
   assert.equal(late.status, 409); assert.match(late.data.error, /หมดเวลา/);
@@ -862,7 +875,7 @@ async function closedChangeChecks() {
   ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
   ok(await req('POST', `/api/admin/entries/${e.id}/change/reject`));
   assert.equal((await req('POST', `/api/admin/entries/${e.id}/change/approve`, undefined, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'admin routes refuse cross-site');
-  ok(await req('DELETE', '/api/admin/entries'));
+  await clearEntries();
   ok(await req('DELETE', `/api/admin/topics/${T.id}`));
   console.log('closed topic: staged change approval refused');
 }
@@ -1185,11 +1198,12 @@ async function main() {
     c.abort();
     return txt.split('data: ')[1].split('\n')[0];
   };
-  // (apart from now, the server's clock at the moment each was sent, for the countdowns)
+  // (apart from now, the server's clock at the moment each was sent, for the countdowns: a stream message carries it,
+  // a snapshot sends it in the X-Server-Now header so an unchanged snapshot stays the same)
   const sameButNow = (a, b, msg) => {
     const x = JSON.parse(a), y = JSON.parse(b);
-    assert.ok(Number.isFinite(x.now) && Number.isFinite(y.now), msg + ': carries now');
-    delete x.now; delete y.now;
+    assert.ok(x.now === undefined && Number.isFinite(y.now), msg + ': clock only in the stream message');
+    delete y.now;
     assert.deepEqual(x, y, msg);
   };
   sameButNow(await (await fetch(BASE + '/api/screen/state')).text(), await firstMsg('/api/screen/stream'), 'screen snapshot = stream');
@@ -1320,7 +1334,7 @@ async function main() {
     assert.ok(!('entriesOpen' in m.event) && !('entriesTopicId' in m.event), 'global fields are gone');
     assert.equal((await req('POST', '/api/admin/entries/eold1/approve', {})).status, 400, 'an entry from before topics needs one picked');
     ok(await req('POST', '/api/admin/entries/eold1/approve', { topicId: m.topics[ti].id }));
-    ok(await req('DELETE', '/api/admin/entries'));
+    await clearEntries();
     ok(await req('PUT', `/api/admin/topics/${m.topics[ti].id}`, { entries: { open: false, mode: 'auto' } }));
   }
   assert.ok(ok(await req('GET', '/api/admin/codes?qr=1')).codes[0].qr.startsWith('<svg'));
@@ -1359,6 +1373,25 @@ async function main() {
   await votePageQaChecks();
   landingLayoutChecks();
   screenLegibilityChecks();
+  await qa2ServerChecks();
+  landingQa2Checks();
+  await adminQa2Checks();
+  await voteQa2Checks();
+  screenQa2Checks();
+  await qa3ServerChecks();
+  await voteQa3Checks();
+  adminQa3Checks();
+  landingQa3Checks();
+  await manualBonusChecks();
+  await guestVotingChecks();
+  await cardZipChecks();
+  await slackCardsChecks();
+  screenQa3Checks();
+  await landingBonusChecks();
+  await voteQa4Checks();
+  adminQa4Checks();
+  screenQa4Checks();
+  adminWideChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -1429,7 +1462,7 @@ async function entryOwnerChecks() {
   for (let i = 0; i < 4; i++) assert.equal((await put(e2.id, DL, { photo: notPicture })).status, 400, 'edit: not a picture');
   ok(await put(e2.id, DL, { name: 'แก้ได้' }));
 
-  ok(await req('DELETE', '/api/admin/entries'));
+  await clearEntries();
   ok(await req('DELETE', `/api/admin/topics/${T.id}`));
   console.log('entries: owned by voter or phone after the session ends; refused uploads cost no tries');
 }
@@ -1507,12 +1540,11 @@ async function voterStreamChecks() {
   assert.equal(msgs.length, 2, 'a real change is sent');
   assert.ok(Number.isFinite(msgs[1].now), 'with the server clock');
   ac.abort(); await pump;
-  // two polls apart differ only in the clock
-  const a = ok(await req('GET', '/api/state')); await wait(2100);
-  const b = ok(await req('GET', '/api/state'));
-  assert.notEqual(a.now, b.now);
-  delete a.now; delete b.now;
-  assert.deepEqual(a, b, 'polls differ only in now');
+  // two polls apart differ only in the clock (in the header)
+  const ra = await req('GET', '/api/state'); await wait(2100);
+  const rb = await req('GET', '/api/state');
+  assert.ok(Number(rb.headers.get('x-server-now')) - Number(ra.headers.get('x-server-now')) >= 2000, 'each poll has its clock');
+  assert.deepEqual(ok(ra), ok(rb), 'polls differ only in the clock');
   ok(await req('DELETE', `/api/admin/topics/${T.id}`));
   console.log('voter stream: no message when only the clock moved');
 }
@@ -1623,7 +1655,7 @@ async function effectsWiringChecks() {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
   const screen = read('js/screen.js'), screenCss = read('css/screen.css'), common = read('js/common.js');
   assert.match(screen, /shuffleT = setInterval\(shuffleCards, SHUFFLE_MS\)/, 'screen: hidden scores start the shuffle');
-  assert.match(screen, /hype\(s\.mode === 'hidden' && !!topic && topic\.status === 'open'\)/, 'screen: draw() turns the shuffle on for hidden scores');
+  assert.match(screen, /hype\(s\.mode === 'hidden' && !!topic && topic\.status === 'open'[ )&]/, 'screen: draw() turns the shuffle on for hidden scores');
   assert.match(screen, /querySelector\('\.c-grid'\)/, 'screen: the shuffle finds the grid');
   assert.match(screen, /class="c-grid \$\{tags \? 'tags' : 'cards'\}/, 'screen: hidden() renders the grid the shuffle uses');
   assert.match(screen, /<div class="c-card">/, 'screen: hidden() renders the boxes the shuffle swaps');
@@ -1718,3 +1750,1117 @@ function landingLayoutChecks() {
 }
 
 main().then(() => { srv.kill(); process.exit(0); }, (e) => { console.error('FAILED:', e); srv.kill(); process.exit(1); });
+
+/* ================= QA round 2 (server): copy chains, fresh clock, bad entry ids, live mode on drafts, deadlines on
+   time for entry edits and streams, participant times in Thai time ================= */
+async function qa2ServerChecks() {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // E-2: a cached snapshot still carries the clock of the moment it is sent (pages correct their countdowns with it)
+  for (const u of ['/api/state', '/api/screen/state']) {
+    const clock = (r) => Number(r.headers.get('x-server-now'));
+    const a = await req('GET', u); await wait(700);
+    const t0 = Date.now(); const b = await req('GET', u); const t1 = Date.now();
+    assert.ok(clock(b) >= t0 - 5 && clock(b) <= t1 + 5, `${u}: the clock is the time of this reply, not of the cached copy`);
+    assert.ok(clock(b) - clock(a) >= 600, `${u}: the clock moves between polls`);
+    assert.equal(a.headers.get('etag'), b.headers.get('etag'), `${u}: nothing changed, same ETag (a 304 for browsers)`);
+    assert.equal(ok(b).now, undefined, `${u}: no clock in the cached body`);
+  }
+  // common.js: a poll takes the clock from the header, even when the body is unchanged (a 304 in a browser)
+  const page = loadCommon('/vote');
+  const polls = [[{ a: 1 }, 1e12], [{ a: 1 }, 1e12 + 60000]];
+  page.ctx.fetch = async () => { const [body, at] = polls.shift(); return { ok: true, headers: { get: (h) => (h.toLowerCase() === 'x-server-now' ? String(at) : null) }, text: async () => JSON.stringify(body) }; };
+  const got = [];
+  vm.runInContext('liveStream', page.ctx)('/api/stream', (d) => got.push(d), () => {});
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
+  await settle();
+  assert.equal(got.length, 1); assert.equal(got[0].now, 1e12, 'the page gets the header clock as now');
+  const skew = () => vm.runInContext('serverSkew', page.ctx);
+  const s1 = skew();
+  page.timers.splice(page.timers.findIndex((f) => f.name === 'poll'), 1)[0](); await settle();
+  assert.equal(got.length, 1, 'unchanged: no redraw');
+  assert.ok(Math.abs(skew() - s1 - 60000) < 1000, 'but the clock is corrected from the header');
+
+  // E-3: a malformed entry id is a plain 404, not a server error
+  for (const bad of ['%E0%A4%A', '%', '%zz']) {
+    const r = await req('PUT', `/api/entries/${bad}`, { name: 'x' });
+    assert.equal(r.status, 404, `bad id ${bad}`); assert.equal(r.data.error, 'ไม่พบรูปนี้ในรายการของคุณ');
+  }
+
+  // E-1: copies through any chain of topics are the same person
+  const A = ok(await req('POST', '/api/admin/topics', { title: 'โซ่ A', maxVotes: 1 }));
+  const a1 = ok(await req('POST', `/api/admin/topics/${A.id}/contestants`, { number: '1', name: 'ต้นฉบับ' }));
+  const B = ok(await req('POST', '/api/admin/topics', { title: 'โซ่ B', maxVotes: 1 }));
+  const C = ok(await req('POST', '/api/admin/topics', { title: 'โซ่ C', maxVotes: 1 }));
+  const copy = (to, from, ids) => req('POST', `/api/admin/topics/${to.id}/contestants/copy`, { fromTopicId: from.id, contestantIds: ids });
+  const inTopic = async (t) => ok(await req('GET', '/api/admin/state')).topics.find((x) => x.id === t.id).contestants;
+  ok(await copy(B, A, [a1.id]));
+  const b1 = (await inTopic(B))[0];
+  ok(await copy(C, B, [b1.id]));
+  const c1 = (await inTopic(C))[0];
+  assert.equal((await copy(A, C, [c1.id])).status, 409, 'A→B→C→A: back where it started');
+  const D = ok(await req('POST', '/api/admin/topics', { title: 'โซ่ D', maxVotes: 1 }));
+  ok(await copy(D, C, [c1.id]));
+  assert.equal((await copy(D, A, [a1.id])).status, 409, 'C→D then A→D: the original is already there');
+  assert.equal((await copy(D, B, [b1.id])).status, 409, 'and so is the copy in B');
+  assert.equal((await inTopic(D)).length, 1, 'one person in D');
+  for (const t of [A, B, C, D]) ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  await oldCopyChainCheck();
+
+  // E-4: no live scores for a draft topic (its contestants are private outside the intro)
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'ร่างลับ', maxVotes: 1 }));
+  const tc = ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'ยังไม่เปิด' }));
+  ok(await req('PUT', '/api/admin/screen', { topicId: T.id }));
+  const live = await req('PUT', '/api/admin/screen', { mode: 'live' });
+  assert.equal(live.status, 409, 'live mode refused on a draft'); assert.match(live.data.error, /เปิดโหวต/);
+  const screenNow = async () => { const j = await (await fetch(BASE + '/api/screen/state')).text(); return { j, s: JSON.parse(j).screen }; };
+  let sc = await screenNow();
+  assert.ok(!sc.j.includes(tc.id) && sc.s.voters === undefined && !sc.s.counts, 'hidden mode on a draft: no ids, no voter count');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+  ok(await req('PUT', '/api/admin/screen', { mode: 'live' }));
+  sc = await screenNow();
+  assert.ok(sc.s.counts && tc.id in sc.s.counts, 'live mode on an open topic has counts');
+  const back = ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'draft' }));
+  assert.equal(back.status, 'draft');
+  assert.equal(ok(await req('GET', '/api/admin/state')).screen.mode, 'hidden', 'back to draft: live scores stop');
+  sc = await screenNow();
+  assert.ok(!sc.j.includes(tc.id) && !sc.s.counts, 'back to draft: nothing about its contestants on the screen');
+  ok(await req('PUT', '/api/admin/screen', { topicId: null }));
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+
+  // E-5: at the deadline an entry edit is refused at once, and streams hear of the close without any request
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const Dv = { 'X-Entry-Device': crypto.randomBytes(16).toString('hex') };
+  const E = ok(await req('POST', '/api/admin/topics', { title: 'ปิดตรงเวลา', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${E.id}/contestants`, { number: '1', name: 'ตั้งต้น' }));
+  ok(await req('PUT', `/api/admin/topics/${E.id}`, { status: 'open', entries: { open: true, mode: 'auto' } }));
+  ok(await req('PUT', '/api/admin/event', { departments: [] }));
+  const roomy = async (send) => { let r = await send(); if (r.status === 429 && Number(r.headers.get('retry-after')) <= 6) { await wait(Number(r.headers.get('retry-after')) * 1000 + 200); r = await send(); } return r; };
+  const entry = ok(await roomy(() => req('POST', '/api/entries', { name: 'ตรงเวลา', dept: 'CS', concept: 'ชุด', photo: png, topicId: E.id }, Dv))).entry;
+  const closesAt = ok(await req('PUT', `/api/admin/topics/${E.id}`, { closesAt: Date.now() + 5300 })).closesAt;
+  // a stream opened before the deadline gets the closed topic by itself (timer at the deadline, no request needed)
+  const ac = new AbortController(); let closedSeenAt = 0;
+  const pump = (async () => {
+    try {
+      const r = await fetch(BASE + '/api/stream', { signal: ac.signal });
+      const rd = r.body.getReader(); let buf = '';
+      for (;;) {
+        const { value, done } = await rd.read(); if (done) break;
+        buf += new TextDecoder().decode(value);
+        let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+          const ev = buf.slice(0, i); buf = buf.slice(i + 2);
+          const d = ev.split('\n').find((l) => l.startsWith('data: '));
+          if (!d || ev.includes('event: ')) continue;
+          const tp = JSON.parse(d.slice(6)).topics.find((x) => x.id === E.id);
+          if (tp && tp.status === 'closed' && !closedSeenAt) closedSeenAt = Date.now();
+        }
+      }
+    } catch { /* aborted */ }
+  })();
+  await wait(Math.max(0, closesAt - Date.now()) + 2500);
+  ac.abort(); await pump;
+  assert.ok(closedSeenAt >= closesAt, 'the stream says closed only after the deadline');
+  assert.ok(closedSeenAt && closedSeenAt - closesAt < 2500, `the stream heard of the close on time (${closedSeenAt - closesAt} ms)`);
+  // the same check for an entry edit, on a fresh deadline and without waiting for any timer tick
+  ok(await req('PUT', `/api/admin/topics/${E.id}`, { status: 'open', entries: { open: true } }));
+  const at2 = ok(await req('PUT', `/api/admin/topics/${E.id}`, { closesAt: Date.now() + 5200 })).closesAt;
+  await wait(Math.max(0, at2 - Date.now()) + 30);
+  const late = await req('PUT', `/api/entries/${entry.id}`, { name: 'สาย', dept: 'CS', concept: 'ชุด', photo: png }, Dv);
+  assert.equal(late.status, 409, 'entry edit after the deadline refused'); assert.match(late.data.error, /ปิดโหวตแล้ว/);
+  await clearEntries();
+  ok(await req('DELETE', `/api/admin/topics/${E.id}`));
+
+  // participants CSV: the time someone joined is Thai time, readable
+  if (ok(await req('GET', '/api/state')).event.accessMode === 'code') {
+    ok(await req('POST', '/api/admin/codes', { count: 1 }));
+    const code = ok(await req('GET', '/api/admin/codes')).codes.find((x) => !x.used).code;
+    ok(await req('POST', '/api/join', { code }));
+  }
+  const list = ok(await req('GET', '/api/admin/participants')).list;
+  assert.ok(list.length, 'someone joined with a code');
+  const csv = (await req('GET', '/api/admin/participants.csv')).data;
+  const times = csv.split('\r\n').slice(1).map((l) => l.split(',')[3].replace(/"/g, ''));
+  const thai = (iso) => new Date(new Date(iso).getTime() + 7 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+  assert.deepEqual(times, list.map((p) => thai(p.joinedAt)), 'CSV joined time in Thai time (UTC+7)');
+  assert.ok(times.every((x) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(x)), 'as "YYYY-MM-DD HH:MM:SS"');
+  console.log('QA round 2 (server): copy chains, fresh clock, bad entry id, no live drafts, deadlines on time, CSV times');
+}
+
+/* copies made by the old version stored only the contestant they came from: the chain is still followed. A second
+   server on its own data folder, so the main one keeps running */
+async function oldCopyChainCheck() {
+  const port = PORT + 1000, base = `http://localhost:${port}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cv-old-'));
+  const pw = randomPw();
+  const topic = (id, title, contestants) => ({ id, title, maxVotes: 1, status: 'draft', contestants });
+  fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ topics: [
+    topic('tA', 'A', [{ id: 'a1', number: '1', name: 'ต้นฉบับ', photo: null }]),
+    topic('tB', 'B', [{ id: 'b1', number: '1', name: 'ต้นฉบับ', photo: null, copiedFrom: 'a1' }]),
+    topic('tC', 'C', [{ id: 'c1', number: '1', name: 'ต้นฉบับ', photo: null, copiedFrom: 'b1' }]),
+  ] }));
+  const p = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { ...process.env, PORT: port, DATA_DIR: dir, ADMIN_PASSWORD: pw, TRUST_PROXY: '', HTTPS_PORT: '', ENV_FILE: path.join(dir, 'none.env'), BREVO_API_KEY: '', GDRIVE_KEY_FILE: '' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    let up = false;
+    for (let i = 0; i < 50 && !up; i++) { try { await fetch(base + '/'); up = true; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    assert.ok(up, 'second server started');
+    const login = await fetch(base + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+    assert.equal(login.status, 200);
+    const ck = login.headers.get('set-cookie').split(';')[0];
+    const r = await fetch(base + '/api/admin/topics/tA/contestants/copy', { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify({ fromTopicId: 'tC', contestantIds: ['c1'] }) });
+    assert.equal(r.status, 409, 'old data: C (copied from B, copied from A) back to A is a duplicate');
+  } finally {
+    await new Promise((r) => { p.once('exit', r); p.kill('SIGTERM'); });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/* landing page after QA round 2: entry cards follow the admin's changes, 4K inner pages are scaled, the camera
+   hint stays off the sheet, small phone text and truncation fixes */
+function landingQa2Checks() {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'party.css'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8');
+  assert.match(js, /async function refreshMine\(\)/, 'own entries reload when the admin changes them');
+  assert.match(js, /sig !== P\.mineSig[^\n]*refreshMine\(\)/, '... on a relevant change in the live state');
+  assert.match(js, /setInterval\(\(\) => \{ if \(\(?P\.screen === 'contest'[^\n]*!document\.hidden[^\n]*refreshMine\(\); \}, 15000\)/, '... and with a gentle poll on the topic list');
+  assert.match(css, /\.bh-logo\{font-size:clamp\(4rem,min\(11\.5vw,22vh\)/, 'hero wordmark follows the height on short wide screens');
+  assert.match(css, /@media \(min-width:2400px\)\{body\.studio-screen \.top,body\.studio-screen main[^{]*\{zoom:1\.5\}/, '4K inner pages are scaled');
+  assert.match(js, /currentCSSZoom/, '... and the preview size accounts for the zoom');
+  for (const sel of ['.stage-note', '.flow .fn']) assert.ok(css.includes(sel + '{font-size:0.875rem}'), sel + ' is at least 14px');
+  assert.match(css, /\.live-badge\{font-size:max\(0\.875rem,/, 'LIVE badge at least 14px');
+  assert.match(html, /id="framesMore"/, 'frame row scroll hint can be hidden');
+  assert.match(js, /\$\('#framesMore'\)\.hidden = f\.scrollWidth <= f\.clientWidth/, '... when nothing scrolls');
+  assert.match(html, /<label for="fName">ชื่อ <span class="hint">\(ไม่เกิน 24 ตัว\)<\/span>/, 'name field says its limit');
+  assert.match(css, /\.done-acts \.next \.bt\{white-space:normal;[^}]*-webkit-line-clamp:2/, '"ส่งอีกหัวข้อ" keeps two lines');
+  assert.match(css, /\.tcard>\.pbtn:last-child\{margin-top:auto\}/, 'topic card buttons line up');
+  assert.match(js, /function showNextActions\(\)/, 'after saving on a phone the next actions come into view');
+  assert.match(css, /\.shoot-hint\{position:static;transform:none/, 'camera hint sits under the sheet, not over its stripe');
+  assert.ok(!/Drive|Google/.test(html.replace(/<!--[\s\S]*?-->/g, '')), 'guest page never names Google Drive');
+}
+
+
+/* admin page after QA round 2: closed topics cannot take photos (switch disabled, the server agrees), reopening
+   says intake is still off, a success clears old error banners, and the layout rules for short screens and desktops */
+async function adminQa2Checks() {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'admin.css'), 'utf8');
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'ปิดแล้วรับรูปไม่ได้', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'ตั้งต้น' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open', entries: { open: true } }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
+  let st = ok(await req('GET', '/api/admin/state'));
+  assert.equal(st.topics.find((t) => t.id === T.id).entries.open, false, 'closing a topic turns its intake off');
+  assert.equal((await req('PUT', `/api/admin/topics/${T.id}`, { entries: { open: true } })).status, 409, 'no intake on a closed topic');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+  st = ok(await req('GET', '/api/admin/state'));
+  assert.equal(st.topics.find((t) => t.id === T.id).entries.open, false, 'reopening leaves intake off');
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+  assert.match(js, /const lockOff = t\.status === 'closed' && !on;/, 'the intake switch knows a closed topic');
+  assert.match(js, /data-act="in-open"[^\n]*\$\{lockOff \? ` disabled aria-describedby="in-lock-/, '... and is disabled there, with a hint');
+  assert.match(js, /reopen \? `เปิดโหวต “\$\{t\.title\}” อีกครั้งแล้ว · รับรูปจากแขกยังปิดอยู่/, 'reopening says intake is still off');
+  assert.match(js, /const r = await fn\(\);\n[^\n]*\n\s*A\.errors = \{\};/, 'a success clears every error banner');
+  assert.ok(!js.includes('(codes.locked)'), 'codesLocked names the server flag codes.deleteBlocked');
+  assert.match(js, /const already = new Set\(t\.contestants\.map\(\(c\) => origin\(c\.id\)\)\);/, 'copy dialog compares by the original contestant');
+  assert.match(js, /const has = already\.has\(origin\(c\.id\)\);/, '... for the source rows too');
+  assert.match(js, /\['live', 'คะแนนสด', 'กราฟขยับตามโหวต', draft \? 'เปิดโหวตก่อน' : ''\]/, 'live step is blocked on a draft topic');
+  assert.match(css, /@media \(max-height: 600px\) and \(max-width: 720px\), \(max-height: 500px\) \{\n\s*\.scr-grid, \.scr-pick \{ display: contents; \}\n\s*\.scr \.scr-prev \{ display: none; \}/, 'short screens: big-screen controls first, no preview');
+  assert.match(css, /\.scr-ctl \{ order: -2; \}/, '... "ถัดไป" before the mode steps');
+  assert.ok(!/\.msteps \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css), 'mode steps stay 2x2 on the narrowest phones');
+  assert.match(css, /@media \(min-width: 900px\) \{\n\s*\.a-top > \.wrap \{ display: grid;/, 'desktop: the screen strip shares the title row');
+  assert.match(css, /\.seg2 \{ container-type: inline-size; display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/, 'seg buttons are equal halves');
+  console.log('admin QA2: closed-topic intake, error banners, short-screen layout');
+}
+
+
+
+/* voting and claim pages after QA round 2 (browser parts checked by reading the code): the last minute shows by the
+   send button, time's up says when a selection was not sent, short screens and large text get the compact layout,
+   a card claimed "for another person" never replaces this phone's own card or sign-in, and a stored card whose code
+   is gone is found through the answers the server gives (checked here) */
+async function voteQa2Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const vote = read('js/vote.js'), css = read('css/vote.css'), claim = read('js/claim.js'), claimCss = read('css/claim.css'), buddy = read('js/buddy.js');
+  assert.match(vote, /<p class="bar-dl" data-at="\$\{t\.closesAt\}"/, 'vote: the bar carries the deadline');
+  assert.match(vote, /function tickBarDeadline\(\)[^]*?> 60000/, 'vote: ... shown in the last minute only');
+  assert.ok(vote.includes('ที่เลือกไว้ยังไม่ได้ส่ง') && vote.includes('ที่เปลี่ยนไว้ยังไม่ได้บันทึก'), 'vote: time up names an unsent selection');
+  assert.match(vote, /classList\.toggle\('compact', innerHeight \* 16 \/ rem \/ zoom <= 600\)/, 'vote: compact layout for short screens and large text');
+  assert.match(css, /html\.compact \.topbar \{ position: relative; \}/, 'vote.css: the top bar scrolls away on short screens');
+  assert.match(css, /\.dock-st \{ position: absolute;/, 'vote.css: the cheer status floats, the bar keeps its height');
+  for (const [name, c] of [['vote.css', css], ['claim.css', claimCss]]) assert.match(c, /@media \(max-width: 639px\), \(max-height: 500px\)/, `${name}: phone text sizes in landscape too`);
+  assert.match(claim, /if \(forOther\) return renderOther\(card\);\n\s*keep\(card\);\n\s*try \{ localStorage\.setItem\(TOKEN_KEY, r\.token\)/, 'claim: a card for someone else is not stored and keeps this phone signed in');
+  const other = claim.slice(claim.indexOf('function renderOther'), claim.indexOf('function renderCard'));
+  assert.ok(other.length > 100 && !/keep\(|setItem\(/.test(other), 'claim: the other card view writes nothing to storage');
+  assert.match(vote, /function cardGone\(card, e\) \{\n\s*if \(e\.status !== 404 \|\| !card\.sig\) return '';/, 'vote: a cancelled signed card is named and forgotten');
+  assert.match(buddy, /if \(!hearts && covers\(wrap, slot, b\)\)/, 'buddy: its own lines never cover the step chip');
+  // the server answers these pages rely on
+  const before = ok(await req('GET', '/api/admin/state')).event.accessMode;
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code' }));
+  ok(await req('POST', '/api/admin/desk', { skip: true }));
+  await new Promise((r) => setTimeout(r, 400)); // the ticket reaches db.json after the save delay
+  const t = JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')).desk.ticket.t;
+  const card = ok(await req('POST', '/api/desk/claim', { t }));
+  const me = ok(await req('GET', '/api/me', undefined, { 'X-Voter-Token': card.token }));
+  const key = (c) => String(c).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  assert.equal(key(me.label), key(card.code), 'claim: /api/me names the claimed card (shown with a dash on the card)');
+  const u = new URL(card.link);
+  assert.ok(u.searchParams.get('c') && u.searchParams.get('s'), 'claim: the card link carries its code and signature');
+  const gone = await req('POST', '/api/join', { code: 'ZZZZ9999', sig: u.searchParams.get('s') });
+  assert.equal(gone.status, 404, 'a signed link whose code does not exist answers 404 (the page says the card was cancelled)');
+  ok(await req('PUT', '/api/admin/event', { accessMode: before }));
+}
+
+/* big screen QA round 2 (read from the page code): reduced motion must not stop names fitting (base.css gives every
+   property a .01ms transition there); a word breaks only at the floor; long words never widen their column; tie
+   widths are measured unrounded and 2nd/3rd never get a bigger picture than 1st; the live page header uses the places
+   the rows show; confetti never carries into the next view; the lobby folds extra topics; 2-3 people in live put the
+   cards side by side; tag chips and departments keep a readable size; the desk QR uses the height it has */
+function screenQa2Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/screen.js'), css = read('css/screen.css'), desk = read('css/checkin.css');
+  const reduce = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(reduce && /body\.stage \*[^{]*\{ transition: none !important; \}/.test(reduce[1]), 'screen.css: no transitions on the big screen with reduced motion');
+  assert.match(css, /\.fit \{ overflow-wrap: normal; min-width: 0; \}/, 'screen.css: names measure whole words first');
+  assert.match(css, /\.fit\.brk \{ overflow-wrap: anywhere; \}/, 'screen.css: a word may break only with .brk');
+  assert.match(js, /if \(!fits\(floor\)\) \{[^}]*if \(wide\) el\.classList\.add\('brk'\);\s*if \(!wide \|\| !fits\(floor\)\) \{[\s\S]{0,300}?el\.classList\.add\('clamp'\)/, 'screen: .brk only at the floor for a word wider than the line, "…" only after that');
+  for (const sel of ['.person', '.c-txt', '.c-grid.cards .c-card', '.t-card']) {
+    const rule = new RegExp('(?:^|\\n)' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}').exec(css);
+    assert.ok(rule && /grid-template-columns: minmax\(0, 1fr\)/.test(rule[1]), `screen.css: ${sel} has a column a long word cannot widen`);
+  }
+  const ties = js.slice(js.indexOf('function layoutTies'), js.indexOf('/* ---------- cheers'));
+  assert.ok(ties.length > 100 && !/clientWidth|clientHeight/.test(ties), 'screen: tie widths are not the rounded clientWidth');
+  assert.match(ties, /Math\.floor\(best\.cellW\) - 1/, 'screen: each tied person is a pixel under its share');
+  assert.match(ties, /Math\.min\(best\.picW, cap\)/, 'screen: tied pictures are capped by first place');
+  assert.match(css, /\.pd-pic \{[^}]*width: min\(10vw, 22vh, var\(--cap, 100vw\)[,)]/, 'screen.css: 2nd/3rd picture capped by first place');
+  assert.match(js, /--w1:\$\{weight\(1\)\}fr/, 'screen: a step with a tie gets a wider column');
+  assert.match(js, /const first = placed\.length && placed\[0\]\.place, last = placed\.length && placed\[placed\.length - 1\]\.place;/, "screen: live page header uses the rows' places");
+  assert.match(js, /else if \(!\(s\.mode === 'reveal' && s\.revealStep === 3\)\) stopConfetti\(\);/, 'screen: confetti stops when the view changes');
+  assert.match(js, /alignCards\(\); fitLobby\(\);/, 'screen: the lobby folds extra topics');
+  assert.match(js, /const topOnly = \(\) => !phoneMq\.matches && liveList\.length >= 2 && liveList\.length <= TOP_ONLY;/, 'screen: 2-5 people in live stand side by side');
+  assert.match(css, /\.c-grid\.tags \.chip \{ font-size: max\(\.72em, 12px\);/, 'screen.css: tag chips never under 12 px');
+  assert.match(css, /\.c-grid\.tags \.nm-d \{ font-size: max\(\.78em, min\(1em, 1\.8vh\)\); \}/, 'screen.css: departments keep the name floor');
+  assert.match(js, /if \(phoneMq\.matches && ph && ph\.width\) \{/, 'screen: phone emoji rise beside the photo');
+  assert.match(desk, /\.d-qr \{ width: min\(max\(44vh, 100vh - 330px\), 42vw, 560px\);/, 'checkin.css: the QR uses the height it has');
+}
+
+/* QA round 3, server: malformed %-escapes are a Thai 404 (never a 500 with a stack trace), unknown pages get a Thai
+   page with the way back while unknown API paths stay JSON, the results CSV is named in Thai time, the guest photo
+   list cannot be cleared while a topic takes photos, toasts stay up long enough to read, and a hidden tab lets go
+   of its live stream after 30 s (not on the big screen or the desk) */
+async function qa3ServerChecks() {
+  // L-1: bad escapes on public and admin routes
+  for (const u of ['/api/mail-qr/%ZZ.png', '/api/mail-qr/%E0%A4%A.png?s=x', '/api/admin/topics/%ZZ', '/api/admin/topics/%/contestants']) {
+    for (const m of ['GET', 'PUT', 'DELETE']) {
+      const r = await req(m, u, m === 'PUT' ? {} : undefined);
+      if (r.status === 404 && typeof r.data === 'object') { assert.equal(r.data.error, 'ไม่พบข้อมูลนี้', `${m} ${u}`); continue; }
+      assert.ok(r.status !== 500 && !/URIError/.test(JSON.stringify(r.data)), `${m} ${u}: ${r.status} ${JSON.stringify(r.data)}`);
+    }
+  }
+  const pub = await req('GET', '/api/mail-qr/%ZZ.png');
+  assert.equal(pub.status, 404); assert.equal(pub.data.error, 'ไม่พบข้อมูลนี้', 'public mail-qr: Thai 404');
+  const T0 = ok(await req('POST', '/api/admin/topics', { title: 'qa3 escape', maxVotes: 1 }));
+  for (const u of [`/api/admin/topics/${T0.id}/contestants/%ZZ`, `/api/admin/entries/%E0%A4%A/approve`]) {
+    for (const m of ['PUT', 'DELETE', 'POST']) {
+      const r = await req(m, u, m === 'DELETE' ? undefined : {});
+      assert.notEqual(r.status, 500, `${m} ${u}`);
+    }
+  }
+  ok(await req('DELETE', `/api/admin/topics/${T0.id}`));
+  // L-3: unknown pages → Thai HTML 404 with links to / and /vote; unknown API → JSON; a bad escape in a page path too
+  for (const u of ['/nope', '/vote/extra', '/%ZZ', '/js/%E0%A4%A.js']) {
+    const r = await fetch(BASE + u);
+    const html = await r.text();
+    assert.equal(r.status, 404, u);
+    assert.match(r.headers.get('content-type'), /text\/html/, `${u}: an HTML page`);
+    assert.ok(html.includes('ไม่พบหน้านี้') && html.includes('href="/vote"') && html.includes('href="/"'), `${u}: Thai page with the way back`);
+    assert.ok(!/Cannot GET|URIError/.test(html), `${u}: no Express text`);
+    assert.ok(r.headers.get('content-security-policy'), `${u}: security headers still set`);
+  }
+  const api404 = await req('GET', '/api/nope');
+  assert.equal(api404.status, 404); assert.equal(api404.data.error, 'ไม่พบ API นี้', 'API 404 stays JSON');
+  assert.equal((await fetch(BASE + '/vote')).status, 200, 'real pages unaffected');
+  // L-2: results CSV filename in Thai time (UTC+7)
+  const before = Date.now();
+  const csv = await fetch(BASE + '/api/admin/results.csv', { headers: { cookie } });
+  await csv.text();
+  const name = /vote-results-(\d{12})\.csv/.exec(csv.headers.get('content-disposition'))[1];
+  const stamps = [before, Date.now()].map((t) => new Date(t + 7 * 3600 * 1000).toISOString().slice(0, 16).replace(/[-:T]/g, ''));
+  assert.ok(stamps.includes(name), `results.csv named in Thai time: ${name} vs ${stamps}`);
+
+  // admin note: clearing the guest photo list is refused while a topic takes photos
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'qa3 รับรูป', maxVotes: 1 }));
+  ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'qa3' }));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open', entries: { open: true, mode: 'auto' } }));
+  const refused = await req('DELETE', '/api/admin/entries');
+  assert.equal(refused.status, 409, 'clearing refused while photos are taken');
+  assert.ok(refused.data.error.includes('qa3 รับรูป') && refused.data.error.includes('ปิดรับรูป'), 'Thai message names the topic');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { entries: { open: false } }));
+  ok(await req('DELETE', '/api/admin/entries'));
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'closed' }));
+  ok(await req('DELETE', '/api/admin/entries')); // after the event: every topic closed, clearing works
+  ok(await req('DELETE', `/api/admin/topics/${T.id}`));
+
+  // L5: toast time scales with the message
+  const c = loadCommon('/vote');
+  const ms = (m) => vm.runInContext('toastMs', c.ctx)(m);
+  assert.equal(ms('บันทึกแล้ว'), 2500, 'short toast: 2.5 s');
+  assert.equal(ms('x'.repeat(100)), 6000, '100 characters: 6 s');
+  assert.equal(ms('x'.repeat(400)), 8000, 'capped at 8 s');
+
+  // L6: liveStream closes its stream after 30 s hidden and reopens with a fresh poll when shown
+  function streamPage(pathname, opts) {
+    const timers = new Map(); let seq = 0; const listeners = {}; const streams = []; let polls = 0;
+    class ES { constructor(u) { this.url = u; this.closed = false; this.readyState = 0; streams.push(this); } close() { this.closed = true; } addEventListener() {} }
+    ES.OPEN = 1;
+    const doc = { hidden: false, addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); }, querySelector: () => null, querySelectorAll: () => [] };
+    const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+    const ctx = vm.createContext({
+      console, location: { pathname, hostname: 'localhost' }, localStorage: storage, sessionStorage: storage,
+      setTimeout: (fn, delay) => { timers.set(++seq, { fn, delay }); return seq; }, clearTimeout: (id) => timers.delete(id), setInterval: () => 0,
+      document: doc, window: { addEventListener() {} }, navigator: {}, EventSource: ES,
+      fetch: async () => { polls++; return { ok: true, headers: { get: (h) => (h.toLowerCase() === 'x-server-now' ? String(Date.now()) : null) }, text: async () => JSON.stringify({ a: polls }) }; },
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'common.js'), 'utf8'), ctx);
+    const got = [];
+    vm.runInContext('liveStream', ctx)('/api/stream', (d) => got.push(d), () => {}, opts);
+    const fire = (pred) => { for (const [id, t] of timers) if (pred(t)) { timers.delete(id); t.fn(); return true; } return false; };
+    const setHidden = (h) => { doc.hidden = h; for (const fn of listeners.visibilitychange || []) fn(); };
+    return { streams, got, timers, fire, setHidden, polls: () => polls };
+  }
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
+  const p = streamPage('/vote');
+  await settle();
+  const first = p.streams[0];
+  first.readyState = 1; first.onmessage({ data: JSON.stringify({ a: 0, now: Date.now() }) }); // stream delivering
+  p.setHidden(true);
+  assert.ok(!first.closed, 'a short hide keeps the stream');
+  assert.ok(p.fire((t) => t.delay === 30000), 'a 30 s hidden timer is set');
+  assert.ok(first.closed, 'after 30 s hidden the stream is closed');
+  assert.ok(![...p.timers.values()].some((t) => t.fn.name === 'openStream' || t.fn.name === 'poll'), 'nothing reopens it while hidden');
+  const pollsBefore = p.polls();
+  p.setHidden(false); await settle();
+  assert.equal(p.polls(), pollsBefore + 1, 'shown again: the state is read at once');
+  assert.equal(p.streams.length, 2, 'and a new stream is opened'); assert.ok(!p.streams[1].closed);
+  // shown again within 30 s: the timer is cancelled, nothing closes
+  p.setHidden(true); p.setHidden(false);
+  assert.ok(![...p.timers.values()].some((t) => t.delay === 30000), 'hide then show cancels the timer');
+  assert.ok(!p.streams[1].closed);
+  // the big screen and the desk stay connected; an explicit option wins either way
+  for (const [pathname, opts, keep] of [['/screen', undefined, true], ['/checkin', undefined, true], ['/vote', { alwaysOn: true }, true], ['/screen', { alwaysOn: false }, false]]) {
+    const q = streamPage(pathname, opts); await settle();
+    q.setHidden(true);
+    assert.equal([...q.timers.values()].some((t) => t.delay === 30000), !keep, `${pathname} ${JSON.stringify(opts)}: ${keep ? 'stays connected' : 'closes when hidden'}`);
+  }
+  console.log('qa3 server: bad escapes → Thai 404, Thai 404 page, CSV in Thai time, photo list kept while taking photos, toast time, hidden tabs let go of the stream');
+}
+
+
+/* voting and claim pages after QA round 3 (browser parts checked by reading the code): a phone already signed in
+   without a stored card is never switched to a new desk card silently (the server answer it relies on is checked
+   here); a used desk ticket offers no more claims and its page leads back to the guest's own card; /vote scales up
+   on 4K screens and its bottom bar keeps the list's width on desktop */
+async function voteQa3Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const claim = read('js/claim.js'), css = read('css/vote.css');
+  const start = claim.slice(claim.indexOf('async function startClaim'), claim.indexOf('const have = stored();\nif (have)'));
+  assert.match(start, /api\('GET', '\/api\/me', undefined, \{ 'X-Voter-Token': token \}\)/, 'claim: a ticket on a phone with a sign-in checks /api/me first');
+  assert.match(start, /if \(joinedMe\) renderJoined\(\); else renderStart\(\);/, 'claim: ... and shows who is signed in');
+  assert.match(claim, /else if \(ticket\) \{ startClaim\(\);/, 'claim: the start view waits for that check');
+  const joined = claim.slice(claim.indexOf('function renderJoined'), claim.indexOf('function backToMine'));
+  assert.match(joined, /\$\('#claim'\)\.addEventListener\('click', \(e\) => busy\(e\.currentTarget, \(\) => claim\(true\)\)\)/, 'claim: the main action there claims for someone else');
+  assert.match(joined, /\$\('#switch-go'\)\.addEventListener\('click', \(e\) => busy\(e\.currentTarget, \(\) => claim\(false\)\)\)/, 'claim: switching this phone needs the confirm button');
+  assert.ok(!/claim\(false\)/.test(joined.slice(0, joined.indexOf("$('#switch-go')"))), 'claim: nothing else there switches the phone');
+  assert.match(claim, /ticketUsed = true;\n/, 'claim: a claimed ticket is marked used');
+  assert.match(claim, /if \(e\.status === 410\) \{ ticketUsed = true;/, 'claim: ... and so is a refused one');
+  assert.match(claim, /\$\{ticket && !fresh && !ticketUsed \? `<button[^`]*id="again"/, 'claim: "for someone else" is gone once the ticket is used');
+  const expired = claim.slice(claim.indexOf('function renderExpired'), claim.indexOf('let ticketUsed'));
+  assert.match(expired, /const mine = mineBtn\(/, 'claim: the used-QR page leads back to the own card');
+  assert.match(expired, /\$\{mine \? mine : '<p class="c-paper">/, 'claim: ... instead of the paper-card line');
+  assert.match(css, /@media \(min-width: 2400px\) \{ \.topbar, #offline, main\.wrap, \.vote-bar, \.cheer-dock \{ zoom: 1\.5; \} \}/, 'vote.css: 1.5x on large screens');
+  assert.match(css, /@media \(min-width: 3400px\) \{ \.topbar, #offline, main\.wrap, \.vote-bar, \.cheer-dock \{ zoom: 2; \} \}/, 'vote.css: 2x on 4K');
+  const desk = /@media \(min-width: 800px\) and \(min-height: 501px\) \{([^]*?)\n\}/.exec(css);
+  assert.ok(desk && !/max-width: 760px/.test(desk[1]), 'vote.css: the desktop bar keeps the list width');
+  // the server answer the claim page relies on: a phone's own session names its card, a dead one answers 401
+  const before = ok(await req('GET', '/api/admin/state')).event.accessMode;
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code' }));
+  const had = new Set(ok(await req('GET', '/api/admin/codes')).codes.map((c) => c.code));
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  const code = ok(await req('GET', '/api/admin/codes')).codes.find((c) => !had.has(c.code)).code;
+  const mine = ok(await req('POST', '/api/join', { code }));
+  const me = ok(await req('GET', '/api/me', undefined, { 'X-Voter-Token': mine.token }));
+  assert.equal(String(me.label).toUpperCase(), String(code).toUpperCase(), 'claim: /api/me gives the signed-in card for the notice');
+  assert.equal((await req('GET', '/api/me', undefined, { 'X-Voter-Token': 'x'.repeat(40) })).status, 401, 'claim: no session answers 401 (plain start)');
+  ok(await req('PUT', '/api/admin/event', { accessMode: before }));
+}
+
+/* admin QA round 3 (read from the page code): a re-render of the open new-topic box does not move focus (only a real
+   open does, without scrolling); a re-render keeps keyboard focus on the same control; the ⋯ menu gives focus back to
+   its button before the item runs, and a deleted row hands it to "+ เพิ่ม"; a saved dialog clears old error banners;
+   results on phones keep "โหวต" beside the number; very short screens put the topic picker under the intro controls */
+function adminQa3Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/admin.js'), css = read('css/admin.css');
+  assert.match(js, /if \(nt\.open\) A\.newTopicOpen = true;\s*nt\.addEventListener\('toggle', \(\) => \{\s*const was = A\.newTopicOpen;\s*A\.newTopicOpen = nt\.open;\s*if \(nt\.open && !was\) nt\.querySelector\('input'\)\?\.focus\(\{ preventScroll: true \}\);/, 'admin: only a real open of the new-topic box moves focus, without scrolling');
+  assert.doesNotMatch(js, /if \(nt\.open\) nt\.querySelector\('input'\)\?\.focus\(\);/, 'admin: the old focus-on-every-toggle is gone');
+  assert.match(js, /const back = focusKey\(main\);[\s\S]*?if \(back && document\.activeElement === document\.body\) main\.querySelector\(back\)\?\.focus\(\{ preventScroll: true \}\);/, 'admin: a re-render keeps keyboard focus');
+  assert.match(js, /done\(true\); it\.run\(\);/, 'admin: the ⋯ menu returns focus to its button before the item runs');
+  assert.match(js, /\(sel\('c-menu'\) \|\| sel\('add-c'\)\)\?\.focus/, 'admin: after a delete focus goes to "+ เพิ่ม"');
+  assert.match(js, /await onSave\(form\); A\.errors = \{\}; A\.pending = true; dlg\.close\(\);/, 'admin: a saved dialog clears old error banners');
+  assert.match(js, /<li class="rk\$\{top\}\$\{r\.bonus \? '' : ' nb'\}">/, 'admin: result rows without special points are marked');
+  assert.match(css, /\.rk\.nb \.rk-sc \{ display: flex;[^}]*grid-column: 3; grid-row: 1;/, 'admin.css: "โหวต" sits beside the number on phones');
+  assert.match(css, /@media \(max-height: 360px\) \{\s*\.scr-pick \.field \{ order: 1; \}\s*\.ic-dots \{ display: none; \}/, 'admin.css: 568x320 keeps "ถัดไป" above the tab bar');
+  assert.match(js, /ใช้หลังจบงาน ต้องปิดรับรูปทุกหัวข้อก่อน/, 'admin: clearing guest entries says it is for after the event');
+}
+
+/* landing QA round 3 (read from the page code): an edit that the admin ends (topic closed, waiting photo rejected)
+   leaves the form, and the 15 s check runs while editing; the camera controls follow the 4K zoom; the hero button's
+   English line never spills sideways; focus rings on the light pages use the deep teal */
+function landingQa3Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/party.js'), css = read('css/party.css');
+  const form = js.slice(js.indexOf('function renderContestForm'), js.indexOf('function renderContestForm') + 1200);
+  assert.match(form, /if \(ed && !ed\.edit && !P\.submitting\) \{[\s\S]*?endEdit\(\);[\s\S]*?return goScreen\('contest', false\);/, 'landing: an entry that can no longer change ends the edit');
+  for (const t of ['หัวข้อนี้ปิดโหวตแล้ว แก้ไขรูปไม่ได้แล้ว', 'รูปนี้ไม่ผ่านการตรวจ ส่งรูปใหม่เข้าหัวข้อนี้ได้']) assert.ok(form.includes(t), `landing: says "${t}"`);
+  assert.match(js, /setInterval\(\(\) => \{ if \(\(P\.screen === 'contest' \|\| \(P\.screen === 'cform' && P\.editId\)\)/, 'landing: the 15 s check also runs while editing');
+  for (const z of ['1.5', '2']) assert.ok(css.includes(`.shoot-top,.shoot-hint,.shoot-go,.shoot-tap,#shootThumbs{zoom:${z}}`), `party.css: camera controls zoom ${z} on 4K`);
+  assert.ok(!/\.shoot-stage[^{]*\{zoom|canvas[^{]*\{zoom/.test(css), 'party.css: the live camera picture is not zoomed');
+  assert.match(css, /and \(max-width:760px\)\{\.bh-tile \.s\{display:none\}\}/, 'party.css: the hero English line goes on small sideways phones');
+  assert.match(css, /and \(max-width:1023px\)\{\.bh-tile \.s\{letter-spacing:0;overflow:hidden;text-overflow:ellipsis\}\}/, 'party.css: the hero English line is clipped, never spills');
+  for (const sel of ['.pbtn', '.fr', '.pseg button', '.shutter']) assert.ok(css.includes(`${sel}:focus-visible{outline:3px solid var(--cyan)`), `party.css: ${sel} focus ring is the deep teal`);
+  assert.ok(css.includes(':focus-visible{outline:2px solid var(--cyan);'), 'party.css: default focus ring is the deep teal');
+}
+/* ================= special points typed in by hand: a total someone counted elsewhere (e.g. on paper) ================= */
+async function manualBonusChecks() {
+  const sc = async (u) => await (await fetch(BASE + u)).text();
+  const firstData = async (u) => {
+    const c = new AbortController();
+    const r = await fetch(BASE + u, { signal: c.signal });
+    const rd = r.body.getReader(); let txt = '';
+    while (!txt.includes('\n\n')) { const { value: v, done } = await rd.read(); if (done) break; txt += new TextDecoder().decode(v); }
+    c.abort();
+    return txt.split('data: ')[1].split('\n')[0];
+  };
+  const NOTE = 'นับจากกล่องโหวต';
+  // nothing a guest or the big screen reads may carry scores or the admin's note
+  const nothingLeaks = async (why) => {
+    for (const u of ['/api/screen/state', '/api/state', '/api/screen/stream', '/api/stream']) {
+      const txt = u.endsWith('stream') ? await firstData(u) : await sc(u);
+      assert.ok(!/"(counts|bonus|bonusLabel|votes)"/.test(txt) && !txt.includes(NOTE) && !txt.includes("ใส่เอง"), `${why}: ${u} has no special points`);
+    }
+  };
+  const before = ok(await req('GET', '/api/admin/state'));
+  assert.equal(before.bonusTypes.length, 0, 'manual points work with no types set');
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'ยอดนับมือ', maxVotes: 1 }));
+  const A = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '1', name: 'เอนับ' }));
+  const B = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '2', name: 'บีนับ' }));
+  const add = (cid, b, h) => req('POST', `/api/admin/topics/${t.id}/contestants/${cid}/bonus`, b, h);
+  const entries = (st) => st.topics.find((x) => x.id === t.id).bonus;
+  const row = (st, c) => st.topics.find((x) => x.id === t.id).results.find((r) => r.id === c.id);
+
+  // admin only, same-site only
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await add(A.id, { items: [{ manual: 25 }] })).status, 401, 'manual: admin only');
+  cookie = adminCookie;
+  assert.equal((await add(A.id, { items: [{ manual: 25 }] }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'manual: other sites refused');
+  // bad values: not whole, out of range, text, a multi-line or too long note; one bad item refuses the batch
+  for (const manual of [0, -5, 10000, 1.5, '25', 'x', null, true, [3]]) assert.equal((await add(A.id, { items: [{ manual }] })).status, 400, `bad manual ${JSON.stringify(manual)}`);
+  for (const note of ['บรรทัด\nสอง', 'a\rb', 'ก ข', 'ย'.repeat(41), 5, { x: 1 }]) assert.equal((await add(A.id, { items: [{ manual: 5, note }] })).status, 400, `bad note ${JSON.stringify(note)}`);
+  assert.equal((await add(A.id, { items: [{ manual: 5 }, { manual: 0 }] })).status, 400, 'one bad item refuses all');
+  assert.equal((await add('nope', { items: [{ manual: 5 }] })).status, 404, 'unknown contestant');
+  assert.equal(entries(ok(await req('GET', '/api/admin/state'))).length, 0, 'nothing saved from refused requests');
+
+  // a valid entry: an ordinary history row (no type, qty 1), with its note; the short form { manual } works too
+  let st = ok(await add(A.id, { items: [{ manual: 25, note: `  ${NOTE}\t` }] }));
+  const e1 = entries(st).at(-1);
+  assert.deepEqual([e1.contestantId, e1.typeId, e1.name, e1.note, e1.points, e1.qty, e1.total], [A.id, null, 'ใส่เอง', NOTE, 25, 1, 25]);
+  st = ok(await add(B.id, { manual: 9999, note: 'ย'.repeat(40) }));
+  assert.equal(entries(st).at(-1).note.length, 40, 'a 40-character note is fine');
+  st = ok(await add(B.id, { manual: 1 }));
+  assert.equal(entries(st).at(-1).note, '', 'the note is optional');
+  assert.equal(row(st, A).bonus, 25);
+  assert.equal(row(st, B).bonus, 10000);
+  assert.deepEqual(st.topics.find((x) => x.id === t.id).results.map((r) => [r.name, r.votes, r.bonus, r.total, r.rank]), [['บีนับ', 0, 10000, 10000, 1], ['เอนับ', 0, 25, 25, 2]], 'manual points count toward the ranking');
+  // mixed with a type in one request
+  st = ok(await req('PUT', '/api/admin/bonus-types', { types: [{ name: 'ดอกไม้นับ', points: 3 }] }));
+  const flower = st.bonusTypes[0];
+  st = ok(await add(A.id, { items: [{ typeId: flower.id, qty: 2 }, { manual: 4, note: NOTE }] }));
+  assert.deepEqual(entries(st).slice(-2).map((e) => [e.typeId, e.total]), [[flower.id, 6], [null, 4]]);
+  assert.equal(row(st, A).bonus, 35);
+
+  // the intro (a draft topic) and hidden scores show nothing of it
+  ok(await req('PUT', '/api/admin/screen', { topicId: t.id, mode: 'intro', introIndex: 1 }));
+  await nothingLeaks('intro');
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  ok(await req('PUT', '/api/admin/screen', { mode: 'hidden' }));
+  await nothingLeaks('hidden mode');
+
+  // live: totals and the split, under the general label (never the admin's note); a type mixed in keeps it general
+  ok(await req('PUT', '/api/admin/screen', { mode: 'live' }));
+  let txt = await sc('/api/screen/state');
+  let s = JSON.parse(txt).screen;
+  assert.deepEqual(s.counts, { [A.id]: 35, [B.id]: 10000 });
+  assert.deepEqual(s.bonus, { [A.id]: 35, [B.id]: 10000 });
+  assert.equal(s.bonusLabel, 'คะแนนพิเศษ');
+  assert.ok(!txt.includes(NOTE) && !txt.includes('ใส่เอง'), 'live: the note stays admin-only');
+  // with only manual entries the label is still the general word
+  for (const e of entries(st).filter((x) => x.typeId)) ok(await req('DELETE', `/api/admin/topics/${t.id}/bonus/${e.id}`));
+  s = JSON.parse(await sc('/api/screen/state')).screen;
+  assert.equal(s.bonusLabel, 'คะแนนพิเศษ', 'manual only: general label');
+  assert.equal(s.counts[A.id], 29);
+
+  // CSV: special points and total columns include it
+  const csv = (await (await fetch(BASE + '/api/admin/results.csv', { headers: { cookie } })).text()).slice(1).split('\r\n');
+  assert.ok(csv.some((l) => l.includes('"ยอดนับมือ"') && l.includes('"เอนับ","0","29","29"')), 'CSV has manual points');
+  assert.ok(csv.some((l) => l.includes('"ยอดนับมือ"') && l.includes('"บีนับ","0","10000","10000"')), 'CSV has manual points (2)');
+
+  // reveal: the podium carries it like any special points
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'closed' }));
+  ok(await req('PUT', '/api/admin/screen', { mode: 'reveal' }));
+  ok(await req('PUT', '/api/admin/screen', { revealStep: 3 }));
+  txt = await sc('/api/screen/state');
+  s = JSON.parse(txt).screen;
+  assert.deepEqual(s.podium.find((p) => p.place === 1).winners.map((w) => [w.name, w.votes, w.bonus]), [['บีนับ', 0, 10000]]);
+  assert.equal(s.bonusLabel, 'คะแนนพิเศษ');
+  assert.ok(!txt.includes(NOTE), 'reveal: the note stays admin-only');
+
+  // deleting the row from the history takes the points away
+  st = ok(await req('DELETE', `/api/admin/topics/${t.id}/bonus/${e1.id}`));
+  assert.equal(row(st, A).bonus, 4, 'deleted manual row no longer counts');
+  assert.equal((await req('DELETE', `/api/admin/topics/${t.id}/bonus/${e1.id}`)).status, 404);
+
+  // the admin page has the part (read from the page code)
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  assert.match(js, /<legend>ใส่คะแนนเอง<\/legend>/, 'admin: the sheet has "ใส่คะแนนเอง"');
+  assert.match(js, /id="bd-manual"[^>]*inputmode="numeric"/, 'admin: number keyboard for typed points');
+  assert.match(js, /items\.push\(\{ manual: m\.pts, note:/, 'admin: the sheet sends manual items');
+
+  ok(await req('PUT', '/api/admin/screen', { topicId: before.screen.topicId, mode: before.screen.mode }));
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  ok(await req('PUT', '/api/admin/bonus-types', { types: [] }));
+}
+
+/* ================= "ให้แขกโหวต" off: a round decided by special points only (guests cannot vote) ================= */
+async function guestVotingChecks() {
+  const before = ok(await req('GET', '/api/admin/state'));
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code' }));
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'รอบพวงมาลัย', maxVotes: 1 }));
+  assert.equal(t.guestVoting, true, 'new topics let guests vote');
+  const A = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '1', name: 'เอพวง' }));
+  const B = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '2', name: 'บีพวง' }));
+  const topicOf = (st) => st.topics.find((x) => x.id === t.id);
+  // the switch: admin only, same-site only, a boolean
+  const set = (b, h) => req('PUT', `/api/admin/topics/${t.id}`, b, h);
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await set({ guestVoting: false })).status, 401, 'guestVoting: admin only');
+  cookie = adminCookie;
+  assert.equal((await set({ guestVoting: false }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'guestVoting: other sites refused');
+  for (const v of ['no', 0, null]) assert.equal((await set({ guestVoting: v })).status, 400, `guestVoting ${JSON.stringify(v)} refused`);
+  // a guest votes while it is on
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  ok(await req('POST', '/api/admin/codes', { count: 2 }));
+  const codes = ok(await req('GET', '/api/admin/codes')).codes.filter((c) => !c.used).map((c) => c.code).slice(0, 2);
+  const H = [];
+  for (const code of codes) H.push({ 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token });
+  ok(await req('POST', '/api/vote', { topicId: t.id, picks: [A.id] }, H[0]));
+  // off (the admin's private remark stays private; the note for guests shows only while voting is off)
+  const NOTE = 'ซื้อพวงมาลัยที่โต๊ะหน้าเวที\nพวงละ 20 บาท';
+  let tt = ok(await set({ guestVoting: false, guestNote: NOTE, remark: 'ลับเฉพาะแอดมิน' }));
+  assert.equal(tt.guestVoting, false);
+  assert.equal(tt.status, 'open', 'status stays as it is');
+  let pubT = ok(await req('GET', '/api/state')).topics.find((x) => x.id === t.id);
+  assert.equal(pubT.guestVoting, false, 'public state carries the flag');
+  assert.equal(pubT.guestNote, NOTE, 'guests see the note');
+  assert.equal(pubT.contestants.length, 2, 'contestants still listed');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('ลับเฉพาะแอดมิน'), 'remark stays admin-only');
+  // new votes, changes and withdrawals are refused; the vote already cast still counts
+  let r = await req('POST', '/api/vote', { topicId: t.id, picks: [B.id] }, H[1]);
+  assert.equal(r.status, 409, 'votes refused while guest voting is off');
+  assert.match(r.data.error || '', /คะแนนพิเศษ/);
+  assert.equal((await req('POST', '/api/vote', { topicId: t.id, picks: [] }, H[0])).status, 409, 'no withdrawal either');
+  ok(await req('POST', `/api/admin/topics/${t.id}/contestants/${B.id}/bonus`, { manual: 30 }));
+  let st = ok(await req('GET', '/api/admin/state'));
+  assert.deepEqual(topicOf(st).results.map((x) => [x.name, x.votes, x.bonus, x.total]), [['บีพวง', 0, 30, 30], ['เอพวง', 1, 0, 1]], 'votes kept, special points rank');
+  // hidden mode still leaks nothing; live mode works as usual
+  ok(await req('PUT', '/api/admin/screen', { topicId: t.id, mode: 'hidden' }));
+  for (const u of ['/api/screen/state', '/api/state']) {
+    const txt = await (await fetch(BASE + u)).text();
+    assert.ok(!/"(counts|bonus|bonusLabel|votes|total)"/.test(txt), `bonus-only hidden: ${u} has no scores`);
+  }
+  ok(await req('PUT', '/api/admin/screen', { mode: 'live' }));
+  const s = ok(await req('GET', '/api/screen/state'));
+  assert.deepEqual(s.screen.counts, { [A.id]: 1, [B.id]: 30 });
+  assert.equal(s.topics.find((x) => x.id === t.id).guestVoting, false, 'the screen knows it is a special-points round');
+  // back on: votes are taken again and the note is no longer public
+  ok(await set({ guestVoting: true }));
+  pubT = ok(await req('GET', '/api/state')).topics.find((x) => x.id === t.id);
+  assert.equal(pubT.guestVoting, true);
+  assert.equal(pubT.guestNote, undefined, 'note public only while voting is off');
+  ok(await req('POST', '/api/vote', { topicId: t.id, picks: [B.id] }, H[1]));
+  // it can be switched in any status (draft and closed too)
+  ok(await set({ status: 'closed' }));
+  assert.equal(ok(await set({ guestVoting: false })).guestVoting, false, 'switch works on a closed topic');
+  pubT = ok(await req('GET', '/api/state')).topics.find((x) => x.id === t.id);
+  assert.equal(pubT.guestVoting, false);
+  assert.equal(pubT.guestNote, undefined, 'a closed special-points round no longer shows the note (buying is over)');
+  ok(await set({ status: 'draft' }));
+  assert.equal(ok(await set({ guestVoting: true })).guestVoting, true, 'switch works on a draft');
+  // the pages know about it (read from the page code)
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  assert.match(read('js/vote.js'), /const votable = \(t\) => t\.status === 'open' && t\.guestVoting !== false;/, 'vote: a bonus-only round is not "to vote"');
+  assert.ok(read('js/vote.js').includes('รอบนี้แข่งด้วยคะแนนพิเศษ'), 'vote: bonus-only banner');
+  assert.match(read('js/screen.js'), /if \(bonusOnly\(topic\)\) return header\(/, 'screen: bonus-only live header');
+  assert.match(read('js/admin.js'), /data-act="gv"/, 'admin: the switch');
+  ok(await req('PUT', '/api/admin/screen', { topicId: before.screen.topicId, mode: before.screen.mode }));
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  ok(await req('PUT', '/api/admin/event', { accessMode: before.event.accessMode }));
+}
+/* admin "ดาวน์โหลดรูปบัตร (ZIP)": one PNG per printed card plus index.csv, made in the admin's browser. The ZIP
+   writer, numbering and CSV (public/js/cardzip.js) run here as they are; the pictures need a browser canvas, so the
+   page wiring and the card's wording are checked by reading the code, and the codes list by asking the server */
+async function cardZipChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const Z = require(path.join(__dirname, '..', 'public', 'js', 'cardzip.js'));
+  // CRC-32: the standard check value, and a plain bit-by-bit version on random data
+  assert.equal(Z.crc32(Buffer.from('123456789')), 0xCBF43926, 'crc32 check value');
+  const slowCrc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); } return ~c >>> 0; };
+  // round trip: parse the bytes back (end record → central directory → local headers) and compare everything
+  const files = [
+    { name: 'card-001.png', data: crypto.randomBytes(5000) },
+    { name: 'card-002.png', data: new Uint8Array(0) },
+    { name: 'บัตร-ไทย.png', data: crypto.randomBytes(70000) },
+    { name: 'index.csv', data: Buffer.from('a,b\r\n') },
+  ];
+  const zipBuf = Buffer.concat(Z.zip(files, new Date(2026, 11, 24, 19, 30, 10)));
+  const eo = zipBuf.length - 22;
+  assert.equal(zipBuf.readUInt32LE(eo), 0x06054B50, 'zip: end record at the end');
+  assert.equal(zipBuf.readUInt16LE(eo + 8), files.length); assert.equal(zipBuf.readUInt16LE(eo + 10), files.length);
+  const cdSize = zipBuf.readUInt32LE(eo + 12), cdOff = zipBuf.readUInt32LE(eo + 16);
+  assert.equal(cdOff + cdSize, eo, 'zip: central directory ends where the end record starts');
+  let p = cdOff;
+  for (const f of files) {
+    assert.equal(zipBuf.readUInt32LE(p), 0x02014B50, 'zip: central header');
+    assert.equal(zipBuf.readUInt16LE(p + 8) & 0x0800, 0x0800, 'zip: UTF-8 name flag');
+    assert.equal(zipBuf.readUInt16LE(p + 10), 0, 'zip: stored');
+    const crc = zipBuf.readUInt32LE(p + 16), size = zipBuf.readUInt32LE(p + 20), nl = zipBuf.readUInt16LE(p + 28), lo = zipBuf.readUInt32LE(p + 42);
+    assert.equal(zipBuf.toString('utf8', p + 46, p + 46 + nl), f.name, 'zip: central name');
+    assert.equal(crc, slowCrc(f.data), `zip: CRC of ${f.name}`);
+    assert.equal(size, f.data.length); assert.equal(zipBuf.readUInt32LE(p + 24), f.data.length);
+    assert.equal(zipBuf.readUInt32LE(lo), 0x04034B50, 'zip: local header where the directory says');
+    assert.equal(zipBuf.readUInt32LE(lo + 14), crc, 'zip: local CRC matches');
+    assert.equal(zipBuf.readUInt16LE(lo + 12), ((2026 - 1980) << 9) | (12 << 5) | 24, 'zip: DOS date');
+    const lnl = zipBuf.readUInt16LE(lo + 26), lx = zipBuf.readUInt16LE(lo + 28);
+    assert.equal(zipBuf.toString('utf8', lo + 30, lo + 30 + lnl), f.name, 'zip: local name');
+    assert.ok(Buffer.from(f.data).equals(zipBuf.subarray(lo + 30 + lnl + lx, lo + 30 + lnl + lx + size)), `zip: data of ${f.name}`);
+    p += 46 + nl;
+  }
+  // the system's unzip agrees, when there is one
+  const zf = path.join(DATA, 'cards-test.zip'); fs.writeFileSync(zf, zipBuf);
+  const uz = require('child_process').spawnSync('unzip', ['-t', zf], { encoding: 'utf8' });
+  if (!uz.error) assert.equal(uz.status, 0, 'unzip -t: ' + uz.stdout + uz.stderr);
+  fs.unlinkSync(zf);
+  // numbering: the place among all printed codes, kept whether or not used cards are included
+  const codes = Array.from({ length: 1200 }, (_, i) => ({ code: 'C' + String(i).padStart(7, '0'), used: i % 3 === 0 }));
+  const all = Z.plan(codes, { includeUsed: true }), fresh = Z.plan(codes);
+  assert.equal(all.length, 1200); assert.equal(fresh.length, 800, 'default: only cards not used yet');
+  assert.equal(all[0].file, 'card-0001.png', 'numbers padded to the count'); assert.equal(Z.plan(codes.slice(0, 5), { includeUsed: true })[0].file, 'card-001.png');
+  assert.equal(fresh[0].no, 2); assert.equal(fresh[0].file, 'card-0002.png', 'a card keeps its number');
+  assert.equal(new Set(all.map((c) => c.file)).size, 1200, 'file names are unique');
+  // index.csv: BOM, header, CRLF, neutralised cells
+  const csv = Z.indexCsv(Z.plan([{ code: 'ABCDEFGH', used: false }, { code: '=HYPERLINK("x")', used: true }, { code: '+1', used: false }, { code: '@a,b', used: false }], { includeUsed: true }));
+  assert.ok(csv.startsWith('\uFEFFเลขที่,รหัส,ไฟล์,ใช้แล้ว,ลิงก์\r\n'), 'csv: BOM and Thai header');
+  assert.ok(csv.includes('\r\n1,ABCD-EFGH,card-001.png,ยังไม่ใช้,\r\n'), 'csv: code shown as on the card');
+  const withLink = Z.indexCsv(Z.plan([{ code: 'ABCDEFGH', used: false, link: 'https://x.test/vote?c=ABCDEFGH&s=abc' }]));
+  assert.ok(withLink.includes(',ยังไม่ใช้,https://x.test/vote?c=ABCDEFGH&s=abc\r\n'), 'csv: the card link is the last column');
+  assert.ok(csv.includes(`"'=HYPERLINK(""x"")",card-002.png,ใช้แล้ว`), 'csv: formula neutralised and quoted');
+  assert.ok(csv.includes(`\r\n3,'+1,`) && csv.includes(`"'@a,b"`), 'csv: + and @ neutralised');
+  // the server: the list is printed cards only (never emailed or desk codes), admin only, with each card's QR
+  const n0 = ok(await req('GET', '/api/admin/codes')).codes.length;
+  ok(await req('POST', '/api/admin/codes', { count: 3 }));
+  const list = ok(await req('GET', '/api/admin/codes?qr=1'));
+  assert.equal(list.codes.length, n0 + 3);
+  const db = JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8'));
+  for (const c of list.codes) {
+    assert.match(c.qr, /^<svg/, 'each card has its QR');
+    assert.ok(c.link.includes(`?c=${c.code}&s=`), 'each card has its signed link for index.csv');
+    assert.ok(!db.codes[c.code] || (!db.codes[c.code].mail && !db.codes[c.code].desk), 'no emailed or desk codes in the card pictures');
+  }
+  const deskOrMail = Object.keys(db.codes).filter((k) => db.codes[k].mail || db.codes[k].desk);
+  assert.ok(!list.codes.some((c) => deskOrMail.includes(c.code)), 'emailed and desk codes are left out');
+  assert.equal((await fetch(BASE + '/api/admin/codes?qr=1')).status, 401, 'card list needs the admin session');
+  // the pages: admin loads the drawer and the ZIP code before admin.js; the claim page shares the same drawer
+  const adminHtml = read('admin.html'), claimHtml = read('claim.html'), adminJs = read('js/admin.js'), claim = read('js/claim.js'), img = read('js/cardimage.js'), zjs = read('js/cardzip.js');
+  assert.ok(/cardimage\.js[\s\S]*cardzip\.js[\s\S]*admin\.js/.test(adminHtml), 'admin.html: cardimage.js, cardzip.js, then admin.js');
+  assert.ok(/cardimage\.js[\s\S]*claim\.js/.test(claimHtml), 'claim.html: cardimage.js before claim.js');
+  assert.match(adminJs, /\$\{CardZip\.html\(st\)\}/, 'admin: the ZIP button sits with the printed-codes controls');
+  assert.match(claim, /CardImage\.toPng\(await CardImage\.draw\(card\)\)/, 'claim: saves the shared card picture');
+  assert.ok(!/fillText|getContext/.test(claim), 'claim: no second copy of the drawing');
+  assert.ok(zjs.includes('ดาวน์โหลดรูปบัตร (ZIP)') && zjs.includes('กำลังสร้างรูป ${i + 1}/${list.length}'), 'admin: button and progress text');
+  assert.match(zjs, /await tick\(\);/, 'admin: the page gets a turn between pictures');
+  // the steps on the card name buttons that exist
+  assert.ok(read('index.html').includes('<span>ลงชื่อโหวต</span>') && img.includes('“ลงชื่อโหวต”'), 'card: names the landing page button');
+  assert.ok(read('js/vote.js').includes('<span>ใช้รูปบัตรที่บันทึกไว้</span>') && img.includes('“ใช้รูปบัตรที่บันทึกไว้”'), 'card: names the voting page button');
+  assert.ok(img.includes('คนละ 1 ใบ · อย่าโพสต์หรือส่งต่อ'), 'card: one per person, do not post');
+  assert.ok(!/drive/i.test(img + zjs), 'card pictures never mention Drive');
+  console.log('card ZIP: store-only zip, numbering, index.csv, printed codes only');
+}
+
+/* tools/slack-cards/send-cards.js against a stand-in Slack Web API on this machine (no real Slack): dry run sends
+   nothing, each person gets the right picture in their own DM, re-runs skip people already sent and keep a failed
+   person's card, duplicate emails and too few cards stop before sending, 429 is retried, and the token never shows */
+async function slackCardsChecks() {
+  const http = require('http');
+  const TOKEN = 'xoxb-test-' + crypto.randomBytes(12).toString('hex');
+  const S = { calls: [], users: {}, uploads: {}, posts: [], fail429: 0, failComplete: 0, missingScope: false, port: 0 };
+  const slackSrv = http.createServer((rq, rs) => {
+    const chunks = []; rq.on('data', (d) => chunks.push(d)); rq.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const json = (status, obj, headers = {}) => { rs.writeHead(status, { 'content-type': 'application/json', ...headers }); rs.end(JSON.stringify(obj)); };
+      if (rq.url.startsWith('/upload/')) {
+        assert.ok(!rq.headers.authorization, 'slack: the token is never sent to the upload address');
+        S.uploads[rq.url.slice(8)].bytes = body; rs.writeHead(200); return rs.end('OK - ' + body.length);
+      }
+      const method = rq.url.replace(/^\/api\//, '');
+      S.calls.push(method);
+      if (rq.headers.authorization !== `Bearer ${TOKEN}`) return json(200, { ok: false, error: 'invalid_auth' });
+      const f = Object.fromEntries(new URLSearchParams(body.toString()));
+      if (method === 'auth.test') return json(200, { ok: true, team: 'ทีมทดสอบ', user: 'cardbot' });
+      if (method === 'users.lookupByEmail') return S.users[f.email] ? json(200, { ok: true, user: { id: S.users[f.email] } }) : json(200, { ok: false, error: 'users_not_found' });
+      if (method === 'conversations.open') {
+        if (S.fail429 > 0) { S.fail429--; return json(429, { ok: false, error: 'ratelimited' }, { 'retry-after': '1' }); }
+        return json(200, { ok: true, channel: { id: 'D' + f.users } });
+      }
+      if (method === 'files.getUploadURLExternal') {
+        const id = 'F' + crypto.randomBytes(4).toString('hex');
+        S.uploads[id] = { filename: f.filename, length: Number(f.length) };
+        return json(200, { ok: true, file_id: id, upload_url: `http://127.0.0.1:${S.port}/upload/${id}` });
+      }
+      if (method === 'files.completeUploadExternal') {
+        if (S.missingScope) return json(200, { ok: false, error: 'missing_scope', needed: 'files:write', provided: 'chat:write' });
+        if (S.failComplete > 0) { S.failComplete--; return json(200, { ok: false, error: 'internal_error' }); }
+        const [file] = JSON.parse(f.files), up = S.uploads[file.id];
+        S.posts.push({ channel: f.channel_id, filename: up.filename, bytes: up.bytes, length: up.length, comment: f.initial_comment });
+        return json(200, { ok: true });
+      }
+      json(200, { ok: false, error: 'unknown_method' });
+    });
+  });
+  await new Promise((r) => slackSrv.listen(0, '127.0.0.1', r));
+  S.port = slackSrv.address().port;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cv-slack-'));
+  const cards = path.join(dir, 'cards'); fs.mkdirSync(cards);
+  const pngs = {};
+  const lines = ['เลขที่,รหัส,ไฟล์,ใช้แล้ว,ลิงก์'];
+  for (let i = 1; i <= 5; i++) {
+    const file = `card-00${i}.png`;
+    pngs[file] = Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), crypto.randomBytes(64)]);
+    fs.writeFileSync(path.join(cards, file), pngs[file]);
+    lines.push(`${i},CARD-000${i},${file},${i === 1 ? 'ใช้แล้ว' : 'ยังไม่ใช้'},https://party.test/vote?c=CARD000${i}&s=sig${i}`);
+  }
+  fs.writeFileSync(path.join(cards, 'index.csv'), '\uFEFF' + lines.join('\r\n') + '\r\n');
+  const people = (rows) => { const f = path.join(dir, `people-${crypto.randomBytes(3).toString('hex')}.csv`); fs.writeFileSync(f, '\uFEFFemail,name\r\n' + rows.map((r) => r.join(',')).join('\r\n') + '\r\n'); return f; };
+  const allOut = [];
+  const run = (args, { input, token = TOKEN } = {}) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [path.join(__dirname, '..', 'tools', 'slack-cards', 'send-cards.js'), ...args], {
+      env: { ...process.env, SLACK_BOT_TOKEN: token, SLACK_API_BASE: `http://127.0.0.1:${S.port}/api`, SLACK_PACE_MS: '0' },
+    });
+    let o = '', e = '';
+    p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { e += d; });
+    if (input !== undefined) p.stdin.end(input); else p.stdin.end();
+    p.on('close', (code) => { allOut.push(o, e); resolve({ code, out: o, err: e }); });
+  });
+  const sendsSoFar = () => S.calls.filter((m) => m !== 'auth.test' && m !== 'users.lookupByEmail').length;
+  const log = path.join(cards, 'sent-log.csv');
+  const readLog = () => fs.readFileSync(log, 'utf8').replace(/^\uFEFF/, '').trim().split('\r\n').slice(1).map((l) => l.split(','));
+  S.users = { 'a@corp.test': 'UA', 'b@corp.test': 'UB', 'tester@corp.test': 'UT', 'p1@corp.test': 'U1', 'p2@corp.test': 'U2', 'p3@corp.test': 'U3', 'p4@corp.test': 'U4', 'p5@corp.test': 'U5' };
+  const main3 = people([['A@corp.test', 'คุณเอ'], ['b@corp.test', 'บี'], ['c@corp.test', 'ซี']]);
+
+  // duplicate emails (any case) stop before Slack is asked anything
+  let r = await run(['--cards', cards, '--people', people([['a@corp.test', 'x'], ['A@Corp.test', 'y']]), '--send', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /อีเมลซ้ำ/); assert.equal(S.calls.length, 0, 'slack: duplicates refused before any call');
+  // too few unused cards (4 free: card 1 is used): stop before sending, saying how many are missing
+  r = await run(['--cards', cards, '--people', people([1, 2, 3, 4, 5].map((i) => [`p${i}@corp.test`, `P${i}`])), '--send', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /บัตรไม่พอ.*ขาด 1 ใบ/); assert.equal(sendsSoFar(), 0, 'slack: too few cards, nothing sent');
+  // the token is only taken from the environment
+  r = await run(['--cards', cards, '--people', main3, '--token', 'x']);
+  assert.equal(r.code, 1); assert.match(r.err, /SLACK_BOT_TOKEN/);
+  r = await run(['--cards', cards, '--people', main3], { token: 'xoxb-wrong' });
+  assert.equal(r.code, 1); assert.match(r.err, /invalid_auth/);
+  // dry run: looks everyone up, writes the plan, sends nothing, writes no log
+  r = await run(['--cards', cards, '--people', main3]);
+  assert.equal(r.code, 0, r.err); assert.equal(sendsSoFar(), 0, 'slack: dry run sends nothing');
+  assert.ok(!fs.existsSync(log), 'slack: dry run writes no log');
+  assert.match(r.out, /c@corp\.test: ไม่พบอีเมลนี้ใน Slack/); assert.match(r.out, /card-002\.png → คุณเอ <a@corp\.test>/);
+  const plan = fs.readFileSync(log + '.plan.csv', 'utf8');
+  assert.ok(plan.startsWith('\uFEFFemail,name,action') && plan.includes('a@corp.test,คุณเอ,send,2,CARD-0002,card-002.png'), 'slack: plan file');
+  // typed confirmation: a wrong number cancels
+  r = await run(['--cards', cards, '--people', main3, '--send'], { input: '3\n' });
+  assert.equal(r.code, 2); assert.match(r.out, /พิมพ์ 2 แล้วกด Enter/); assert.equal(sendsSoFar(), 0, 'slack: wrong confirmation sends nothing');
+  // --test-to someone not on the list: the LAST free card, reserved to them in the log
+  r = await run(['--cards', cards, '--people', main3, '--test-to', 'tester@corp.test']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(S.posts.length, 1); assert.equal(S.posts[0].channel, 'DUT'); assert.equal(S.posts[0].filename, 'card-005.png');
+  assert.ok(S.posts[0].bytes.equals(pngs['card-005.png']), 'slack: test card bytes'); assert.match(S.posts[0].comment, /^\[ทดสอบ\]/);
+  assert.deepEqual(readLog().map((l) => [l[0], l[2], l[5]]), [['tester@corp.test', '5', 'pending'], ['tester@corp.test', '5', 'test']]);
+  // --send (one 429 on the way): a and b get cards 2 and 3 in their own DMs; c is not in Slack, reported, exit 1
+  S.fail429 = 1;
+  r = await run(['--cards', cards, '--people', main3, '--send'], { input: '2\n' });
+  assert.equal(r.code, 1, 'slack: someone not found means exit 1'); assert.match(r.err, /Slack ให้รอ 1 วินาที/);
+  assert.equal(S.fail429, 0, 'slack: 429 was retried');
+  const [pa, pb] = S.posts.slice(1);
+  assert.equal(S.posts.length, 3);
+  assert.deepEqual([pa.channel, pa.filename, pb.channel, pb.filename], ['DUA', 'card-002.png', 'DUB', 'card-003.png']);
+  assert.ok(pa.bytes.equals(pngs['card-002.png']) && pb.bytes.equals(pngs['card-003.png']) && pa.length === pa.bytes.length, 'slack: the right PNG bytes');
+  assert.ok(pa.comment.startsWith('สวัสดีคุณคุณเอ') && pa.comment.includes('ใช้รูปบัตรที่บันทึกไว้'), 'slack: Thai message with the name');
+  assert.ok(pa.comment.includes('https://party.test/vote?c=CARD0002&amp;s=sig2'), 'slack: the card link, escaped for Slack');
+  assert.match(r.out, /ส่งสำเร็จ 2 · ไม่สำเร็จ 0 · ยังไม่ได้ส่ง 0 · ไม่พบใน Slack 1/);
+  let rows = readLog();
+  assert.ok(rows.some((l) => l[0] === 'c@corp.test' && l[5] === 'not_found' && l[2] === ''), 'slack: not found logged without a card');
+  assert.ok(rows.every((l) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(l[6])), 'slack: log time');
+  // re-run: a and b are skipped, nothing new sent
+  r = await run(['--cards', cards, '--people', main3, '--send', '--yes']);
+  assert.equal(S.posts.length, 3, 'slack: re-run skips people already sent'); assert.match(r.out, /ส่งไว้ก่อนแล้ว 2/);
+  // c joins Slack; the first try fails: c keeps card 4, and the retry sends that same card
+  S.users['c@corp.test'] = 'UC'; S.failComplete = 1;
+  r = await run(['--cards', cards, '--people', main3, '--send', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /internal_error/);
+  rows = readLog(); assert.deepEqual(rows[rows.length - 1].slice(0, 6), ['c@corp.test', 'ซี', '4', 'CARD-0004', 'card-004.png', 'failed']);
+  r = await run(['--cards', cards, '--people', main3, '--send', '--yes']);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /card-004\.png → ซี <c@corp\.test> \(ใบเดิม\)/);
+  assert.equal(S.posts.length, 4); assert.equal(S.posts[3].channel, 'DUC'); assert.ok(S.posts[3].bytes.equals(pngs['card-004.png']));
+  // every card went to one person only; the tester's card was never given again
+  assert.equal(new Set(S.posts.map((p) => p.filename)).size, 4, 'slack: no card given twice');
+  // missing scope: says which scope, stops; --no-link leaves the link out
+  const log2 = path.join(dir, 'log2.csv');
+  S.missingScope = true;
+  r = await run(['--cards', cards, '--people', people([['p1@corp.test', 'P1'], ['p2@corp.test', 'P2']]), '--log', log2, '--send', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /files:write/); assert.match(r.err, /หยุดส่ง/);
+  assert.equal(fs.readFileSync(log2, 'utf8').split('\r\n').filter((l) => l.includes('p2@corp.test')).length, 0, 'slack: stops after a missing scope');
+  S.missingScope = false;
+  r = await run(['--cards', cards, '--people', people([['p1@corp.test', '']]), '--log', log2, '--send', '--yes', '--no-link']);
+  assert.equal(r.code, 0, r.err);
+  const last = S.posts[S.posts.length - 1].comment;
+  assert.ok(!last.includes('http') && !last.includes('{') && last.startsWith('นี่คือบัตรโหวต'), 'slack: no link, no empty name line');
+  assert.ok(S.posts.every((p) => p.channel.startsWith('D')), 'slack: only ever sent to DMs');
+  // the token never appears in anything the tool printed or wrote
+  const written = fs.readdirSync(dir, { recursive: false }).concat(fs.readdirSync(cards).map((f) => path.join('cards', f)))
+    .filter((f) => f.endsWith('.csv')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
+  assert.ok(![...allOut, ...written].some((t) => t.includes(TOKEN)), 'slack: the token never shows');
+  slackSrv.close();
+  console.log('slack cards: dry run, test card, DMs with the right picture, resume, retries, refusals, no token leak');
+}
+/* big screen QA round 3 (read from the page code): with reduced motion a cheer fades in place for seconds instead
+   of being removed at once (base.css cuts animations to .01ms); a single winner's picture gives way so a long name
+   never runs into the points; a name cut with "…" puts its number chip first; a wide tie prefers columns of about
+   8 em; no-photo intro emoji keep clear of the name; phones held sideways keep text at 12 px or more and the intro a
+   real height; phones held upright size text in rem (never under .875rem) and play no shuffle music; chips on the
+   projector stay 12 px or more; up to 5 people in live stand as cards; the desk's staff bar never covers the QR on
+   short screens */
+function screenQa3Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/screen.js'), css = read('css/screen.css'), desk = read('css/checkin.css');
+  const reduce = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css)[1];
+  assert.match(reduce, /body\.stage \.ch-e \{ animation: ch-fade [\d.]+s linear forwards !important;/, 'screen.css: reduced motion keeps emoji cheers');
+  assert.match(reduce, /body\.stage \.ch-t \{[^}]*animation: ch-fade 6s linear forwards !important;/, 'screen.css: reduced motion keeps text cheers 6 s');
+  assert.match(js, /if \(reducedMotion\(\)\) \{ laneFreeAt\[lane\] = now \+ 6000; continue; \}/, 'screen: reduced-motion text cheers hold their lane 6 s');
+  assert.match(js, /function fitText[^}]*fitOne\(el\);\s*fitSingles\(\);/, 'screen: single winners are sized after the names are fitted');
+  assert.match(css, /\.ppl \{[^}]*flex-shrink: 0;/, 'screen.css: the people row is never squeezed into the points');
+  assert.match(css, /\.p1 \.pd-pic \{ width: min\(13vw, 28vh, var\(--fitw, 100vw\)\)/, 'screen.css: first place picture gives way to its name');
+  assert.match(js, /if \(chipFirst\(el, true\)\) \{ lines\+\+; if \(fits\(floor\)\) return; \}\s*el\.classList\.add\('clamp'\); el\.style\.setProperty\('--lines', lines\);/, 'screen: a cut name shows its chip first');
+  assert.match(js, /const roomy = cellW >= f \* 8 && picW >= px\(6\);/, 'screen: tie cells of about 8 em are preferred');
+  assert.match(js, /\.i-info'\);[\s\S]{0,400}textR/, 'screen: no-photo intro emoji are placed from the text, not over it');
+  assert.match(js, /hype\(s\.mode === 'hidden' && !!topic && topic\.status === 'open' && !phoneMq\.matches && !shortMq\.matches\);/, 'screen: no shuffle music on guest phones');
+  assert.match(css, /\.chip \{[^}]*font-size: max\(\.7em, 12px, 1\.4vh\);/, 'screen.css: chips at least 12 px on the projector');
+  const short = css.slice(css.indexOf('@media (max-height: 500px)'));
+  assert.match(short, /body\.stage \.intro \{ height: max\(84vh, 280px\); \}/, 'screen.css: the intro has a real height on short screens');
+  assert.match(short, /body\.stage \.t-name[^{]*\{ font-size: \.875rem; \}/, 'screen.css: short screens keep names readable');
+  const phone = css.slice(css.indexOf('@media (orientation: portrait) and (max-width: 820px)'), css.indexOf('@media (max-height: 500px)'));
+  assert.ok(!/clamp\(\d+px/.test(phone), 'screen.css: phone sizes follow the text size (rem)');
+  for (const m of phone.matchAll(/clamp\(([\d.]+)rem/g)) assert.ok(Number(m[1]) >= 0.875, `screen.css: phone text ${m[1]}rem is under .875rem`);
+  assert.match(js, /const TOP_ONLY = 5;/, 'screen: up to 5 people in live stand as cards');
+  assert.match(css, /\.c-grid \{[^}]*padding: min\(1\.4vw, 2\.4vh\); margin: calc\(-1 \* min\(1\.4vw, 2\.4vh\)\);/, 'screen.css: the clash room stays inside the frame padding');
+  const deskShort = desk.slice(desk.lastIndexOf('@media (max-height: 500px)'));
+  assert.match(deskShort, /\.d-staff \{ position: static; \}/, 'checkin.css: the staff bar does not cover the QR on short screens');
+  assert.match(desk, /@media \(max-width: 700px\) \{\s*\.d-staff \{ flex-wrap: nowrap;/, 'checkin.css: the staff bar stays one row on phones');
+}
+/* landing page QA round 4: a special-points-only topic (guestVoting false) does not look like a vote on the landing
+   page. The public list of topics taking photos carries the flag as a plain boolean (nothing else new), and the page
+   counts only votable topics in the hero, gives Live Score the gold when only special-points rounds are open, and
+   words the entry cards and notes without "โหวต" for such a topic */
+async function landingBonusChecks() {
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'รอบพวงมาลัยหน้าแรก', maxVotes: 1 }));
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { entries: { open: true, mode: 'auto' }, guestVoting: false, remark: 'ลับหน้าแรก' }));
+  const pubOf = async () => ok(await req('GET', '/api/state')).entries.topics.find((x) => x.id === t.id);
+  let e = await pubOf();
+  assert.deepEqual(Object.keys(e).sort(), ['auto', 'guestVoting', 'id', 'live', 'title'], 'entry topics: only the known public fields');
+  assert.equal(e.guestVoting, false, 'entry topics: a special-points round is marked');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes('ลับหน้าแรก'), 'entry topics: the remark stays private');
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { guestVoting: true }));
+  e = await pubOf();
+  assert.strictEqual(e.guestVoting, true, 'entry topics: a votable topic says so');
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { entries: { open: false, mode: 'auto' } }));
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'party.css'), 'utf8');
+  assert.match(js, /const votable = topics\.filter\(\(t\) => t\.status === 'open' && t\.guestVoting !== false\);/, 'party: the hero counts only votable topics');
+  assert.match(js, /'รอบนี้แข่งด้วยคะแนนพิเศษ'/, 'party: the hero names a special-points round');
+  assert.match(js, /\$\('\.bh-actions'\)\.classList\.toggle\('bonus-round', bonusRound\);/, 'party: Live Score leads in a special-points round');
+  assert.match(css, /\.bh-actions\.bonus-round \.bh-chip\.live:not\(\[aria-disabled="true"\]\)\{background:var\(--hi\)/, 'party.css: gold Live Score in a special-points round');
+  assert.match(js, /\['live', 'ขึ้น Live Score แล้ว', 'รอบนี้ตัดสินด้วยคะแนนพิเศษ ขอให้โชคดี 🍀'\]/, 'party: entry card of a special-points round');
+  assert.match(js, /t\?\.guestVoting === false\s*\? \(!t\.auto \? 'รูปจะรอแอดมินตรวจก่อนขึ้น Live Score' : t\.live \? 'รูปขึ้น Live Score ทันที'/, 'party: notes without "หน้าโหวต" for a special-points round');
+  console.log('landing: special-points rounds are not shown as voting');
+}
+
+/* QA round 4, voting page: a special-points round stays one even when closed (never "you did not vote"); a vote cast
+   before guest voting was switched off is still returned to its phone, which shows it read-only; on desktop the
+   picked chips get their own line in the 560px bar */
+async function voteQa4Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const before = ok(await req('GET', '/api/admin/state')).event.accessMode;
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code' }));
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'รอบเก็บโหวตเดิม', maxVotes: 1 }));
+  const A = ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '7', name: 'เจ็ดเดิม' }));
+  ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '8', name: 'แปดเดิม' }));
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  const code = ok(await req('GET', '/api/admin/codes')).codes.filter((c) => !c.used).map((c) => c.code)[0];
+  const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code })).token };
+  ok(await req('POST', '/api/vote', { topicId: t.id, picks: [A.id] }, H));
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { guestVoting: false }));
+  assert.deepEqual(ok(await req('GET', '/api/me', undefined, H)).picks[t.id], [A.id], 'voting off: the phone still gets its vote');
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'closed' }));
+  const pubT = ok(await req('GET', '/api/state')).topics.find((x) => x.id === t.id);
+  assert.equal(pubT.status, 'closed');
+  assert.equal(pubT.guestVoting, false, 'a closed special-points round still says so');
+  assert.deepEqual(ok(await req('GET', '/api/me', undefined, H)).picks[t.id], [A.id], 'closed: the phone still gets its vote');
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  ok(await req('PUT', '/api/admin/event', { accessMode: before }));
+
+  const vote = read('js/vote.js'), css = read('css/vote.css');
+  assert.match(vote, /const bonusRound = \(t\) => t\.guestVoting === false;/, 'vote: a special-points round, open or closed');
+  assert.match(vote, /const bonus = topics\.filter\(\(t\) => bonusRound\(t\) && t\.status === 'open'\);/, 'vote: closed special-points rounds list under closed');
+  assert.ok(vote.includes("'ปิดแล้ว · ไม่มีการโหวต'") && vote.includes('ปิดแล้ว · รอประกาศผลบนจอใหญ่'), 'vote: closed special-points wording');
+  assert.match(vote, /const keptVoteText = \(picks\) => `คุณโหวตไว้: หมายเลข \$\{numsText\(picks\)\} · ยังนับอยู่`;/, 'vote: the earlier vote is shown');
+  const bonusView = vote.slice(vote.indexOf('function renderBonusRound'), vote.indexOf('const refocus'));
+  assert.ok(bonusView.includes('keptVoteText(kept)') && !/addEventListener\('click', \(\) => sendVote|id="save"|id="change"/.test(bonusView), 'vote: shown read-only');
+  const desk = /@media \(min-width: 800px\) and \(min-height: 501px\) \{([^]*?)\n\}/.exec(css)[1];
+  assert.match(desk, /\.bar-picks \{ flex-wrap: wrap; \}/, 'vote.css: desktop bar wraps');
+  assert.match(desk, /\.bar-picks \.pickchips \{ order: 2; flex: 1 1 100%;/, 'vote.css: desktop chips get a full line');
+}
+
+/* QA round 4 (admin): typed special points are not cut short, errors in the open sheet show in it (401 signs out),
+   focus survives switches and dialogs, the typed count is what is sent, a special-points-only round says so,
+   clearing guest photos waits for intake to close, and the card ZIP controls are easy to hit and explained */
+function adminQa4Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/admin.js'), css = read('css/admin.css'), zjs = read('js/cardzip.js');
+  // M1: no maxlength on the typed points; the check names the limit instead
+  // wide layout: a topic opened from lower down the list is brought into view; a pressed step stays readable on hover
+  assert.ok(/WIDE\.matches && topicOpen\(id\)[\s\S]{0,200}scrollIntoView/.test(js), 'admin wide: the opened topic is scrolled into view');
+  assert.ok(/\.mstep\[aria-pressed="true"\]:hover:not\(:disabled\)/.test(css), 'admin: the pressed screen step keeps its colours under the mouse');
+  // QA5: Enter twice on "เปิดอันดับ…" must go forward, not back to "เริ่มลุ้นใหม่" (step 0): focus follows data-keep
+  assert.ok(/data-keep="ic-next" data-act="step"/.test(js) && /data-keep="ic-next" data-act="intro"/.test(js)
+    && /getAttribute\('data-keep'\)/.test(js), 'admin: focus stays on the intro/reveal "next" button after each step');
+  assert.ok(!/class="btn ic-prev"[^>]*data-keep/.test(js), 'admin: "เริ่มลุ้นใหม่" never takes the kept focus');
+  const manualInput = /<input id="bd-manual"[^>]*>/.exec(js)[0];
+  assert.ok(!/maxlength/.test(manualInput), 'bonus sheet: typed points have no maxlength that cuts "1,500" to "1,50"');
+  const vm = require('vm');
+  const readManual = vm.runInNewContext(`const BONUS_MANUAL_MAX = 9999; (${/function readManual\(root\) \{[\s\S]*?\n\}/.exec(js)[0]})`);
+  const typed = (v) => readManual({ querySelector: () => ({ value: v }) });
+  assert.deepEqual(typed('1,500'), { pts: 1500, bad: false }, 'typed "1,500" is 1500');
+  assert.deepEqual(typed('๑๒'), { pts: 12, bad: false }, 'Thai digits are read');
+  assert.equal(typed('10000').bad, true, '10000 is over the limit and said so, not cut to 1000');
+  // M2: errors while the sheet is open show in it; a lost sign-in closes it and asks to sign in again
+  assert.match(js, /function dlgFail\(dlg, er[^)]*\) \{\s*if \(er && er\.status === 401\) \{ dlg\.close\(\); renderLogin\(/, 'dialogs: 401 signs out');
+  assert.match(js, /role="alert"/, 'dialogs: errors are alerts');
+  assert.match(js, /<div class="dlg-ok" role="status"><\/div>/, 'dialogs: a live region for what just happened, there from the start');
+  assert.match(js, /catch \(er\) \{ b\.disabled = false; dlgFail\(dlg, er, 'ลบไม่สำเร็จ', msgAt\); \}/, 'bonus sheet: a failed delete is said in the sheet');
+  assert.ok(!/toast\('ลบรายการแล้ว'\)|toast\(er\.message \|\| 'ลบไม่สำเร็จ'\)/.test(js), 'bonus sheet: no toast hidden under the sheet');
+  assert.match(js, /catch \(er\) \{ dlgFail\(dlg, er\); \}/, 'formDialog: save errors go through dlgFail');
+  // L1: a switch's flipping data-to is not part of the focus key; data-mode is
+  assert.match(js, /const flips = el\.getAttribute\('role'\) === 'switch';\s*const keys = \['data-act', 'data-id', 'data-cid', \.\.\.\(flips \? \[\] : \['data-to'\]\), 'data-mode', 'data-dir'/, 'focus: switches and mode buttons keep focus after a save');
+  // L2: dialogs give focus back to the (re-rendered) control that opened them; a deleted history row's neighbour
+  assert.match(js, /const main = \$\('#main'\), back = main && focusKey\(main\);/, 'formDialog: remembers the opener');
+  assert.match(js, /if \(back && \(!ae \|\| ae === document\.body \|\| !ae\.isConnected\)\) \$\('#main'\)\?\.querySelector\(back\)\?\.focus/, 'formDialog: focus goes back after close');
+  assert.match(js, /\(left\[Math\.min\(at, left\.length - 1\)\] \|\| dlg\.querySelector\('\[data-cancel\]'\)\)\.focus\(\)/, 'bonus sheet: focus stays in the history after a delete');
+  // L3: the count sent is the clamped one the total shows
+  assert.match(js, /qty: clamp\(i\.value\) \}\)\)/, 'bonus sheet: Enter sends the clamped count');
+  // L4 + vote QA L2: a special-points-only round says so; switching off says the votes already cast still count
+  assert.match(js, /const gvOff = t\.guestVoting === false;/, 'results: special-points-only round');
+  assert.match(js, /<p class="turnout to-gv"><span class="badge badge-bonus">/, 'results: badge on a special-points-only round, in place of the turnout');
+  assert.match(js, /โหวตที่แขกส่งไว้แล้ว \$\{nf\(t\.voters\)\} ใบยังนับรวม/, 'guest voting off: votes already cast still count');
+  assert.match(js, /แข่งด้วยคะแนนพิเศษอย่างเดียวแล้ว · แขกกดโหวตไม่ได้\$\{kept\}/, 'guest voting off: the toast says the votes still count');
+  // L5: clearing guest photos is disabled while a topic takes photos, and names them
+  assert.match(js, /data-act="entries-clear" \$\{intake\.length \? 'disabled aria-describedby="dz-entries-why"' : ''\}/, 'danger zone: clear waits for intake to close');
+  assert.match(js, /ยังรับรูปอยู่ใน \$\{intakeNames\(intake\)\}/, 'danger zone: names the topics still taking photos');
+  // L6: ZIP controls
+  assert.match(zjs, /'สร้างรหัสก่อน จึงพิมพ์บัตรหรือดาวน์โหลดรูปบัตรได้'/, 'card ZIP: one hint for both disabled buttons');
+  assert.match(js, /<button class="btn" disabled aria-describedby="card-zip-hint">/, 'print cards: the disabled button points to the hint');
+  assert.match(zjs, /\$\{secs \? ` \(\$\{secs/, 'card ZIP: no "(0 วินาที)"');
+  assert.match(zjs, /<p class="small muted cz-status" id="card-zip-status" role="status"/, 'card ZIP: progress on its own line');
+  assert.match(css, /\.card-zip \.cz-used \{[^}]*min-height: 44px;/, 'card ZIP: the tick is a 44 px target');
+  console.log('admin QA4: typed points, sheet errors, focus, clamped counts, special-points rounds, photo clear, card ZIP');
+}
+
+/* QA round 4 (big screen): projector labels never under 12 px (1024 × 768 included); a cut name's chip stands on its
+   own line (inline it pushed the name into a mid-word break), except in a projector row; special-points-only rounds
+   speak of the round, not of voting; the bonus-only legend; a one-page list fills its panel; name tags keep their
+   floor on short screens; vote addresses wrap only at "/", ":" or "."; the desk timer stays on the first screen with
+   bigger text */
+function screenQa4Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/screen.js'), css = read('css/screen.css'), desk = read('css/checkin.css');
+  const main = css.slice(0, css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  for (const sel of ['.pill', '.legend', '.qr-panel .url', '.split', '.t1 .split', '.r-bar .split', '.pg-h span', '.pg-f .hint', '.mq span',
+    '.lv-qr span', '.psplit', '.pvotes', '.tie', '.i-prog']) {
+    const rule = new RegExp('\\n' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}').exec(main);
+    assert.ok(rule, `screen.css: ${sel} rule`);
+    const fs1 = /font-size: ([^;]+);/.exec(rule[1]);
+    assert.ok(fs1 && (/^max\(12px, /.test(fs1[1]) || !/vw|vh/.test(fs1[1])), `screen.css: ${sel} has a 12 px floor (${fs1 && fs1[1]})`);
+  }
+  assert.ok(!/\.r-bar \.split \{[^}]*nowrap/.test(main), 'screen.css: the row split wraps instead of being cut');
+  assert.match(css, /\.chip\.lead \{ display: table;/, 'screen.css: a leading chip has its own line');
+  assert.match(css, /\.rows:not\(\.all\) \.r-nm \.chip\.lead \{ display: inline-block;/, 'screen.css: projector rows keep the chip inline');
+  assert.match(js, /return on && getComputedStyle\(c\)\.display !== 'inline-block';/, 'screen: chipFirst says when the chip took a line');
+  for (const w of ['ปิดรอบใน', 'ปิดรอบแล้ว', 'ยังไม่เปิดรอบ', 'ผลกำลังจะประกาศ…']) assert.ok(js.includes(w), `screen: bonus-only wording "${w}"`);
+  assert.match(js, /lg\.hidden = !\(liveHasBonus && liveList\.some\(\(c\) => c\.n > c\.b\)\);/, 'screen: bonus-only legend when votes and special points share bars');
+  assert.match(js, /setProperty\('--rows', pages > 1 \? PAGE_ROWS : Math\.max\(rest\.length, 4\)\)/, 'screen: a one-page list fills its panel');
+  const short = css.slice(css.indexOf('@media (max-height: 500px)'));
+  assert.match(short, /body\.stage \.c-grid\.tags \.c-txt \{ font-size: max\(var\(--tag-f, 2\.2vh\), \.875rem\); \}/, 'screen.css: short screens keep tag names at .875rem');
+  assert.match(js, /const least = phoneMq\.matches \|\| \(shortMq\.matches && el\.closest\('\.c-grid\.tags'\)\)/, 'screen: tag names keep .875rem on short screens');
+  assert.strictEqual(js.split('esc(shortUrl(').length, 2, 'screen: every shown address goes through urlHtml');
+  // urlHtml escapes first, then adds break points only after "/" or ":" and before "."
+  const urlHtml = new Function('esc', 'shortUrl', 'return ' + /const urlHtml = (\(u\) => [^\n]+);/.exec(js)[1])(
+    (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    (u) => String(u || '').replace(/^https?:\/\//, '').replace(/\/+$/, ''));
+  assert.strictEqual(urlHtml('http://192.168.1.5:3000/vote/'), '192<wbr>.168<wbr>.1<wbr>.5:<wbr>3000/<wbr>vote');
+  assert.ok(!urlHtml('http://a<b>.c/').includes('<b>'), 'screen: addresses stay escaped');
+  assert.match(desk, /\.d-qr \{ width: min\(max\(150px, 100vh - 120px - 3\.75rem\), 40vw, 560px\); \}/, 'checkin.css: the timer stays on the first screen with bigger text');
+}
+
+/* Wide admin (>= 1440px, option C): topic list left and one opened topic right, screen and cheer cards side by side,
+   results picker left, settings groups side by side. Laptops and phones keep the layout below the breakpoint. */
+function adminWideChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/admin.js'), css = read('css/admin.css');
+  const q = /const WIDE = matchMedia\('\(min-width: (\d+)px\)'\);/.exec(js);
+  assert.ok(q, 'admin: WIDE media query');
+  const wide = css.slice(css.indexOf(`@media (min-width: ${q[1]}px) {`));
+  assert.ok(css.includes(`@media (min-width: ${q[1]}px) {`), 'admin.css: wide rules use the same breakpoint as admin.js');
+  assert.match(wide, /^@media \(min-width: 1440px\) \{\s*\.wrap \{ max-width: 1240px; \}/, 'admin.css: 1240px from 1440px');
+  assert.match(css, /@media \(min-width: 1600px\) \{\s*\.wrap \{ max-width: 1520px; \}/, 'admin.css: 1520px from 1600px');
+  assert.match(wide, /\.set-nav \{ display: none; \}/, 'admin.css: no settings menu in the wide layout');
+  assert.match(wide, /main\[data-tab=results\] > \.res-head \{[^}]*position: sticky; top: calc\(var\(--top-h/, 'admin.css: results picker sticks under the top bar');
+  assert.match(js, /setProperty\('--top-h', top\.offsetHeight \+ 'px'\)/, 'admin: --top-h follows the top bar height');
+  assert.ok(!/content: "[^"]*[\u0E00-\u0E7F]/.test(css), 'admin.css: no Thai text in CSS content');
+  assert.ok(js.includes('<div class="t-pick-hint">'), 'admin: the empty-detail hint comes from admin.js');
+  // one opened topic at a time in the wide layout; any number below it
+  const topicOpen = new Function('A', 'WIDE', 'findT', 'return ' + /(function topicOpen\(id\) \{[\s\S]*?\n\})/.exec(js)[1]);
+  const A = { openTopics: new Set(['a', 'gone', 'b']) }, findT = (id) => id !== 'gone';
+  const on = topicOpen(A, { matches: true }, findT), off = topicOpen(A, { matches: false }, findT);
+  assert.deepStrictEqual(['a', 'b'].map(on), [false, true], 'admin: wide shows only the last opened topic');
+  assert.deepStrictEqual(['a', 'b'].map(off), [true, true], 'admin: narrow shows every opened topic');
+  assert.match(js, /case 'toggle':[\s\S]{0,200}if \(topicOpen\(id\)\) \{ if \(WIDE\.matches\) A\.openTopics\.clear\(\); else A\.openTopics\.delete\(id\); \}\s*else \{ if \(WIDE\.matches\) A\.openTopics\.clear\(\); A\.openTopics\.add\(id\); \}/,
+    'admin: opening a topic in the wide layout closes the other');
+  assert.match(js, /WIDE\.addEventListener\('change', \(\) => \{ if \(A\.st && \$\('#main'\)\) scheduleRender\(\); \}\);/, 'admin: crossing the breakpoint re-renders');
+  console.log('admin wide layout: one opened topic, sticky offsets, breakpoints');
+}

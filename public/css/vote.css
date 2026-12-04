@@ -67,8 +67,9 @@ body {
 .home-link:focus-visible { outline: 3px solid var(--color-cream); outline-offset: 2px; }
 @media (max-width: 359px) { .home-link { padding: 0; } .home-link .hl-t { display: none; } }
 
-/* phones: Thai stays at 15px or more, so the small sizes step up (the claim page, which shares this file, has its own in claim.css) */
-@media (max-width: 639px) { body:not(:has(.claim)) { --fs-12: 0.9375rem; --fs-14: 0.9375rem; } }
+/* phones (portrait and landscape): Thai stays at 15px or more, so the small sizes step up (the claim page, which
+   shares this file, has its own in claim.css) */
+@media (max-width: 639px), (max-height: 500px) { body:not(:has(.claim)) { --fs-12: 0.9375rem; --fs-14: 0.9375rem; } }
 
 /* ==== shared pieces of the voter page ==== */
 #app .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -259,6 +260,10 @@ body {
 .bar-change b { font-family: var(--font-round); color: var(--stage-bar); }
 .bar-warn { display: flex; gap: 6px; align-items: flex-start; color: var(--color-danger); font-weight: 600; line-height: 1.5; animation: shake .35s ease; }
 .bar-warn .icon { width: 18px; height: 18px; margin-top: 3px; }
+/* last minute with an unsent selection: the time left, by the send button */
+.bar-dl { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--color-danger); font-weight: 600; line-height: 1.5; text-align: center; }
+.bar-dl .icon { width: 18px; height: 18px; flex: none; }
+.bar-dl b { font-family: var(--font-round); font-variant-numeric: tabular-nums; }
 @keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 .vote-bar .banner { box-shadow: none; }
 .pickchips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
@@ -289,9 +294,11 @@ dialog.viewer::backdrop { background: rgba(var(--overlay-rgb), .94); }
 .cheer-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-sticky); background: #fff; border-top: 1px solid var(--stage-line);
   box-shadow: 0 -14px 28px -20px rgba(var(--shadow-rgb), .6); padding: var(--sp-3) 0 calc(var(--sp-3) + env(safe-area-inset-bottom)); }
 .dock-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
-.dock-hd { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-display); font-weight: 500; font-size: var(--fs-16); line-height: 1.4; }
-.dock-hd .muted { font-family: var(--font-body); font-size: var(--fs-14); white-space: nowrap; }
-.dock-hd .icon { color: var(--stage-bar); }
+.dock-hd { display: flex; align-items: center; gap: 4px var(--sp-2); font-family: var(--font-display); font-weight: 500; font-size: var(--fs-16); line-height: 1.4; min-width: 0; }
+/* who is on stage: at most two lines (one on short screens), so the bar keeps its height while names change */
+.dk-who { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.dock-hd .dk-anon { flex: none; margin-left: auto; font-family: var(--font-body); font-size: var(--fs-14); white-space: nowrap; }
+.dock-hd .icon { flex: none; color: var(--stage-bar); }
 .dock-emo { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
 .dk-e { position: relative; min-height: 48px; aspect-ratio: 1; max-height: 64px; width: 100%; padding: 0; border: 1.5px solid var(--stage-line); border-radius: 14px; background: #fff;
   font-size: 1.6rem; line-height: 1; cursor: pointer; touch-action: manipulation; display: grid; place-items: center; transition: background var(--duration-fast), border-color var(--duration-fast); }
@@ -299,7 +306,10 @@ dialog.viewer::backdrop { background: rgba(var(--overlay-rgb), .94); }
 .dk-e.sent { border-color: var(--color-success); background: var(--color-success-bg); }
 .dk-e.cool { opacity: .55; cursor: not-allowed; }
 .dk-e.cool::after { content: attr(data-c); position: absolute; right: 4px; bottom: 2px; font: 600 12px var(--font-round); color: var(--stage-text); }
-.dock-st { display: flex; align-items: center; gap: 6px; min-height: 0; font-weight: 600; font-size: var(--fs-14); line-height: 1.5; }
+/* "ขึ้นจอแล้ว" and the like float just above the bar, so the bar never grows and shrinks under the finger */
+.dock-st { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; width: max-content;
+  max-width: calc(100vw - 32px); padding: 4px 14px; border: 1px solid var(--stage-line); border-radius: var(--radius-pill); background: #fff;
+  box-shadow: 0 10px 22px -12px rgba(var(--shadow-rgb), .6); font-weight: 600; font-size: var(--fs-14); line-height: 1.5; pointer-events: none; }
 .dock-st:empty { display: none; }
 .dock-st .icon { width: 16px; height: 16px; }
 .dock-st.ok { color: var(--color-success); }
@@ -310,7 +320,7 @@ dialog.viewer::backdrop { background: rgba(var(--overlay-rgb), .94); }
 @keyframes cs-pop { from { transform: translate(-50%, 0) scale(1); opacity: 1; } to { transform: translate(-50%, -60px) scale(1.4); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cs-pop { animation: none; display: none; } .dk-e:active { transform: none; } .bar-warn { animation: none; } }
 body.has-dock main.wrap { padding-bottom: calc(var(--dock-h, 200px) + var(--sp-6)); }
-body.has-dock .toast { bottom: calc(var(--dock-h, 200px) + var(--sp-3)); }
+body.has-dock .toast { bottom: calc(var(--dock-h, 200px) + var(--sp-3) + 40px); } /* above the floating status line */
 body.has-bar .toast { bottom: calc(var(--bar-h, 200px) + var(--sp-3)); }
 
 dialog.cheer-sheet { margin: auto 0 0; width: 100%; max-width: 100%; border: 0; padding: 0; background: #fff; color: var(--stage-text);
@@ -397,42 +407,74 @@ dialog.cheer-sheet::backdrop { background: rgba(var(--overlay-rgb), .45); }
 /* the bar keeps picks on one line (scrolls sideways when there are several) so it never covers the list */
 .bar-picks .pickchips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
 .bar-picks .pickchips::-webkit-scrollbar { display: none; }
-.bar-picks .pickchips .pc { flex: none; max-width: 15em; }
+.bar-picks .pickchips .pc { flex: none; max-width: min(15em, 100%); } /* the first chip always fits whole (its name is cut) */
 .bar-picks.more .pickchips { -webkit-mask-image: linear-gradient(90deg, #000 80%, transparent); mask-image: linear-gradient(90deg, #000 80%, transparent); }
 .bar-picks.more::after { content: attr(data-more); flex: none; padding: 0 10px; border-radius: var(--radius-pill); background: var(--stage-bar); color: var(--stage-on-bar);
   font-family: var(--font-round); font-weight: 600; font-size: var(--fs-14); line-height: 28px; order: 1; }
 .bar-picks .bar-note { order: 2; }
 @media (min-width: 800px) and (min-height: 501px) {
-  #app.wide + .vote-bar .wrap, .vote-bar .wrap { max-width: 760px; }
-  .bar-picks .pickchips { flex-wrap: wrap; overflow: visible; }
+  /* the bar keeps the list's 560px width, so its chips and status line up with the cards above. At that width the
+     label and note leave the chips too little room: label and note share the first line, the chips get a full line */
+  .bar-picks { flex-wrap: wrap; }
+  .bar-picks .bar-note { order: 1; margin-left: auto; }
+  .bar-picks .pickchips { order: 2; flex: 1 1 100%; flex-wrap: wrap; overflow: visible; }
+  .bar-picks .pickchips .pc { max-width: 100%; } /* wide screens: whole names (the chips wrap instead) */
 }
 
-/* ==== short screens (phone landscape): the top bar scrolls away and the bottom bars go to one or two rows ==== */
+/* ==== short screens: phones held sideways, small phones (320×568) and large text. vote.js sets html.compact
+   when the screen is 600px tall or less, counted in the page's own text size (so 125% text counts as shorter).
+   The top bar scrolls away and the bottom bars lose their spare room. ==== */
+html.compact .topbar { position: relative; }
+html.compact .topbar-in { min-height: 48px; }
+html.compact .event-name { -webkit-line-clamp: 1; max-height: 1.5em; margin: var(--sp-1) 0; }
+html.compact main.wrap { padding-top: var(--sp-4); }
+html.compact .topic-head h2 { font-size: var(--fs-20); }
+html.compact .vote-bar, html.compact .cheer-dock { padding: var(--sp-2) 0 calc(var(--sp-2) + env(safe-area-inset-bottom)); }
+html.compact .bar-in, html.compact .dock-in { gap: 6px; }
+html.compact .vote-bar .btn-lg { min-height: 48px; }
+html.compact .vote-bar #undo { min-height: 44px; }
+html.compact .bar-picks .bar-note { display: none; }
+html.compact .vote-bar .banner { padding: 6px var(--sp-3); }
+html.compact .vote-bar .err-more { display: none; }
+html.compact .bar-hint { min-height: 36px; }
+html.compact .bar-change { line-height: 1.45; }
+html.compact .dk-who { -webkit-line-clamp: 1; }
+@media (max-width: 479px) { html.compact .dock-hd .dk-anon { display: none; } } /* a narrow phone: the name gets the line (the text sheet says so too) */
+html.compact .dk-e { min-height: 40px; max-height: 44px; font-size: 1.35rem; }
+
+/* phone landscape: chips (or "โหวตไว้") and the button in one row; when changing, send and undo side by side */
 @media (max-height: 500px) {
-  .topbar { position: relative; }
-  .topbar-in { min-height: 48px; }
-  .event-name { -webkit-line-clamp: 1; max-height: 1.5em; margin: var(--sp-1) 0; }
-  main.wrap { padding-top: var(--sp-4); }
-  .topic-head h2 { font-size: var(--fs-20); }
-  .vote-bar, .cheer-dock { padding: var(--sp-2) 0 calc(var(--sp-2) + env(safe-area-inset-bottom)); }
   #app.wide + .vote-bar .wrap, .vote-bar .wrap, .cheer-dock .wrap { max-width: 760px; }
-  /* picked chips (or "โหวตไว้") and the button in one row; when changing, send and undo side by side */
   .bar-in { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); }
-  .bar-in > .bar-hint, .bar-in > .bar-change, .bar-in > .bar-warn, .bar-in > .banner { grid-column: 1 / -1; }
+  .bar-in > .bar-hint, .bar-in > .bar-change, .bar-in > .bar-warn, .bar-in > .bar-dl, .bar-in > .banner { grid-column: 1 / -1; }
   .bar-in > .bar-picks { grid-row: 1; grid-column: 1; }
   .bar-in > .bar-picks ~ .btn { grid-row: 1; grid-column: 2; width: auto; min-width: 11em; }
   .bar-in > .bar-change ~ #save { grid-column: 1; }
   .bar-in > .bar-change ~ #undo { grid-column: 2; width: auto; }
-  .vote-bar .btn-lg { min-height: 48px; }
-  .bar-picks .bar-note { display: none; }
-  .vote-bar .banner { padding: 6px var(--sp-3); }
-  .vote-bar .err-more { display: none; }
-  .bar-hint { min-height: 36px; }
   /* cheer bar: the emoji row with the text button beside it */
   .dock-in { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--sp-3); }
-  .dock-hd, .dock-st { grid-column: 1 / -1; }
+  .dock-hd { grid-column: 1 / -1; }
   .dock-emo, #dk-emo-off { grid-row: 2; grid-column: 1; }
   #dk-text { grid-row: 2; grid-column: 2; width: auto; justify-self: start; }
   .dock-emo { grid-template-columns: repeat(6, 44px); }
-  .dk-e { min-height: 44px; max-height: 44px; font-size: 1.35rem; }
+  .dk-e { min-height: 44px; max-height: 44px; }
+}
+
+/* large desktop and 4K screens: the page is scaled up like the landing page (zoom on each part, not on dialogs that
+   size themselves by the viewport), so the column and its text are not a thin strip in the middle */
+@media (min-width: 2400px) { .topbar, #offline, main.wrap, .vote-bar, .cheer-dock { zoom: 1.5; } }
+@media (min-width: 3400px) { .topbar, #offline, main.wrap, .vote-bar, .cheer-dock { zoom: 2; } }
+
+/* special-points-only round ("ให้แขกโหวต" off): listed and viewable, no pick buttons */
+.pill-bonus { background: var(--color-warning-bg); color: var(--color-warning); }
+.bonus-round > span { display: grid; gap: 4px; }
+.bonus-round .kept-vote { font-weight: 600; overflow-wrap: anywhere; }
+.bonus-round .g-note { white-space: pre-line; overflow-wrap: anywhere; }
+.choices.closed div.choice { cursor: default; opacity: 1; }
+
+/* ==== desktop and big screens: the phone column (560px) looked squeezed in a wide window. From 1024px wide (and
+   not short) the page, its top bar and the bottom bars use 760px, and contestants sit two to a row ==== */
+@media (min-width: 1024px) and (min-height: 501px) {
+  .wrap, #app.wide + .vote-bar .wrap, .vote-bar .wrap, .cheer-dock .wrap { max-width: 760px; }
+  .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
 }

@@ -7,3 +7,6 @@ secrets/
 /sounds/
 # agent worktrees (Claude Code)
 .claude/worktrees/
+# Slack card sending: log and plan hold vote codes, links and emails (tools/slack-cards/README.md)
+sent-log*.csv
+*.plan.csv
