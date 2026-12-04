@@ -1312,6 +1312,7 @@ async function main() {
   await introCheerChecks();
   await effectsWiringChecks();
   landingWordingChecks();
+  screenLegibilityChecks();
   console.log('ALL PASSED');
 }
 
@@ -1397,6 +1398,32 @@ function landingWordingChecks() {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8')
     .split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n'); // code only, not comments
   for (const [f, t] of [['index.html', html], ['party.js', js]]) assert.ok(!/Drive|ไดรฟ์/.test(t), `${f}: no mention of Drive for guests`);
+}
+
+/* big screen, desk and print legibility (QA of 2026-12-04): names shrink only down to a floor and are never cut by a
+   fixed height; the tag and tie layouts stay wired; every text cheer moves at one speed; a closed topic shows no vote
+   QR; the corner buttons sit in their own strip; printed cards use nothing below 7 pt (the browser parts are checked
+   by reading the page code) */
+function screenLegibilityChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/screen.js'), css = read('css/screen.css'), html = read('screen.html');
+  const floor = /const FLOOR_VH = (0\.\d+);/.exec(js);
+  assert.ok(floor && Number(floor[1]) >= 0.016, 'screen: names have a floor of at least 1.6% of the height');
+  for (const f of ['function fitOne', 'function layoutHidden', 'function layoutTies', 'function alignCards']) assert.ok(js.includes(f), `screen: ${f}`);
+  assert.match(js, /function fitText[^}]*layoutHidden\(\); layoutTies\(\);/, 'screen: fitText lays out tags and ties first');
+  assert.ok(!/\.fit\s*\{[^}]*anywhere/.test(css), 'screen: words in names are never split while they fit a line');
+  for (const sel of ['.c-card .nm', '.t-name', '.pname', '.i-name', '.r-nm']) {
+    const rule = new RegExp(sel.replace(/\./g, '\\.') + '\\s*\\{([^}]*)\\}').exec(css);
+    assert.ok(rule && !/max-height|nowrap/.test(rule[1]), `screen.css: ${sel} is not cut by a fixed height or one line`);
+  }
+  assert.match(js, /speed = innerWidth \/ \d+;/, 'screen: text cheers share one speed');
+  assert.match(js, /closed \? '' : qrPanel\(\)/, 'screen: hidden scores on a closed topic show no vote QR');
+  assert.match(js, /closed \? '' : `<aside class="mq">/, 'screen: live on a closed topic shows no vote QR');
+  assert.match(html, /<div class="corner-r">\s*<button id="snd"[\s\S]*<button id="fs"[^>]*>[^<]*<\/button>\s*<\/div>/, 'screen.html: sound and full-screen buttons share the corner strip');
+  assert.match(css, /\.stage-in \{[^}]*margin: [^;]*max\(4vh, 56px\)/, 'screen.css: the frame leaves a strip for the corner buttons');
+  const print = read('css/print.css');
+  for (const m of print.matchAll(/font-size:\s*([\d.]+)pt/g)) assert.ok(Number(m[1]) >= 7, `print.css: ${m[1]}pt is under 7 pt`);
+  assert.ok(!/\.ev\s*\{[^}]*nowrap/.test(print), 'print.css: the event name may take two lines');
 }
 
 main().then(() => { srv.kill(); process.exit(0); }, (e) => { console.error('FAILED:', e); srv.kill(); process.exit(1); });

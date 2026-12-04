@@ -182,14 +182,17 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
    - "ซ่อนคะแนน" (hide scores) shows only how many people have voted; while the topic is open the contestant boxes
      swap places at random every few seconds to a looping `public/sounds/avengers.mp3`, so the room feels the race
      without seeing it (the order is random on the screen, never the real counts). Up to 12 contestants show as photo
-     cards; above that as name tags in 4 columns with the full name. "โชว์คะแนนสด" (show live scores) shows a live
-     ranking: the top 3 as cards, everyone else in pages of 8 rows that turn every 6 seconds ("อันดับ 4–11 จาก N คน"),
+     cards; above that as name tags with the full name, in 3 to 7 columns picked to fit, and the vote counter moves
+     above the QR. With very many contestants, pictures too small to see are dropped. "โชว์คะแนนสด" (show live
+     scores) shows a live ranking: the top 3 as cards, everyone else in pages of 8 rows that turn every 6 seconds ("อันดับ 4–11 จาก N คน"),
      so everyone gets on screen. A page always stays its full 6 seconds, even while scores change; with reduced
      motion the pages turn without sliding. It re-sorts on every vote; ties share a place and nobody is placed on 0
-     votes. Long names get smaller, then take a second line, instead of being cut. Phones scroll one full list.
+     votes. Rows on 0 points are counted apart in the page label. Live rows put the department on its own line.
+     Long names get smaller but never below 1.8% of the screen height; past that they end in "…". A topic that is
+     closed shows no vote QR. Phones scroll one full list.
    - "ประกาศผล" (announce results) works once voting is closed. Then reveal 3rd → 2nd → 1st one step at a time
-     with the host, on a gold, silver and bronze podium; a tie stands together on one step ("เสมอ N คน"). Confetti on
-     1st place.
+     with the host, on a gold, silver and bronze podium; a tie shares the whole step ("เสมอ N คน"), which gets
+     lower. Confetti on 1st place.
 5. **Results**: visible at any time, and downloadable as CSV that opens in Excel with Thai text intact.
 
 A typical evening: guests get in as they arrive (cards, email or the desk) → introduce each contestant on the big
@@ -248,9 +251,9 @@ phone still shows the "⏰ หมดเวลา!" stamp and vibrates. On a phon
 landing page first shows a full-screen "แตะเพื่อเข้างาน 🎉" card (once per visit): that tap starts the music and readies
 the countdown sounds.
 
-The big screen plays the countdown sounds and, in "ซ่อนคะแนน" mode, the shuffle music. Its own speaker button (bottom
-right, kept in full screen) turns both off and on; it is on by default and separate from the guest pages' speaker, so
-switching sound off on the landing page does not silence the projector. While the browser still holds sound back, the
+The big screen plays the countdown sounds and, in "ซ่อนคะแนน" mode, the shuffle music. Its own speaker button (under
+the frame next to "เต็มจอ", kept in full screen) turns both off and on; it is on by default and separate from the guest
+pages' speaker, so switching sound off on the landing page does not silence the projector. While the browser still holds sound back, the
 screen shows "🔇 แตะหน้าจอเพื่อเปิดเสียง". The admin page plays nothing. Browsers only play
 sound after someone has tapped or pressed a key on that page, so on the projector press "เต็มจอ" or F once before
 voting starts. A page opened after the deadline passed does not sound.

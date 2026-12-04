@@ -31,8 +31,9 @@ body.stage {
   background: radial-gradient(80% 70% at 50% 0%, var(--stage-panel-2), var(--stage-bg-outer) 70%);
   color: var(--stage-text); overflow: hidden; height: 100vh;
 }
+/* the bottom margin is the strip for the corner buttons (about 40 px tall), so they never sit on the frame or content */
 .stage-in {
-  height: calc(100vh - 6vh); margin: 2vh 2.4vw 4vh; padding: 2.6vh 2.4vw max(2.6vh, 52px);
+  height: calc(100vh - 2vh - max(4vh, 56px)); margin: 2vh 2.4vw max(4vh, 56px); padding: 2.6vh 2.4vw;
   display: flex; flex-direction: column; gap: 2vh; overflow: hidden;
   background: radial-gradient(120% 70% at 50% 0, rgba(49, 193, 215, .16) 0, rgba(49, 193, 215, 0) 60%), var(--stage-bg);
   border-radius: 2vw; box-shadow: 0 3vh 6vh -2vh rgba(0, 0, 0, .7), inset 0 0 0 .3vw rgba(122, 230, 240, .18);
@@ -57,10 +58,13 @@ body.stage {
 .legend i { width: 1.6em; height: .7em; border-radius: 999px; background: var(--stage-bar); }
 .legend i.lg-b, .bar .bb { background: repeating-linear-gradient(135deg, var(--stage-gold) 0 .45vh, var(--medal-gold-2) .45vh .9vh); }
 .chip { display: inline-block; padding: .05em .6em; border-radius: 999px; background: var(--stage-chip); color: var(--stage-bar);
-  font-family: var(--font-body); font-weight: 700; font-size: .62em; line-height: 1.5; white-space: nowrap; vertical-align: .18em; }
+  font-family: var(--font-body); font-weight: 700; font-size: max(.62em, min(.9vw, 1.5vh)); line-height: 1.5; white-space: nowrap; vertical-align: .18em; }
 .nm-d { color: var(--stage-muted); font-weight: 500; font-size: .78em; }
 .ini { display: grid; place-items: center; background: var(--stage-panel-2); color: var(--stage-bar); font-family: var(--font-display); font-weight: 500; line-height: 1; }
-.fit { overflow-wrap: anywhere; }
+/* names (see fitText): words are never split while they fit a line; only as a last resort the lines end in "…" */
+.fit { overflow-wrap: break-word; }
+.fit.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; }
+.nw { white-space: nowrap; }
 .bump { animation: bump var(--duration-base) var(--ease); }
 @keyframes bump { 50% { transform: scale(1.08); } }
 .empty-stage { flex: 1; display: grid; place-items: center; text-align: center; font-size: min(2.4vw, 4vh); color: var(--stage-muted); }
@@ -83,8 +87,7 @@ body.stage {
 .lobby .qr-big { width: min(56vh, 40vw); height: min(56vh, 40vw); background: #fff; padding: 2vh; border-radius: 1.6vw; box-shadow: var(--card-shadow), 0 0 0 .4vw rgba(122, 230, 240, .25); }
 .lobby.has-howto .qr-big { width: min(48vh, 34vw); height: min(48vh, 34vw); }
 .lb-txt { min-width: 0; display: grid; gap: 1vh; }
-.lb-name { font-family: var(--font-display); font-weight: 500; font-size: min(4.2vw, 7.4vh); line-height: 1.3;
-  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lb-name { font-family: var(--font-display); font-weight: 500; font-size: min(4.2vw, 7.4vh); line-height: 1.3; }
 .lobby.has-howto .lb-name { font-size: min(2.8vw, 5vh); }
 .lobby .scan { font-family: var(--font-display); font-weight: 500; font-size: min(2.6vw, 4.6vh); color: var(--stage-bar); line-height: 1.3; }
 .lobby.has-howto .scan { font-size: min(2.1vw, 3.8vh); }
@@ -96,17 +99,20 @@ body.stage {
 .howto { margin-top: 3vh; display: grid; gap: 1.6vh; }
 .howto h2 { font-size: min(2vw, 3.6vh); line-height: 1.3; }
 .howto h2 small { font-family: var(--font-body); font-size: .6em; font-weight: 600; color: var(--stage-bar); margin-left: .6vw; }
+.ht-topics { list-style: none; margin: -.6vh 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .8vh; }
+.ht-topics li { padding: .3vh 1.4vh; border-radius: 999px; background: var(--stage-chip); color: var(--stage-accent); font-weight: 600; font-size: 2vh; line-height: 1.4; }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1vw; }
-.steps li { position: relative; display: grid; gap: .6vh; align-content: start; padding: 1.8vh 1.2vw; border-radius: var(--r-card);
+.steps li { position: relative; display: grid; gap: .6vh; align-content: start; padding: 1.8vh min(1.2vw, 2vh); border-radius: var(--r-card);
   background: var(--stage-panel); border: 1px solid var(--stage-line); box-shadow: var(--card-shadow); }
 .st-n { width: min(2.8vw, 5vh); height: min(2.8vw, 5vh); border-radius: 50%; display: grid; place-items: center; margin-bottom: .4vh;
   background: var(--stage-bar); color: var(--stage-on-bar); font-family: var(--font-round); font-weight: 700; font-size: min(1.5vw, 2.7vh); }
 .st-ic { position: absolute; right: 1.2vw; top: 1.8vh; width: min(2.6vw, 4.6vh); height: min(2.6vw, 4.6vh); fill: none; stroke: var(--stage-accent);
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
-.steps b { font-size: min(1.35vw, 2.4vh); line-height: 1.35; }
-.steps small { font-size: min(1vw, 1.85vh); color: var(--stage-muted); line-height: 1.4; }
+/* sized by the screen height (read from the back), not the width: on a 4:3 screen the steps keep a readable size */
+.steps b { font-size: 2.5vh; line-height: 1.35; }
+.steps small { font-size: 1.9vh; color: var(--stage-muted); line-height: 1.4; }
 
-/* ---------- hidden scores: photo cards up to 12, name tags in 4 columns above ---------- */
+/* ---------- hidden scores: photo cards up to 12, name tags above (columns picked in screen.js) ---------- */
 .s-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2vw; }
 .s-main { min-height: 0; display: flex; flex-direction: column; gap: 1.6vh; }
 .h-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 2vw; flex: none; }
@@ -123,22 +129,32 @@ body.stage {
 .c-pic.ini { display: grid; place-items: center; }
 .c-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
 .c-txt { min-width: 0; display: grid; align-content: center; justify-items: start; gap: .3vh; }
-.c-card .nm { font-weight: 600; line-height: 1.3; max-height: 2.6em; overflow: hidden; width: 100%; }
+.c-card .nm { font-weight: 600; line-height: 1.3; width: 100%; }
+.c-grid.cards .nm-d { display: block; line-height: 1.3; }
 /* photo cards */
 .c-grid.cards { max-height: calc(var(--rows) * 46vh); }
 .c-grid.cards .c-card { grid-template-rows: minmax(0, 1fr) auto; gap: .8vh; padding: min(.7vw, 1.2vh); }
 .c-grid.cards .c-pic.ini { font-size: min(5vw, 10vh); }
-.c-grid.cards .c-txt { font-size: min(1.4vw, 2.6vh); }
+.c-grid.cards .c-txt { font-size: min(1.5vw, 2.7vh); }
 .c-grid .c-txt .chip { font-size: .7em; vertical-align: 0; }
 .c-grid.few { grid-template-columns: repeat(var(--cols), minmax(0, 24vw)); justify-content: center; }
 .c-grid.few .c-txt { font-size: min(1.8vw, 3.2vh); }
-/* name tags: picture left, number chip and the full name on up to 2 lines right */
-.c-grid.tags { max-height: calc(var(--rows) * 15vh); }
-.c-grid.tags .c-card { grid-template-columns: auto minmax(0, 1fr); gap: .8vw; padding: min(.6vw, 1vh); align-items: center; }
-.c-grid.tags .c-pic { height: 100%; aspect-ratio: 1; max-height: 11vh; }
-.c-grid.tags .c-pic.ini { font-size: min(2.2vw, calc(48vh / var(--rows))); }
-.c-grid.tags .nm { font-size: min(1.25vw, calc(62vh / var(--rows) / 3.6)); }
-.c-grid.tags .chip { font-size: min(.85vw, calc(62vh / var(--rows) / 5)); vertical-align: 0; }
+/* name tags: picture left, number chip and the full name on up to 2 lines right. layoutHidden() in screen.js picks
+   the columns and sets the row height (--row-h), picture (--pic) and name size (--tag-f) in pixels from the room
+   the grid really has; the values here are only the first paint. */
+.c-grid.tags { grid-auto-rows: var(--row-h, minmax(0, 1fr)); align-content: start; }
+.c-grid.tags .c-card { grid-template-columns: auto minmax(0, 1fr); gap: min(.8vw, 1.4vh); padding: min(.6vw, 1vh); align-items: center; overflow: hidden; }
+.c-grid.tags .c-pic { width: var(--pic, 9vh); height: var(--pic, 9vh); }
+.c-grid.tags .c-pic.ini { font-size: calc(var(--pic, 9vh) * .5); }
+.c-grid.tags .c-txt { font-size: var(--tag-f, 2.2vh); gap: .2em; }
+.c-grid.tags.nopic .c-card { grid-template-columns: minmax(0, 1fr); }
+.c-grid.tags.nopic .c-pic { display: none; }
+.c-grid.tags .nm { font-size: 1em; line-height: 1.3; }
+.c-grid.tags .chip { font-size: .72em; vertical-align: 0; }
+/* 13 and more: the counter sits above the QR (see hidden()), so the names get the whole height */
+.qr-panel .counter { flex-direction: column; align-items: center; gap: .4vh; padding-bottom: 1vh; }
+.qr-panel .counter .n { font-size: min(5vw, 9vh); }
+.qr-panel .counter .t { font-size: min(1.5vw, 2.7vh); }
 
 /* hidden scores: the burst when two boxes clash while swapping places */
 .clash-fx { position: absolute; z-index: 5; font-size: 5vw; line-height: 1; transform: translate(-50%, -50%) scale(0); pointer-events: none;
@@ -163,8 +179,9 @@ body.stage {
   outline: .35vw solid var(--stage-gold); outline-offset: .4vw; box-shadow: 0 3vh 5vh -2.6vh rgba(0, 0, 0, .7); }
 .i-info { min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 1.2vh; }
 .i-lbl { font-size: min(1.6vw, 2.9vh); color: var(--stage-bar); font-weight: 700; }
-.i-no { font-family: var(--font-round); font-size: min(11vw, 22vh); font-weight: 700; line-height: .95; color: var(--stage-bar); font-variant-numeric: tabular-nums; }
-.i-name { font-family: var(--font-display); font-weight: 500; font-size: min(4.4vw, 8vh); line-height: 1.35; max-height: 2.8em; overflow: hidden; }
+/* the rounded digits sit low in their line box: a tight line height keeps "เบอร์" close to the number */
+.i-no { font-family: var(--font-round); font-size: min(11vw, 22vh); font-weight: 700; line-height: .78; margin-top: -.04em; color: var(--stage-bar); font-variant-numeric: tabular-nums; }
+.i-name { font-family: var(--font-display); font-weight: 500; font-size: min(4.4vw, 8vh); line-height: 1.35; }
 .i-dept { font-size: min(1.8vw, 3.2vh); color: var(--stage-muted); font-weight: 600; }
 .i-concept { align-self: start; max-width: 100%; font-size: min(1.6vw, 2.9vh); line-height: 1.4; padding: 1vh 1.4vw; border-radius: var(--radius-control);
   background: var(--stage-panel); border-left: .4vw solid var(--stage-gold); }
@@ -204,7 +221,7 @@ body.stage {
 .t-pic { position: absolute; inset: 0; }
 .t-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
 .t-pic.ini { font-size: min(6vw, 11vh); }
-.t-name { font-size: min(1.4vw, 2.5vh); font-weight: 700; line-height: 1.3; max-height: 2.6em; overflow: hidden; }
+.t-name { font-size: min(1.6vw, 2.5vh); font-weight: 700; line-height: 1.3; }
 .t1 .t-name { font-size: min(1.9vw, 3.4vh); }
 .t-score { display: flex; align-items: flex-end; justify-content: space-between; gap: .8vw; }
 .t-score b { font-family: var(--font-round); font-size: min(2.6vw, 4.6vh); line-height: 1; font-variant-numeric: tabular-nums; }
@@ -234,8 +251,9 @@ body.stage {
 .r-pic { position: relative; height: min(3.4vw, 6vh); aspect-ratio: 1; border-radius: 8px; overflow: hidden; display: block; }
 .r-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
 .r-pic.ini { display: grid; font-size: min(1.5vw, 2.7vh); }
-.r-nm { font-size: min(1.5vw, 2.7vh); font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; }
-.r-nm.wrap2 { white-space: normal; line-height: 1.12; max-height: 2.3em; }
+/* name and number on the first line, the department on its own muted second line (see fitText for the shrinking) */
+.r-nm { font-size: min(1.5vw, 2.7vh); font-weight: 700; line-height: 1.3; }
+.r-nm .nm-d { display: block; font-size: .8em; line-height: 1.3; }
 .r-bar { display: grid; gap: .3vh; }
 .r-bar .split { text-align: left; font-size: min(.8vw, 1.45vh); white-space: nowrap; overflow: hidden; }
 .r-v { font-family: var(--font-round); font-weight: 700; font-size: min(2vw, 3.6vh); text-align: right; font-variant-numeric: tabular-nums; }
@@ -256,6 +274,7 @@ body.stage {
 .lv-qr img { width: min(26vw, 46vh); height: min(26vw, 46vh); background: #fff; padding: 1.4vh; border-radius: var(--r-card); }
 .lv-qr b { font-family: var(--font-display); font-weight: 500; font-size: min(2vw, 3.6vh); }
 .lv-qr span { color: var(--stage-muted); font-size: min(1.2vw, 2.2vh); }
+.lv-closed b { font-size: min(2.6vw, 4.6vh); }
 .got { animation: got .9s var(--ease); }
 @keyframes got { 30% { transform: scale(1.03); box-shadow: 0 0 0 .4vw rgba(49, 193, 215, .55), var(--card-shadow); } }
 
@@ -271,7 +290,6 @@ body.stage {
 .p2 .pd-step { height: 15vh; background: linear-gradient(180deg, var(--medal-silver-1), var(--medal-silver-2)); color: var(--on-silver-medal); }
 .p3 .pd-step { height: 10vh; background: linear-gradient(180deg, var(--medal-bronze-1), var(--medal-bronze-2)); color: var(--on-bronze-medal); }
 .p1 .pd-step span { font-size: min(9vw, 15vh); } .p2 .pd-step span { font-size: min(7vw, 11vh); } .p3 .pd-step span { font-size: min(5.4vw, 8vh); }
-.many .ppl { align-items: flex-start; }
 .ppl { display: flex; flex-wrap: wrap; gap: .8vw; justify-content: center; align-items: flex-end; max-width: 100%; min-height: 0; }
 .person { display: grid; gap: .6vh; justify-items: center; max-width: 100%; min-width: 0; }
 .pd-pic { position: relative; display: block; overflow: hidden; border-radius: var(--r-card); width: min(10vw, 22vh); aspect-ratio: 4 / 5; background: var(--stage-panel-2);
@@ -279,14 +297,26 @@ body.stage {
 .p1 .pd-pic { width: min(13vw, 28vh); outline: .3vw solid var(--stage-gold); outline-offset: .3vw; }
 .pd-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
 .pd-pic.ini { display: grid; font-size: min(5vw, 10vh); }
-.pname { font-size: min(1.5vw, 2.7vh); font-weight: 700; line-height: 1.3; max-height: 2.6em; overflow: hidden; max-width: min(24vw, 46vh); }
+.pname { font-size: min(1.5vw, 2.7vh); font-weight: 700; line-height: 1.3; max-width: min(24vw, 46vh); }
 .p1 .pname { font-size: min(1.9vw, 3.4vh); }
-.many .pd-pic { width: min(6.4vw, 13vh); } .p1.many .pd-pic { width: min(8vw, 16vh); }
-.many .person { max-width: min(9vw, 17vh); }
-.many .pname { font-size: min(1vw, 1.9vh); }
-.crowd .pd-pic, .p1.crowd .pd-pic { width: min(4.4vw, 9vh); }
-.crowd .person { max-width: min(6vw, 12vh); }
-.crowd .pname { font-size: min(.85vw, 1.6vh); }
+/* a tie: the people share the whole width and height above the step; layoutTies() in screen.js sets each person's
+   width (--pw) and picture width (--picw) so names stay readable (2.2% of the height or more) */
+.many .pd-top { justify-content: flex-end; }
+.many .tie { flex: none; margin-bottom: .6vh; }
+.many .ppl { flex: 0 1 auto; width: 100%; align-items: flex-start; gap: 1.4vh .8vw; }
+.many .person { width: var(--pw, min(9vw, 17vh)); max-width: 100%; }
+.many .pd-pic, .p1.many .pd-pic { width: var(--picw, min(6.4vw, 13vh)); }
+.many .pname, .p1.many .pname { font-size: min(1.7vw, 2.3vh); max-width: 100%; }
+.p1.many .pname { font-size: min(1.8vw, 2.5vh); }
+.many.nopic .pd-pic { display: none; }
+/* the winner's gold frame sits outside the picture: keep the name clear of it */
+.p1 .person { gap: calc(.6vh + .7vw); }
+.p1.many .pd-pic { outline-width: .2vw; outline-offset: .2vw; }
+.p1.many .person { gap: calc(.6vh + .45vw); }
+/* steps under a tie are lower, so the people on them get the height */
+.podium:has(.many) .p1 .pd-step { height: 16vh; } .podium:has(.many) .p2 .pd-step { height: 11vh; } .podium:has(.many) .p3 .pd-step { height: 7.5vh; }
+.podium:has(.many) .p1 .pd-step span { font-size: min(8vw, 12vh); } .podium:has(.many) .p2 .pd-step span { font-size: min(6vw, 8.5vh); }
+.podium:has(.many) .p3 .pd-step span { font-size: min(4.6vw, 6vh); }
 .psplit { font-size: min(.95vw, 1.7vh); color: var(--stage-muted); }
 .pvotes { font-size: min(1.2vw, 2.2vh); color: var(--stage-muted); }
 .pvotes b { font-family: var(--font-round); font-size: min(2.4vw, 4.4vh); color: var(--stage-gold); margin-right: .3vw; font-variant-numeric: tabular-nums; }
@@ -299,9 +329,11 @@ body.stage {
 @keyframes pop { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.05); opacity: 1; } 100% { transform: scale(1); } }
 
 /* ---------- corner buttons, connection note, confetti, sound ---------- */
-.home-btn, .fs-btn { position: fixed; bottom: 1vw; z-index: var(--z-sticky); background: var(--stage-panel); color: var(--stage-text); font-weight: 700; line-height: 1.5;
-  border: 1px solid var(--stage-line); border-radius: 999px; padding: 8px 16px; cursor: pointer; text-decoration: none; box-shadow: 0 10px 22px -12px rgba(0, 0, 0, .8); }
-.home-btn { left: 1vw; } .fs-btn { right: 1vw; }
+/* the corner buttons live in the strip under the frame (see .stage-in), never on it */
+.home-btn, .fs-btn { background: var(--stage-panel); color: var(--stage-text); font-weight: 700; line-height: 1.5;
+  border: 1px solid var(--stage-line); border-radius: 999px; padding: 6px 16px; cursor: pointer; text-decoration: none; box-shadow: 0 10px 22px -12px rgba(0, 0, 0, .8); }
+.home-btn { position: fixed; left: 2.4vw; bottom: calc((max(4vh, 56px) - 40px) / 2); z-index: var(--z-sticky); }
+.corner-r { position: fixed; right: 2.4vw; bottom: calc((max(4vh, 56px) - 40px) / 2); z-index: var(--z-sticky); display: flex; align-items: center; gap: 10px; }
 .home-btn:hover, .fs-btn:hover { background: var(--stage-line); }
 .home-btn:focus-visible, .fs-btn:focus-visible { outline: 3px solid var(--stage-bar); outline-offset: 2px; }
 .conn { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1vw; z-index: var(--z-sticky); background: var(--color-warning-bg); color: var(--color-warning); padding: 6px 12px; border-radius: var(--radius-control); font-size: 14px; }
@@ -313,7 +345,7 @@ body.stage {
   animation: hintPulse 1.6s ease-in-out infinite; }
 @keyframes hintPulse { 50% { opacity: .6; } }
 /* the big screen's speaker: stays in full screen (above "เต็มจอ", which hides there) */
-.snd-btn { position: fixed; right: 1vw; bottom: calc(1vw + 48px); z-index: var(--z-sticky); width: 44px; height: 44px; border-radius: 50%;
+.snd-btn { width: 40px; height: 40px; border-radius: 50%;
   display: grid; place-items: center; border: 0; cursor: pointer; background: var(--stage-panel); color: var(--stage-muted); box-shadow: var(--card-shadow); opacity: .75; }
 .snd-btn:hover, .snd-btn:focus-visible { opacity: 1; }
 .snd-btn:focus-visible { outline: 3px solid var(--stage-bar); outline-offset: 2px; }
@@ -322,7 +354,6 @@ body.stage {
 .snd-btn[aria-pressed="true"] { color: var(--stage-bar); }
 .snd-btn[aria-pressed="true"] .bgm-on { display: inline; }
 .snd-btn[aria-pressed="true"] .bgm-off { display: none; }
-:root:fullscreen .snd-btn { bottom: 1vw; }
 
 @media (prefers-reduced-motion: reduce) {
   .confetti { display: none; }
@@ -339,13 +370,18 @@ body.stage {
   .stage-in { height: auto; min-height: calc(100vh - 7vh); margin: 2vh 3vw 3vh; padding: 3vh 4vw; border-radius: 6vw; overflow: visible; gap: 3vw; }
   .s-hd { flex-direction: column; align-items: flex-start; gap: 2vw; }
   .s-event { font-size: clamp(12px, 3.6vw, 16px); -webkit-line-clamp: 2; }
-  .s-title, .compact .s-title { font-size: clamp(22px, 7.4vw, 34px); }
+  .s-title, .compact .s-title { font-size: clamp(22px, 7.4vw, 34px); -webkit-line-clamp: 3; }
   .s-right { justify-content: flex-start; gap: 2vw; }
   .pill { font-size: clamp(12px, 3.4vw, 15px); padding: 1vw 3vw; }
   .legend { font-size: clamp(11px, 3vw, 14px); gap: 3vw; }
   .s-clock { padding: 1vw 1vw 1vw 3.4vw; gap: 2vw; } .s-clock span { font-size: clamp(12px, 3.4vw, 15px); } .s-clock b { font-size: clamp(18px, 6vw, 26px); padding: .2vh 3vw; }
   .s-body { grid-template-columns: minmax(0, 1fr); }
   .qr-panel, .mq, .lv-qr { display: none; } /* the phone is already here; nothing to scan */
+  /* 13 and more: the counter lives in the QR panel; on a phone only the counter shows, above the names */
+  .qr-panel:has(.counter) { display: block; order: -1; justify-self: start; padding: 0; background: none; border: 0; box-shadow: none; }
+  .qr-panel:has(.counter) > :not(.counter) { display: none; }
+  .qr-panel .counter { flex-direction: row; align-items: baseline; gap: 2vw; padding: 0; }
+  .qr-panel .counter .n { font-size: clamp(40px, 14vw, 64px); } .qr-panel .counter .t { font-size: clamp(14px, 4.4vw, 20px); }
   .lobby { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; gap: 4vh; padding: 0; }
   .lobby .qr-big, .lobby.has-howto .qr-big { width: 66vw; height: 66vw; }
   .lb-name, .lobby.has-howto .lb-name { font-size: clamp(22px, 7vw, 34px); }
@@ -368,7 +404,8 @@ body.stage {
   .c-grid .chip, .c-grid.tags .chip, .c-grid .c-txt .chip { font-size: clamp(10px, 2.8vw, 13px); }
   .c-grid.tags { grid-template-columns: minmax(0, 1fr); }
   .c-grid.tags .c-card { padding: 2vw; border-radius: 3.4vw; gap: 3vw; }
-  .c-grid.tags .c-pic { height: 13vw; max-height: none; } .c-grid.tags .c-pic.ini { font-size: 6vw; }
+  .c-grid.tags .c-pic { width: 13vw; height: 13vw; } .c-grid.tags .c-pic.ini { font-size: 6vw; }
+  .c-grid.tags .c-txt { font-size: inherit; }
   .i-band { height: 18vw; }
   .intro, .intro.no-photo { grid-template-columns: minmax(0, 1fr); gap: 3vh; padding: 0; }
   .i-photo, .i-curtain { height: auto; width: calc(100% - 6vw); order: -1; justify-self: center; margin: 3vw; }
@@ -399,26 +436,30 @@ body.stage {
   .p1 .pd-step, .p2 .pd-step, .p3 .pd-step { height: 14vw; border-radius: 3vw; }
   .p1 .pd-step span, .p2 .pd-step span, .p3 .pd-step span { font-size: 9vw; }
   .pd-pic, .p1 .pd-pic { width: 46vw; } .many .pd-pic, .p1.many .pd-pic { width: 26vw; } .crowd .pd-pic, .p1.crowd .pd-pic { width: 20vw; }
-  .many .person, .crowd .person { max-width: 28vw; }
-  .pname, .p1 .pname { font-size: clamp(15px, 4.8vw, 22px); max-width: 80vw; } .many .pname, .crowd .pname { font-size: clamp(11px, 3.4vw, 15px); }
+  .many .person, .crowd .person { width: auto; max-width: 28vw; }
+  .podium:has(.many) .p1 .pd-step, .podium:has(.many) .p2 .pd-step, .podium:has(.many) .p3 .pd-step { height: 14vw; }
+  .podium:has(.many) .pd-step span { font-size: 9vw; }
+  .pname, .p1 .pname { font-size: clamp(15px, 4.8vw, 22px); max-width: 80vw; } .many .pname, .p1.many .pname, .crowd .pname { font-size: clamp(13px, 3.6vw, 16px); }
   .pvotes { font-size: clamp(12px, 3.6vw, 16px); } .pvotes b { font-size: clamp(20px, 7vw, 30px); } .psplit { font-size: clamp(11px, 3vw, 14px); }
   .tie { font-size: clamp(12px, 3.4vw, 15px); padding: 1vw 3vw; } .q { font-size: 22vw; } .drum { font-size: clamp(16px, 5vw, 22px); }
   .pd-none { font-size: clamp(13px, 3.8vw, 17px); }
   /* corner buttons sit under the page instead of floating over cards while it scrolls */
   .fs-btn { display: none; }
   .home-btn { position: relative; left: auto; bottom: auto; display: block; width: max-content; margin: 0 auto 2vh; }
-  body.stage .snd-btn { position: relative; right: auto; bottom: auto; display: grid; margin: 0 auto 4vh; opacity: 1; width: 38px; height: 38px; }
+  .corner-r { position: static; justify-content: center; margin: 0 auto 4vh; }
+  body.stage .snd-btn { opacity: 1; width: 38px; height: 38px; }
   body.stage .snd-btn svg { width: 19px; height: 19px; }
   body.stage .hype-hint { font-size: 14px; padding: 8px 14px; bottom: 3vw; }
 }
 /* phones held sideways and other short windows: the page scrolls instead of cutting rows off */
 @media (max-height: 500px) {
   body.stage { overflow: auto; height: auto; min-height: 100vh; }
-  body.stage .stage-in { height: auto; min-height: calc(100vh - 6vh); }
+  body.stage .stage-in { height: auto; min-height: calc(100vh - 6vh); margin-bottom: 3vh; }
   body.stage .live, body.stage .s-body, body.stage .lobby, body.stage .intro, body.stage .reveal { flex: none; min-height: 84vh; }
   body.stage .home-btn { padding: 4px 12px; font-size: 13px; position: relative; left: auto; bottom: auto; display: inline-block; margin: 0 0 3vh 3vw; vertical-align: middle; }
   body.stage .fs-btn { display: none; }
-  body.stage .snd-btn { width: 34px; height: 34px; position: relative; right: auto; bottom: auto; display: inline-grid; margin: 0 0 3vh 12px; vertical-align: middle; opacity: 1; }
+  body.stage .corner-r { position: static; display: inline-flex; margin: 0 0 3vh 12px; vertical-align: middle; }
+  body.stage .snd-btn { width: 34px; height: 34px; opacity: 1; }
   body.stage .snd-btn svg { width: 17px; height: 17px; }
   body.stage .hype-hint { font-size: 13px; padding: 6px 12px; }
 }
