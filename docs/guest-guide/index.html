@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือแขก · เข้าร่วมโหวตและส่งประกวดชุด </title>
+<style>
+/* Fonts: Mitr, Fredoka (Google Fonts, OFL 1.1) and Anuphan (@fontsource, OFL 1.1), copied from the app */
+@font-face{font-family:'Mitr';font-weight:400;src:url(assets/fonts/mitr-thai-400.woff2) format('woff2');unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:'Mitr';font-weight:400;src:url(assets/fonts/mitr-latin-400.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:'Mitr';font-weight:500;src:url(assets/fonts/mitr-thai-500.woff2) format('woff2');unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:'Mitr';font-weight:500;src:url(assets/fonts/mitr-latin-500.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:'Mitr';font-weight:600;src:url(assets/fonts/mitr-thai-600.woff2) format('woff2');unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:'Mitr';font-weight:600;src:url(assets/fonts/mitr-latin-600.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:'Fredoka';font-weight:500 700;src:url(assets/fonts/fredoka-latin-500.woff2) format('woff2')}
+@font-face{font-family:'Anuphan';font-weight:400;src:url(assets/fonts/anuphan-thai-400-normal.woff2) format('woff2');unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:'Anuphan';font-weight:400;src:url(assets/fonts/anuphan-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:'Anuphan';font-weight:600;src:url(assets/fonts/anuphan-thai-600-normal.woff2) format('woff2');unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:'Anuphan';font-weight:600;src:url(assets/fonts/anuphan-latin-600-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:'Anuphan';font-weight:700;src:url(assets/fonts/anuphan-thai-700-normal.woff2) format('woff2');unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:'Anuphan';font-weight:700;src:url(assets/fonts/anuphan-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+
+:root{
+  --curtain1:#0A4F5C; --curtain2:#12808F; --cream:#FFFBF4; --primary:#0B6E7E; --gold:#FFD27A; --gold-ink:#5A3A00;
+  --cyan:#31C1D7; --ink:#10282E; --muted:#4A6369; --line:#D5E7EA; --soft:#E8F5F7; --warn:#FFF1D6; --warn-ink:#7A4B00; --pink:#FF4F7A;
+}
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:'Anuphan',sans-serif;color:var(--ink);background:#7d8f93;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;position:relative;overflow:hidden;background:var(--cream);margin:0 auto;display:flex;flex-direction:column;page-break-after:always;break-after:page}
+.page:last-child{page-break-after:auto;break-after:auto}
+@media screen{body{padding:8mm 0}.page{margin:0 auto 8mm;box-shadow:0 2mm 8mm rgba(0,0,0,.3)}}
+p,li{font-size:11pt;line-height:1.45}
+
+/* ---------- header band ---------- */
+.hd{position:relative;color:#fff;padding:6mm 10mm 0;height:48mm;flex:none;
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,0) 0 6mm,rgba(255,255,255,.06) 6mm 9mm,rgba(0,0,0,.08) 9mm 12mm),linear-gradient(160deg,var(--curtain1),var(--curtain2))}
+.hd::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:6mm;background:var(--cream);border-radius:6mm 6mm 0 0}
+.hd .row{display:flex;gap:5mm;align-items:center;min-height:35mm}
+.hd .txt{flex:1;min-width:0;max-width:118mm;position:relative;z-index:2}
+.brand{display:flex;align-items:center;gap:3mm;margin-bottom:1.6mm}
+.logo{display:inline-flex;align-items:center;background:var(--cream);border-radius:10mm;padding:1.3mm 3.4mm}
+.logo img{height:5.6mm;display:block}
+.kick{font-family:'Fredoka','Mitr',sans-serif;font-weight:600;letter-spacing:.3em;font-size:9pt;color:var(--gold);text-transform:uppercase;margin:0}
+.hd h1{font-family:'Mitr',sans-serif;font-weight:600;font-size:30pt;line-height:1.15;margin:0}
+.hd .sub{font-size:12.5pt;margin:.6mm 0 0}
+.qrbox{flex:none;width:34mm;height:34mm;border:.7mm dashed var(--gold);border-radius:4mm;background:rgba(255,255,255,.12);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:2mm;position:relative;z-index:2}
+.qrbox b{font-family:'Mitr',sans-serif;font-weight:500;font-size:10.5pt;line-height:1.25;color:#fff}
+.qrbox small{display:block;font-size:8pt;color:var(--gold);margin-top:1.2mm;line-height:1.3}
+.qrbox.qr-on{margin-left:auto;width:31mm;height:auto;border:none;background:#fff;padding:2mm 2mm 1.6mm;border-radius:3.5mm;box-shadow:0 1mm 3mm rgba(0,0,0,.25)}
+.qrbox.qr-on img{width:100%;height:auto;display:block;image-rendering:pixelated}
+.qrbox.qr-on small{color:#0A4F5C;font-family:'Mitr',sans-serif;font-weight:500;font-size:8.5pt;line-height:1.2;margin-top:1.2mm}
+.mascot{position:absolute;right:47mm;bottom:2.2mm;height:40mm;z-index:1}
+
+.body{flex:1;padding:1mm 10mm 0;display:flex;flex-direction:column;gap:2.2mm;min-height:0}
+.ft{flex:none;margin:2.6mm 10mm 5mm;background:var(--soft);border-radius:4mm;padding:2.2mm 4mm;display:flex;align-items:center;gap:3mm}
+.ft svg{flex:none;width:7mm;height:7mm;color:var(--primary)}
+.ft p{margin:0}
+
+/* ---------- shared bits ---------- */
+.num{flex:none;width:12mm;height:12mm;border-radius:50%;background:var(--gold);color:var(--gold-ink);font-family:'Fredoka',sans-serif;font-weight:600;font-size:24pt;line-height:12mm;text-align:center;box-shadow:0 0 0 .9mm #fff,0 0 0 1.4mm var(--gold)}
+.btn{display:inline-block;font-family:'Anuphan',sans-serif;font-weight:700;background:var(--primary);color:#fff;border-radius:5mm;padding:0 2.2mm;line-height:1.45;white-space:nowrap;font-size:10.5pt}
+.btn.g{background:var(--gold);color:var(--gold-ink)}
+.btn.o{background:#fff;color:var(--primary);box-shadow:inset 0 0 0 .3mm var(--primary)}
+.btn.live{background:var(--curtain1)}
+.btn.live i{font-style:normal;color:#FF6B7E}
+.note{background:var(--soft);border-radius:3mm;padding:1.3mm 2.6mm;display:flex;gap:2mm;align-items:flex-start}
+.note svg{flex:none;width:5mm;height:5mm;margin-top:.6mm;color:var(--primary)}
+.note.w{background:var(--warn);color:var(--warn-ink)}
+.note.w svg{color:var(--warn-ink)}
+.note p{margin:0}
+ul.k{list-style:none;margin:0;padding:0}
+ul.k li{position:relative;padding-left:4.4mm;margin-bottom:.6mm}
+ul.k li::before{content:"";position:absolute;left:.5mm;top:2.15mm;width:2mm;height:2mm;border-radius:50%;background:var(--cyan)}
+.draft{position:absolute;top:2.4mm;left:50%;transform:translateX(-50%);font-size:7.5pt;background:var(--pink);color:#fff;border-radius:2mm;padding:.4mm 2mm;font-weight:700;z-index:5}
+
+/* phone frames holding cropped real screenshots; --y = how far down the screenshot the window starts */
+.phone{flex:none;width:var(--w,44mm);height:var(--h,60mm);border-radius:5.4mm;background:#132A30;padding:1.5mm;box-shadow:0 1.2mm 3mm rgba(0,0,0,.22);position:relative}
+.phone.cut{border-radius:5.4mm 5.4mm 0 0;padding-bottom:0}
+.phone.cut .scr{border-radius:3.9mm 3.9mm 0 0}
+.scr{width:100%;height:100%;border-radius:3.9mm;overflow:hidden;background:var(--cream);position:relative}
+.shot{position:relative;transform:translateY(calc(-1 * var(--y,0%)))}
+.shot img{width:100%;display:block}
+.tap{position:absolute;width:var(--s,8mm);height:var(--s,8mm);margin:calc(var(--s,8mm) / -2) 0 0 calc(var(--s,8mm) / -2);border-radius:50%;border:.7mm solid var(--pink);box-shadow:0 0 0 .9mm rgba(255,79,122,.22)}
+.tap.wide{width:var(--tw,36mm);border-radius:6mm;margin-left:calc(var(--tw,36mm) / -2)}
+.tablet{flex:none;width:var(--w,46mm);border-radius:3mm;background:#132A30;padding:1.4mm;box-shadow:0 1.2mm 3mm rgba(0,0,0,.22)}
+.tablet img{width:100%;display:block;border-radius:1.6mm}
+.cap{font-size:9pt;color:var(--muted);text-align:center;margin-top:1mm;line-height:1.3}
+.arrow{flex:none;width:6mm;height:8mm;color:var(--cyan)}
+
+/* ---------- page 1: timeline rows ---------- */
+.tl{display:flex;flex-direction:column;gap:2.6mm;flex:1;min-height:0;position:relative}
+.tl::before{content:"";position:absolute;left:10.2mm;top:10mm;bottom:10mm;width:1.2mm;border-radius:1mm;background:repeating-linear-gradient(180deg,var(--cyan) 0 3mm,transparent 3mm 5mm)}
+.rw{background:#fff;border:.35mm solid var(--line);border-radius:5mm;display:flex;gap:4mm;padding:3.4mm 4mm 0 3.6mm;overflow:hidden;position:relative;box-shadow:0 .8mm 2.4mm rgba(11,110,126,.08);flex:1 1 0;min-height:0}
+.rw.big{flex:1.56 1 0}
+.rw .num{margin-top:.4mm}
+.rc{flex:1;min-width:0;padding-bottom:3mm;display:flex;flex-direction:column}
+.rc h2{font-family:'Mitr',sans-serif;font-weight:600;font-size:19pt;line-height:1.15;margin:0;color:var(--curtain1)}
+.rc h2 small{font-family:'Anuphan',sans-serif;font-weight:600;font-size:11pt;color:var(--muted);margin-left:2mm}
+.rc p{margin:.9mm 0 0}
+.rc .note{margin-top:auto}
+.rc ul.k{margin-top:1.2mm}
+.rc ol.k1{margin:1.2mm 0 2mm;padding-left:5mm}.rc ol.k1 li{line-height:1.55;margin-bottom:.6mm}
+.vis{flex:none;display:flex;align-items:flex-start;gap:2.6mm;align-self:stretch}
+.vis .phone.cut{height:100%}
+.ways{display:grid;grid-template-columns:1fr;gap:2.4mm;margin:1.6mm 0 2mm}
+.way.dk{display:flex;gap:3.4mm;align-items:center}
+.way.dk .tablet{--w:40mm}
+.way{background:var(--soft);border-radius:3.4mm;padding:1.8mm 2.4mm}
+.way .wi{display:flex;align-items:center;gap:1.6mm;font-family:'Mitr',sans-serif;font-weight:500;font-size:11.5pt;color:var(--curtain1);margin-bottom:.4mm;white-space:nowrap}
+.way .wi svg{width:5.6mm;height:5.6mm;flex:none;color:var(--primary)}
+.way p{margin:0}
+.way ol{margin:0;padding-left:4.6mm}
+.chat{background:#fff;height:100%;padding:2.2mm 2mm;font-size:6.4pt;line-height:1.35;color:#1d2b30}
+.chat .ch{display:flex;align-items:center;gap:1.4mm;border-bottom:.3mm solid #e6ecee;padding-bottom:1.6mm;margin-bottom:2mm;font-weight:700;font-size:7pt}
+.chat .av{width:5mm;height:5mm;border-radius:1.2mm;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:6pt}
+.chat .msg{display:flex;gap:1.4mm}.chat .msg b{font-size:6.6pt;display:block}.chat .msg p{margin:.3mm 0 1.4mm;font-size:6.2pt!important;line-height:1.3!important}
+.chat .card{width:100%;border-radius:1.4mm;border:.3mm solid #dfe6e8;display:block}
+.way ol li{line-height:1.5}
+.desk{display:flex;flex-direction:column;align-items:center;padding-top:2mm}
+
+/* ---------- page 2: six-step grid ---------- */
+.g6{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm 6.4mm;flex:none}
+.st{background:#fff;border:.35mm solid var(--line);border-radius:5mm;padding:3mm 3.4mm 2.6mm;position:relative;display:flex;flex-direction:column;align-items:center;box-shadow:0 .8mm 2.4mm rgba(11,110,126,.08)}
+.st .sh{align-self:stretch;display:flex;align-items:center;gap:2.4mm;margin-bottom:2.2mm}
+.st .num{width:10mm;height:10mm;line-height:10mm;font-size:19pt}
+.st h3{font-family:'Mitr',sans-serif;font-weight:600;font-size:14pt;line-height:1.15;margin:0;color:var(--curtain1)}
+.st p{margin:2mm 0 0;align-self:stretch}
+.st:not(:nth-child(3n))::after{content:"";position:absolute;right:-6.1mm;top:50%;width:5.6mm;height:8mm;margin-top:-4mm;
+  background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14'%3E%3Cpath d='M2 1.5l6 5.5-6 5.5' fill='none' stroke='%2331C1D7' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.bottom{display:grid;grid-template-columns:1.25fr 1fr;gap:3mm;flex:1;min-height:0}
+.booth{background:linear-gradient(160deg,var(--curtain1),var(--curtain2));color:#fff;border-radius:5mm;padding:3.4mm 0 0 4mm;display:flex;gap:3mm;min-height:0;overflow:hidden}
+.booth h3{font-family:'Mitr',sans-serif;font-weight:600;font-size:15pt;margin:0;line-height:1.2}
+.booth h3 span{font-family:'Fredoka',sans-serif;letter-spacing:.2em;font-size:8.5pt;color:var(--gold);margin-left:1.6mm;font-weight:600}
+.booth ol{margin:1.6mm 0 0;padding:0;list-style:none;counter-reset:b}
+.booth ol li{counter-increment:b;position:relative;padding-left:7mm;margin-bottom:1.2mm}
+.booth ol li::before{content:counter(b);position:absolute;left:0;top:.5mm;width:5.2mm;height:5.2mm;border-radius:50%;background:var(--gold);color:var(--gold-ink);font-family:'Fredoka',sans-serif;font-weight:600;font-size:10pt;line-height:5.2mm;text-align:center}
+.booth .btn{background:var(--cream);color:var(--primary)}
+.booth .phones{display:flex;gap:2.4mm;align-items:flex-start;flex:none;padding-right:3.4mm}
+.booth .phone.cut{height:100%;background:#0b1f24}
+.tips{background:#fff;border:.35mm solid var(--line);border-radius:5mm;padding:3.2mm 4mm 2mm}
+.tips h3{font-family:'Mitr',sans-serif;font-weight:600;font-size:15pt;margin:0 0 1.6mm;color:var(--curtain1);display:flex;gap:2mm;align-items:center;line-height:1.2}
+.tips h3 svg{width:6.6mm;height:6.6mm;color:var(--gold-ink);background:var(--gold);border-radius:50%;padding:1mm}
+.tip{display:flex;gap:2.2mm;margin-bottom:1.4mm}
+.tip svg{flex:none;width:5.6mm;height:5.6mm;color:var(--primary);margin-top:.5mm}
+.tip p{margin:0}
+</style>
+</head>
+<body>
+
+<!-- ======================= PAGE 1: joining and voting ======================= -->
+<section class="page" aria-label="หน้า 1 เข้าร่วมโหวต">
+  
+  <header class="hd">
+    <div class="row">
+      <div class="txt">
+        <div class="brand"><span class="logo"><img src="assets/img/beneat-logo.png" alt="BeNeat"></span><p class="kick">Staff Party · Vote</p></div>
+        <h1>เข้าร่วมโหวต</h1>
+        <p class="sub">ใช้มือถือของคุณเอง ไม่ต้องลงแอป · 5 ขั้นง่าย ๆ</p>
+      </div>
+      <img class="mascot" src="assets/img/maid.png" alt="">
+      <div class="qrbox qr-on"><img src="assets/event-qr.svg" alt="QR เข้างาน beneat-contest-vote.beneat-test.com"><small>สแกนเพื่อเข้างาน</small></div>
+    </div>
+  </header>
+
+  <div class="body">
+    <div class="tl">
+      <!-- 1 -->
+      <article class="rw big">
+        <span class="num">1</span>
+        <div class="rc">
+          <h2>รับบัตรโหวตทาง Slack<small>บัตรเป็นรูป ใช้ได้ตลอดงาน</small></h2>
+          <ol class="k1">
+            <li>เปิด <b>Slack</b> ดูข้อความส่วนตัว (DM) จากผู้จัดงาน จะมี<b>รูปบัตรโหวต</b>ของคุณ</li>
+            <li>กดที่รูป แล้ว<b>บันทึกรูปลงเครื่อง</b> (Save image)</li>
+            <li>รูปบัตรมี <b>QR</b> และ<b>รหัส 8 ตัว</b> ใช้เข้าหน้าโหวตในขั้นต่อไป</li>
+          </ol>
+          <div class="note w"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v6M12 16.5v.5"/></svg>
+            <p><b>คนละ 1 ใบ</b> · บัตรคือสิทธิ์โหวตของคุณ <b>อย่าโพสต์หรือส่งต่อ</b></p></div>
+        </div>
+        <div class="vis">
+          <div class="phone cut" style="--w:42mm"><div class="scr"><div class="chat">
+            <div class="ch"><span class="av">#</span>Staff Party</div>
+            <div class="msg"><span class="av">SP</span><div style="flex:1;min-width:0"><b>ผู้จัดงาน</b><p>บัตรโหวตของคุณ คนละ 1 ใบ อย่าส่งต่อนะ</p>
+              <img class="card" src="assets/shots/card-sample.png" alt="รูปบัตรโหวตใน Slack"></div></div>
+          </div></div></div>
+        </div>
+      </article>
+
+      <!-- 2 -->
+      <article class="rw">
+        <span class="num">2</span>
+        <div class="rc">
+          <h2>เข้าหน้าโหวต<small>ใช้รูปบัตรที่บันทึกไว้</small></h2>
+          <p>สแกน <b>QR มุมขวาบน</b> กด <span class="btn g">ลงชื่อโหวต</span> แล้ว</p>
+          <ul class="k">
+            <li>กด <span class="btn o">ใช้รูปบัตรที่บันทึกไว้</span> แล้วเลือกรูปบัตรในเครื่อง</li>
+            <li><b>หรือ</b> พิมพ์<b>รหัส 8 ตัว</b>บนบัตร แล้วกด <span class="btn">เข้าร่วม</span></li>
+            <li>เปิด Slack บน<b>คอม</b>? ใช้กล้องมือถือสแกน QR ในรูปบัตรบนจอได้เลย</li>
+          </ul>
+        </div>
+        <div class="vis"><div class="phone cut" style="--w:42mm"><div class="scr"><div class="shot" style="--y:13%"><img src="assets/shots/15-join.png" alt="หน้าเข้าร่วมงาน กรอกรหัส 8 ตัว"><span class="tap wide" style="left:50%;top:49.6%;--tw:37mm;--s:6.6mm"></span></div></div></div></div>
+      </article>
+
+      <!-- 3 -->
+      <article class="rw">
+        <span class="num">3</span>
+        <div class="rc">
+          <h2>กรอกชื่อ เลือกแผนก<small>ทำครั้งเดียว</small></h2>
+          <p>หน้า <b>“ข้อมูลของคุณ”</b> ใส่ชื่อหรือชื่อเล่น เลือกแผนก แล้วกด <span class="btn">เริ่มโหวต</span> · แก้ทีหลังได้ที่ <b>“สวัสดี ชื่อ ✎ แก้”</b></p>
+          <div class="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            <p>ชื่อของคุณ<b>ไม่ขึ้นจอใหญ่</b> และ<b>ไม่มีใครเห็นว่าคุณโหวตใคร</b></p></div>
+        </div>
+        <div class="vis"><div class="phone cut" style="--w:42mm"><div class="scr"><div class="shot" style="--y:16%"><img src="assets/shots/06-profile-filled.png" alt="หน้าข้อมูลของคุณ กรอกชื่อและแผนก"><span class="tap wide" style="left:50%;top:52.3%;--tw:37mm;--s:7mm"></span></div></div></div></div>
+      </article>
+
+      <!-- 4 -->
+      <article class="rw">
+        <span class="num">4</span>
+        <div class="rc">
+          <h2>โหวต<small>เปลี่ยนใจได้จนกว่าหัวข้อจะปิด</small></h2>
+          <ul class="k">
+            <li>เลือกหัวข้อ <b>แตะแถว</b>คนที่ชอบ (<b>แตะรูป</b> = ดูรูปใหญ่) แล้วกด <span class="btn g">ส่งโหวต</span></li>
+            <li>ขึ้น <b>“บันทึกโหวตแล้ว”</b> = เรียบร้อย · อยากเปลี่ยน กด <b>“เปลี่ยนใจ”</b> นับครั้งล่าสุด</li>
+          </ul>
+          <div class="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>
+            <p>ดูเวลาที่เหลือ <b>“ปิดใน 14:16”</b> · หมดเวลาแล้วโหวตไม่ได้</p></div>
+        </div>
+        <div class="vis"><div class="phone cut" style="--w:42mm"><div class="scr"><div class="shot" style="--y:56%"><img src="assets/shots/09-topic-picked.png" alt="หน้าเลือกผู้เข้าประกวด ปุ่มส่งโหวต"><span class="tap wide" style="left:50%;top:95.5%;--tw:37mm;--s:6.6mm"></span></div></div></div></div>
+      </article>
+
+      <!-- 5 -->
+      <article class="rw">
+        <span class="num">5</span>
+        <div class="rc">
+          <h2>เชียร์ &amp; ดูคะแนน<small>ช่วงแนะนำผู้เข้าประกวด</small></h2>
+          <p><b>แถบเชียร์</b>ขึ้นล่างจอ กด emoji หรือ <span class="btn o">พิมพ์ข้อความขึ้นจอ</span> ลอยบนจอใหญ่ <b>ไม่แสดงชื่อคุณ</b></p>
+          <p>หน้าแรกของงาน กด <span class="btn live"><i>●</i> LIVE · Live Score</span> ดูคะแนนบนมือถือ</p>
+          <div class="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>
+            <p>แล้วรอลุ้นประกาศผลบนจอใหญ่!</p></div>
+        </div>
+        <div class="vis"><div class="phone cut" style="--w:42mm"><div class="scr"><div class="shot" style="--y:64%"><img src="assets/shots/12-cheer.png" alt="แถบเชียร์ล่างจอ emoji และพิมพ์ข้อความขึ้นจอ"><span class="tap wide" style="left:50%;top:89%;--tw:39mm;--s:6.6mm"></span></div></div></div></div>
+      </article>
+    </div>
+  </div>
+
+  <footer class="ft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17v.5"/></svg>
+    <p><b>ติดปัญหา?</b> ไม่ได้รับบัตร หรือเข้าไม่ได้ <b>แจ้งที่จุดลงทะเบียน</b> · ส่งรูปชุดเข้าประกวด ดูด้านหลัง →</p></footer>
+</section>
+
+<!-- ======================= PAGE 2: costume entries + photo booth ======================= -->
+<section class="page" aria-label="หน้า 2 ส่งประกวดชุด">
+  
+  <header class="hd">
+    <div class="row">
+      <div class="txt">
+        <div class="brand"><span class="logo"><img src="assets/img/beneat-logo.png" alt="BeNeat"></span><p class="kick">Best Costume</p></div>
+        <h1>ส่งประกวดชุด</h1>
+        <p class="sub">ถ่ายรูปชุดของคุณส่งเข้าประกวด · ไม่ต้องลงชื่อโหวตก่อน</p>
+      </div>
+      <img class="mascot" src="assets/img/maid.png" alt="">
+      <div class="qrbox qr-on"><img src="assets/event-qr.svg" alt="QR เข้างาน beneat-contest-vote.beneat-test.com"><small>สแกนเพื่อเข้างาน</small></div>
+    </div>
+  </header>
+
+  <div class="body">
+    <div class="g6">
+      <div class="st">
+        <div class="sh"><span class="num">1</span><h3>เปิดหน้าแรก</h3></div>
+        <div class="phone" style="--w:43mm;--h:47mm"><div class="scr"><div class="shot" style="--y:2%"><img src="assets/shots/01-landing.png" alt="หน้าแรกของงาน ปุ่มส่งประกวดชุด"><span class="tap wide" style="left:73.6%;top:42.5%;--tw:20mm;--s:13.5mm"></span></div></div></div>
+        <p>สแกน QR ของงาน แล้วกด <span class="btn o">ส่งประกวดชุด</span></p>
+      </div>
+      <div class="st">
+        <div class="sh"><span class="num">2</span><h3>เลือกหัวข้อ</h3></div>
+        <div class="phone" style="--w:43mm;--h:47mm"><div class="scr"><div class="shot" style="--y:8%"><img src="assets/shots/20-contest-topics.png" alt="การ์ดหัวข้อประกวด ปุ่มส่งรูปเข้าหัวข้อนี้"><span class="tap wide" style="left:50%;top:41.7%;--tw:39mm;--s:7mm"></span></div></div></div>
+        <p>การ์ดละ 1 หัวข้อ กด <span class="btn">ส่งรูปเข้าหัวข้อนี้</span></p>
+      </div>
+      <div class="st">
+        <div class="sh"><span class="num">3</span><h3>ถ่าย / เลือกรูป</h3></div>
+        <div class="phone" style="--w:43mm;--h:47mm"><div class="scr"><div class="shot" style="--y:24%"><img src="assets/shots/21-form-start.png" alt="ปุ่มถ่ายรูปประกวด และเลือกรูปจากคลังภาพ"><span class="tap wide" style="left:50%;top:62.9%;--tw:39mm;--s:8mm"></span></div></div></div>
+        <p>กด <span class="btn">ถ่ายรูปประกวด</span> แล้วกดปุ่มกลม นับ 5 วิ หรือ <span class="btn o">เลือกรูปจากคลังภาพ</span></p>
+      </div>
+      <div class="st">
+        <div class="sh"><span class="num">4</span><h3>กรอกข้อมูล</h3></div>
+        <div class="phone" style="--w:43mm;--h:47mm"><div class="scr"><div class="shot" style="--y:47%"><img src="assets/shots/24b-form-bottom.png" alt="ฟอร์มชื่อ แผนก Concept และปุ่มส่งประกวด"><span class="tap wide" style="left:50%;top:91.9%;--tw:39mm;--s:7.5mm"></span></div></div></div>
+        <p>ใส่ <b>ชื่อ · แผนก · Concept</b> แล้วกด <span class="btn">ส่งประกวด</span> (ถ้าเข้าโหวตแล้ว ชื่อและแผนกเติมให้)</p>
+      </div>
+      <div class="st">
+        <div class="sh"><span class="num">5</span><h3>ส่งแล้ว!</h3></div>
+        <div class="phone" style="--w:43mm;--h:47mm"><div class="scr"><div class="shot" style="--y:15%"><img src="assets/shots/25-sent.png" alt="ส่งประกวดแล้ว"></div></div></div>
+        <p>แล้วแต่หัวข้อ: รูป<b>ขึ้นทันที</b> หรือ<b>รอแอดมินตรวจ</b>ก่อน</p>
+      </div>
+      <div class="st">
+        <div class="sh"><span class="num">6</span><h3>ดูสถานะ · แก้ไข</h3></div>
+        <div class="phone" style="--w:43mm;--h:47mm"><div class="scr"><div class="shot" style="--y:46%"><img src="assets/shots/26-my-entry.png" alt="การ์ดหัวข้อที่ส่งแล้ว สถานะ และปุ่มแก้ไข เปลี่ยนรูป"><span class="tap wide" style="left:50%;top:80.6%;--tw:39mm;--s:7.5mm"></span></div></div></div>
+        <p>กด <span class="btn o">แก้ไข / เปลี่ยนรูป</span> ได้จนกว่าหัวข้อจะปิดโหวต · <b>หัวข้อละ 1 รูป</b></p>
+      </div>
+    </div>
+
+    <div class="bottom">
+      <div class="booth">
+        <div style="flex:1;min-width:0;padding-bottom:2.6mm">
+          <h3>ถ่ายรูปสนุกๆ<span>PHOTO BOOTH</span></h3>
+          <ol>
+            <li>หน้าแรก กด <span class="btn">ถ่ายรูปสนุกๆ</span> เลือกกรอบและจำนวนรูป</li>
+            <li>กด <span class="btn">เริ่มถ่าย</span> แล้วกดถ่ายทีละรูป นับ 3-2-1</li>
+            <li>ชอบแล้วกด <span class="btn">บันทึกรูป</span> เก็บลงเครื่อง</li>
+          </ol>
+        </div>
+        <div class="phones">
+          <div class="phone cut" style="--w:30mm"><div class="scr"><div class="shot" style="--y:15%"><img src="assets/shots/32-booth-result.png" alt="ได้รูปแล้ว กดบันทึกรูป"></div></div></div>
+        </div>
+      </div>
+      <div class="tips">
+        <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>เคล็ดลับ</h3>
+        <div class="tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><p>มือถือถามเรื่องกล้อง กด <b>“อนุญาต”</b> · เผลอปฏิเสธ? แตะ “aA” หรือแม่กุญแจที่แถบที่อยู่ แล้วอนุญาตกล้อง</p></div>
+        <div class="tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10M7 21h10M8 3v4l4 5-4 5v4M16 3v4l-4 5 4 5v4"/></svg><p>ระหว่าง <b>“กำลังส่ง…”</b> อย่าเพิ่งปิดหน้า</p></div>
+        <div class="tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><p>ติดปัญหา <b>แจ้งที่จุดลงทะเบียน</b></p></div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="ft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg>
+    <p>เมื่อเปิดโหวต เพื่อน ๆ โหวตให้รูปของคุณได้ในหน้าโหวต · ขอให้โชคดี!</p></footer>
+</section>
+
+<script>
+// fit pages to narrow screens (phones); print uses the real A4 size
+(function () {
+  function fit() {
+    var px = 210 * 96 / 25.4, w = document.documentElement.clientWidth;
+    var z = w < px + 16 ? (w - 8) / px : 1;
+    document.querySelectorAll('.page').forEach(function (p) { p.style.zoom = z === 1 ? '' : z; });
+  }
+  if (!matchMedia('print').matches) { window.addEventListener('resize', fit); fit(); }
+  window.addEventListener('beforeprint', function () { document.querySelectorAll('.page').forEach(function (p) { p.style.zoom = ''; }); });
+})();
+</script>
+</body>
+</html>

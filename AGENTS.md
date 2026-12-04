@@ -6,22 +6,27 @@ People should start with [README.md](README.md).
 ## What this is
 
 A contest voting app for company parties. One Node process serves the pages: the party landing page and photo booth
-(`/`), guests' voting (`/vote`), admin (`/admin`), the big
-screen (`/screen`), and the registration desk (`/checkin`, admin) with its claim page (`/claim`). State is kept in
-memory and written to `data/db.json`.
+(`/`), guests' voting (`/vote`), admin (`/admin`), printable code cards (`/print`, admin), the big screen
+(`/screen`), and the registration desk (`/checkin`, admin) with its claim page (`/claim`). State is kept in memory and
+written to `data/db.json` (photos in `data/uploads/`).
 
 | Path | What it holds |
 |---|---|
 | `server.js` | HTTP server, API, rules, rate limits, email queue |
 | `smtp.js` | Small SMTP client for Gmail and company servers (no nodemailer) |
 | `env.js` | Loads `.env`; values from the real environment win |
-| `public/` | Pages and browser code. `js/common.js` has the shared live-update logic, `js/pow.js` the name-mode puzzle |
+| `public/` | Pages and browser code. `js/common.js` has the shared live-update logic, `js/pow.js` the name-mode puzzle, `js/buddy.js` the otter beside the sign-in card |
+| `public/js/cardimage.js` | Draws the vote card picture (event name, signed QR, code): the same image on `/claim` ("บันทึกรูปบัตร") and in the admin ZIP |
+| `public/js/cardzip.js` | Admin "ดาวน์โหลดรูปบัตร (ZIP)": one PNG per printed code plus `index.csv`, built in the browser from `GET /api/admin/codes?qr=1` (no ZIP library) |
+| `public/print.html`, `js/print.js` | Printable code cards, 21 per A4 sheet |
 | `public/index.html`, `js/party.js`, `js/frames.js`, `css/party.css` | Landing page, photo booth and costume entries (from the "Staff Party" design); `fonts/party/` holds its fonts (OFL) |
-| `docs/checkin-guide.md` | Thai guide for registration-desk staff |
+| `docs/` | Thai guides for the people running the event: `user-guide.md` (+ PDF), `checkin-guide.md` (desk staff), `guest-guide/` (guest handout, PDF/PNG + HTML source), `event-day-checklist.md`, `troubleshooting.md`, `sales-table-sheet.md`, `screen-operator-guide.md`. Not copied into the Docker image (`.dockerignore`) |
+| `SECURITY.md` | What was checked, what passed, accepted limits, what is not tested yet |
+| `.env.example` | Settings template with every variable explained (no real secrets) |
 | `Dockerfile`, `compose.yaml` | Container run; data in the `/data` volume |
 | `scripts/smoke-test.js` | End-to-end test, including 200 simultaneous voters and email via a local Brevo stand-in |
 | `scripts/mail-test.js` | Gmail/SMTP tests against local stand-in mail servers (needs `openssl`) |
-| `scripts/demo.js` | Sample data on port 3456, admin password `demo` |
+| `scripts/demo.js` | Sample data on port 3456 (or `PORT`), admin password `demo` |
 | `tools/slack-cards/` | `send-cards.js` sends each person their card picture (from the admin ZIP) in a Slack DM; `README.md` is the event-day runbook. Token only from `SLACK_BOT_TOKEN`; tested in the smoke test |
 
 ## Commands
@@ -44,14 +49,21 @@ Run both tests before you finish any change, and say plainly if you could not ru
   **English**.
 - Settings come from environment variables or `.env`. Never commit `.env` or `data/`.
 - Tests must not contain real or fixed passwords; generate them at run time.
-- Update `README.md` when behaviour or settings change.
+- Update `README.md` when behaviour or settings change, and the Thai guides in `docs/` when the screens, buttons or
+  steps they describe change (their button names are quoted exactly).
+- The admin page has two layouts. At 1440 px and wider (`WIDE` in `admin.js`, kept in step with the `min-width` in
+  `admin.css`) it is a control panel: topic list left, **one** opened topic right (opening another replaces it),
+  screen controls beside the cheer card, results picker left, the two settings groups side by side. The
+  one-open-topic rule applies only there; below 1440 px any number of topics open in place in one column. `/vote` on a
+  desktop is a 760 px column with contestants two per row; guests are mostly on phones.
 
 ## Do not undo these
 
 Each line below fixes a real problem found by a security check. Keep it working, and keep or extend its test.
 
 - **The server enforces every rule.** Picks per topic, closed topics, the entry method and change-of-mind are checked
-  in `server.js`, never only in the browser.
+  in `server.js`, never only in the browser. A topic with "ให้แขกโหวต" off (`topic.guestVoting === false`, a
+  special-points-only round) refuses votes on the server; votes already cast stay and count.
 - **Hidden scores stay hidden.** In "hide scores" mode, nothing a voter or the big screen receives (`/api/state`,
   `/api/screen/state`, `/api/stream`, `/api/screen/stream`) may contain vote counts or special points (bonus).
   Special points reach the big screen only in live mode and on the revealed podium, like votes.
@@ -61,6 +73,10 @@ Each line below fixes a real problem found by a security check. Keep it working,
   card's signed QR bypass the typed-code limiter; name mode uses a proof-of-work puzzle that gets harder instead of a
   lockout. `TRUST_PROXY` stays off unless a proxy is really in front.
 - **Vote codes are long and signed.** New codes are 8 characters; QR links carry an HMAC signature.
+- **Card links are admin-only.** The signed link and QR of each printed code (`GET /api/admin/codes`, used by `/print`
+  and the card ZIP) are sent only behind `requireAdmin`, never in a public state or stream. Each picture or link is a
+  vote right; the ZIP holds only printed codes (never emailed or desk codes) and only unused ones unless
+  "รวมบัตรที่ใช้แล้ว" is ticked.
 - **Deleting codes ends their sessions.** Deleting printed codes (which also removes desk cards and resets the desk count) or an email recipient also removes the voters and
   sessions made with those codes, so a lost or stolen card stops working even if someone already joined with it.
 - **Sessions per voter are capped.** Each join adds a token through `addSession`, which keeps at most 10 per voter
@@ -78,7 +94,9 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **Desk tickets are one-time and never show a code.** The desk receives only a QR picture; a ticket is used up by the
   first claim (checked with 30 at once), expires after a minute, and is replaced by "เปลี่ยน QR".
 - **Topics not yet open stay private except during the intro**, and then only the contestants already introduced
-  are sent. Live mode is refused for a draft and the screen state carries no ids, counts or voter count for one. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title, whether photos go
+  are sent. Live mode is refused for a draft and the screen state carries no ids, counts or voter count for one.
+  A topic's "หมายเหตุ" (`remark`) is admin-only. Its "ข้อความถึงแขก" (`guestNote`) goes into the public state only
+  while guest voting is off and the topic is not closed. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title, whether photos go
   live at once, whether it is live and whether guests vote in it (`entries.topics` in the public state: `id`, `title`,
   `auto`, `live`, `guestVoting`), never its contestants.
 - **Cheers are only accepted during the intro, from joined guests, and are never written to disk.** Fixed emoji set,

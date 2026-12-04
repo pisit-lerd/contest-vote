@@ -135,8 +135,10 @@ their same card. People added to `people.csv` get the next unused cards.
    cannot tell which cards were already given.
 8. Keep the log until after the event. It is the only record of who holds which card.
 9. After the event, delete the cards folder, `people.csv`, the log and the plan.
-10. If a card went to the wrong person, open the admin page, delete that code (this signs out anyone who joined with
-    it) and give the right person a new card.
+10. A single printed card cannot be cancelled. The admin page can only delete all printed and desk codes at once, and
+    it refuses once anyone has voted with a card. If a card went to the wrong person, or someone lost theirs, the right
+    person gets a new card from the registration desk (a desk ticket at `/checkin`; desk codes are separate). The old
+    card keeps working for whoever holds it, so ask the wrong recipient to delete it.
 11. An AI assistant must ask the owner before any real `--send` (and before `--test-to` to anyone other than the
     owner). It must not create, read, print, change or store the token, and must not change the app's scopes.
 
@@ -146,7 +148,7 @@ their same card. People added to `people.csv` get the next unused cards.
 |---|---|---|
 | `invalid_auth`, `not_authed`, `token_revoked` | The token is wrong, revoked, or not a bot token | Copy the Bot User OAuth Token (`xoxb-…`) again from OAuth & Permissions; `read -s` it again |
 | `missing_scope` + a scope name (e.g. `files:write`) | The app lacks that scope | Add it under Bot Token Scopes, press Reinstall to Workspace, copy the token again (it can change), run again |
-| `ไม่พบอีเมลนี้ใน Slack (users_not_found)` | The email is not a Slack account in this workspace, is spelled differently, or belongs to a guest the app cannot see | Check the email in the person's Slack profile, fix `people.csv`, run again; or give them a printed or desk card |
+| `ไม่พบอีเมลนี้ใน Slack (users_not_found)` | The email is not a Slack account in this workspace, is spelled differently, or belongs to a guest the app cannot see | Check the email in the person's Slack profile, fix `people.csv`, run again; or send them to the registration desk for a card |
 | `บัตรไม่พอ … ขาด N ใบ` | Fewer unused cards than people | Admin page: create at least N more codes, export the ZIP again (numbering stays), unzip over the same folder, run again |
 | `Slack ให้รอ N วินาที` / `ratelimited` | Slack is slowing the tool down | Nothing: it waits and retries. If it gives up, run the same command again later |
 | A person says they did not get it | | Find their email in the log: `sent` means Slack accepted it. Ask them to check the DM from the app (search the app's name). `failed`/`pending`: run `--send` again. Not in the log: they are not in `people.csv` or were not found |
