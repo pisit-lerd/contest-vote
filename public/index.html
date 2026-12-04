@@ -278,7 +278,7 @@
         <div class="fstart" id="formStart">
           <div class="fcard">
             <div class="vs" id="editVs" hidden>
-              <figure><img id="vsOld" alt="รูปเดิม"><figcaption>รูปเดิม</figcaption></figure>
+              <figure><img id="vsOld" alt="รูปเดิม"><figcaption id="vsOldCap">รูปเดิม</figcaption></figure>
               <svg class="ic vs-arr" aria-hidden="true"><use href="#i-chev"/></svg>
               <figure><span class="vs-new" id="vsNew"></span><figcaption>รูปใหม่</figcaption></figure>
             </div>
@@ -335,8 +335,11 @@
           <h2 class="result-title" id="resultTitle">ได้รูปแล้ว!</h2>
           <p class="lede" id="resultText"></p>
           <p class="ban" id="resultBan" hidden role="status"><svg class="ic s" aria-hidden="true"><use href="#i-info"/></svg><span></span></p>
-          <button class="pbtn pri block save-btn" id="saveBtn" type="button"></button>
-          <button class="pbtn sec block sm" id="saveLocal" type="button" hidden><svg class="ic s" aria-hidden="true"><use href="#i-down"/></svg>เก็บลงเครื่องอย่างเดียว</button>
+          <!-- on a phone this row stays at the bottom of the screen until the guest scrolls to it -->
+          <div class="res-save" id="resSave">
+            <button class="pbtn pri block save-btn" id="saveBtn" type="button"></button>
+            <button class="pbtn sec block sm" id="saveLocal" type="button" hidden><svg class="ic s" aria-hidden="true"><use href="#i-down"/></svg>เก็บลงเครื่องอย่างเดียว</button>
+          </div>
           <div class="two-btn">
             <button class="pbtn sm" id="againBtn" type="button"><svg class="ic s" aria-hidden="true"><use href="#i-retake"/></svg>ถ่ายอีกแผ่น</button>
             <button class="pbtn sm" type="button" data-go="home"><svg class="ic s" aria-hidden="true"><use href="#i-home"/></svg>หน้าแรก</button>

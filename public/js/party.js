@@ -174,6 +174,7 @@ function goScreen(name, push = true) {
   document.body.classList.toggle('on-home', name === 'home');
   document.body.classList.toggle('studio-screen', name !== 'home');
   document.body.classList.toggle('on-booth', name === 'booth');
+  if (name !== 'cform') document.documentElement.classList.remove('editing');
   if (push) {
     const hash = name === 'home' ? '' : '#' + name;
     if (location.hash !== hash) history.pushState({ screen: name }, '', location.pathname + hash);
@@ -203,6 +204,11 @@ function renderScreen() {
 // On a phone "เริ่มถ่าย" is a bar fixed to the bottom; its height grows with the safe area and a note that wraps
 // (larger text). Reserve its real height under the page so the last choice can always scroll clear of it.
 if (window.ResizeObserver) {
+  // the sticky header grows with larger text: CSS keeps focused fields and the edit bar below its real height
+  new ResizeObserver(() => { const h = $('.top').offsetHeight; if (h) document.documentElement.style.setProperty('--top-h', h + 'px'); })
+    .observe($('.top'));
+  new ResizeObserver(() => { const h = $('#editBar').offsetHeight; if (h) document.documentElement.style.setProperty('--eb-h', h + 'px'); })
+    .observe($('#editBar'));
   new ResizeObserver(() => document.body.style.setProperty('--booth-go-h', Math.ceil($('#boothGo').getBoundingClientRect().height) + 'px'))
     .observe($('#boothGo'));
 }
@@ -362,6 +368,7 @@ function renderContestForm() {
   $('#formH').textContent = ed ? 'แก้ไขรูปประกวด' : 'ส่งประกวดชุด';
   // editing: a bar that says which entry, with a way out
   $('#editBar').hidden = !ed;
+  document.documentElement.classList.toggle('editing', !!ed);
   if (ed) setText('#editBarSub', [ed.topic, ed.name].filter(Boolean).join(' · '));
   $('#formTarget').hidden = !!ed;
   if (t) setText('#formTopic', t.title);
@@ -369,6 +376,8 @@ function renderContestForm() {
   // old and new photo side by side while editing
   const vs = $('#editVs');
   vs.hidden = !ed; vs.classList.toggle('compact', form);
+  // step 2 shows the new photo large already: the comparison keeps only the old one, as a small reminder
+  setText('#vsOldCap', form ? 'รูปเดิมที่จะถูกแทน' : 'รูปเดิม');
   if (ed) {
     if (ed.photo && $('#vsOld').getAttribute('src') !== ed.photo) $('#vsOld').src = ed.photo;
     const nw = $('#vsNew');
@@ -470,6 +479,8 @@ function shootNum(text, done) {
   const e = $('#shootNum'); e.textContent = text; e.classList.toggle('done', !!done);
   e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop');
 }
+/* the "✓" after a shot clears again, so the live preview is not covered until the next countdown */
+function clearNum() { const e = $('#shootNum'); e.textContent = ''; e.classList.remove('pop', 'done'); }
 function flash() { const f = $('#shootFlash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
 function grabFrame(v, mirror, max = 1400) {
   const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
@@ -514,7 +525,7 @@ function renderShootProgress() {
 function startShoot() {
   if (SH.active) return;
   if (P.mode === 'contest' && !P.editId && !newTopic()) return goScreen('contest');
-  Object.assign(SH, { active: true, cancelled: false, mode: P.mode, n: curN(), frame: curFrame(), shape: curShape(), cap: curCap(), shots: [], k: 0, stream: null, loop: null, live: liveCamera() });
+  Object.assign(SH, { active: true, cancelled: false, mode: P.mode, n: curN(), frame: curFrame(), shape: curShape(), cap: curCap(), shots: [], k: 0, stream: null, loop: null, live: liveCamera(), retried: false });
   $('#shoot').hidden = false; document.body.classList.add('noscroll');
   $('#shootErr').hidden = true; $('#shootNum').textContent = ''; $('#shootHint').hidden = true;
   $('#shootFlip').hidden = true; setText('#shootCancelT', 'ยกเลิก');
@@ -525,7 +536,7 @@ function startShoot() {
   $('#shootCancel').focus();
 }
 async function openCameraForShoot() {
-  $('#shootErr').hidden = true; setText('#shootCancelT', 'ยกเลิก');
+  $('#shootErr').hidden = true; setText('#shootCancelT', 'ยกเลิก'); SH.retried = false;
   try { SH.stream = await getCamera(); }
   catch (e) { if (!SH.cancelled) showCamError(e); return; }
   if (!SH.cancelled) runLive();
@@ -552,7 +563,17 @@ function useCameraApp() {
 async function runLive() {
   const v = $('#liveVid'); v.srcObject = SH.stream; v.muted = true; v.playsInline = true;
   await v.play().catch(() => {});
-  for (let t = 0; t < 80 && !v.videoWidth; t++) await sleep(50);
+  // some phones take several seconds to start the camera the first time: wait ~8 s, then reopen it once
+  // quietly before telling the guest it seems to be in use elsewhere
+  for (let t = 0; t < 160 && !v.videoWidth && !SH.cancelled; t++) await sleep(50);
+  if (!v.videoWidth && !SH.cancelled && !SH.retried) {
+    SH.retried = true; releaseCamera();
+    try { SH.stream = await getCamera(); } catch (e) { if (!SH.cancelled) showCamError(e); return; }
+    if (SH.cancelled) return;
+    v.srcObject = SH.stream; await v.play().catch(() => {});
+    for (let t = 0; t < 160 && !v.videoWidth && !SH.cancelled; t++) await sleep(50);
+  }
+  if (SH.cancelled) return;
   if (!v.videoWidth) { releaseCamera(); return showCamError({ name: 'NotReadableError' }); }
   $('#shootFlip').hidden = CAM.count < 2;
   SH.loop = setInterval(() => { if (v.videoWidth && SH.live) drawShoot(grabFrame(v, camMirror(), 640)); }, 70);
@@ -567,7 +588,8 @@ async function runLive() {
     }
     while (SH.switching && !SH.cancelled) await sleep(100);
     if (SH.cancelled || !SH.live) return;
-    SH.shots[k] = grabFrame(v, camMirror()); flash(); shootNum('✓', true); renderShootProgress(); await sleep(500);
+    SH.shots[k] = grabFrame(v, camMirror()); flash(); shootNum('✓', true); renderShootProgress(); await sleep(700);
+    if (!SH.cancelled) clearNum();
   }
   SH.k = SH.n; clearInterval(SH.loop); SH.loop = null; drawShoot(null);
   finishShoot();
@@ -615,6 +637,7 @@ $('#camFile').addEventListener('change', async (e) => {
     const { img } = await F.fileToPhoto(file);
     if (SH.cancelled) return;
     SH.shots[SH.k] = img; flash(); shootNum('✓', true);
+    clearTimeout(SH.numT); SH.numT = setTimeout(clearNum, 900);
     SH.k++; drawShoot(null); renderShootProgress();
     if (SH.k >= SH.n) { tapButton(null); return finishShoot(); }
     askPhoto();
@@ -685,7 +708,7 @@ async function keepOnPhone(ready) {
   const u = URL.createObjectURL(file), a = document.createElement('a');
   a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 30000);
-  say('ดาวน์โหลดรูปแล้ว ดูได้ในแกลเลอรีหรือโฟลเดอร์ดาวน์โหลด');
+  R.downloaded = true; // renderSave says where it went, in the banner above the buttons
   return 'saved';
 }
 function jpegUnder(c, max) { // data URL small enough for the server's 3 MB limit
@@ -733,14 +756,14 @@ function renderSave() {
   setText('#resultText', s === 'done' ? 'ถ่ายต่อได้เลย หรือกลับหน้าแรก' : 'ชอบไหม? กด “บันทึกรูป” เก็บลงเครื่อง ไม่ชอบก็ถ่ายใหม่ได้');
   renderFlow($('#resultFlow'), flowBooth(), s === 'done' ? 3 : 2);
   const ban = $('#resultBan');
-  const msg = s === 'fail' ? R.note : R.tip ? TIP() : '';
-  ban.hidden = !msg; ban.className = 'ban ' + (s === 'fail' ? 'warn' : 'info');
-  if (msg) $('#resultBan span').textContent = (s === 'fail' || !IN_APP ? '' : 'เปิดในแอปอย่าง LINE อยู่? ') + msg;
+  const msg = s === 'fail' ? R.note : R.tip ? TIP() : s === 'done' && R.downloaded ? 'ดาวน์โหลดรูปแล้ว ดูได้ในแกลเลอรีหรือโฟลเดอร์ดาวน์โหลด' : '';
+  ban.hidden = !msg; ban.className = 'ban ' + (s === 'fail' ? 'warn' : s === 'done' && !R.tip ? 'ok' : 'info');
+  if (msg) $('#resultBan span').textContent = (s === 'fail' || !IN_APP || !R.tip ? '' : 'เปิดในแอปอย่าง LINE อยู่? ') + msg;
   $('#againBtn').classList.toggle('pri', s === 'done');
 }
 function saveBoothResult() {
   const c = F.compose(1, SH.frame, SH.shots, '', SH.n, SH.shape);
-  Object.assign(R, { state: 'idle', note: '', tip: false, upload: null, drive: !!P.pub?.booth.drive, c, ready: prepareSheet(c) });
+  Object.assign(R, { state: 'idle', note: '', tip: false, downloaded: false, upload: null, drive: !!P.pub?.booth.drive, c, ready: prepareSheet(c) });
   // the organisers' copy is sent only when the guest presses save (someone unhappy with it just retakes)
   goScreen('result');
   setText('#resultH', 'ถ่ายรูปสนุกๆ');
@@ -775,7 +798,9 @@ async function submitContest() {
   if (miss.length) {
     P.formErr = true; renderContestForm();
     const ds = (P.pub?.entries.departments || []).length;
-    ({ name: $('#fName'), dept: ds ? $('#fDeptSel') : $('#fDept'), concept: $('#fConcept') })[miss[0]].focus();
+    const f = ({ name: $('#fName'), dept: ds ? $('#fDeptSel') : $('#fDept'), concept: $('#fConcept') })[miss[0]];
+    // into the middle of the screen, clear of the sticky header (and the edit bar)
+    f.focus({ preventScroll: true }); f.scrollIntoView({ block: 'center' });
     return;
   }
   P.submitting = true; renderContestForm();

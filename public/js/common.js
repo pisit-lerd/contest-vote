@@ -128,10 +128,17 @@ function liveStream(url, onData, onState, opts = {}) {
   let es = null; let streaming = false; let stopped = false; let silentDrops = 0;
   let last = null; let lastPollOkAt = 0; let pollTimer = null; let watchTimer = null; let retryTimer = null; let polling = false;
   const setState = (ok) => onState && onState(ok);
+  // Snapshots carry the server's clock (now), which differs on every reply: it only corrects the countdowns here and
+  // is left out of the change check, so a poll that brings nothing new does not rebuild the page (and wipe a form
+  // the guest is typing in).
   const deliver = (text) => {
-    if (text === last) return;
     let data; try { data = JSON.parse(text); } catch { return; }
-    last = text; onData(data);
+    if (!data || typeof data !== 'object') return;
+    noteServerTime(data.now);
+    const { now, ...rest } = data; // eslint-disable-line no-unused-vars
+    const key = JSON.stringify(rest);
+    if (key === last) return;
+    last = key; onData(data);
   };
 
   async function poll() {
@@ -374,12 +381,20 @@ function unlockAudio() {
     } else loadClips();
   } catch { audioCtx = null; }
 }
-for (const ev of ['touchend', 'click', 'keydown', 'pointerdown', 'touchstart']) document.addEventListener(ev, unlockAudio, { passive: true });
+// control pages (admin, registration desk, card printing) play no sounds: no audio context there at all (browsers
+// warn about one made before a tap). Elsewhere it is made at once where sound is already allowed, or at the first tap.
+const SOUND_PAGE = !/^\/(admin|checkin|print)(\.html)?\/?$/.test(location.pathname);
+if (SOUND_PAGE) for (const ev of ['touchend', 'click', 'keydown', 'pointerdown', 'touchstart']) document.addEventListener(ev, unlockAudio, { passive: true });
 /** sound is ready for the warnings (the browser has let the audio context start) */
 const soundReady = () => !!audioCtx && audioCtx.state === 'running';
 // where the browser already allows sound (a computer that has played this site before), start without a tap
 // (otherwise the context stays suspended until the first tap; nothing is played)
-try {
+// Browsers that say whether this page may play sound without a tap (navigator.getAutoplayPolicy) are asked first,
+// so no context is made where it would only stay suspended and log a warning.
+function autoplayAllowed() {
+  try { return !navigator.getAutoplayPolicy || navigator.getAutoplayPolicy('audiocontext') === 'allowed'; } catch { return true; }
+}
+if (SOUND_PAGE && autoplayAllowed()) try {
   audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === 'running') loadClips();
   else audioCtx.resume().then(() => { if (audioCtx.state === 'running') loadClips(); }, () => {});
