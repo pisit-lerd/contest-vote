@@ -1312,6 +1312,7 @@ async function main() {
   await introCheerChecks();
   await effectsWiringChecks();
   landingWordingChecks();
+  landingLayoutChecks();
   console.log('ALL PASSED');
 }
 
@@ -1397,6 +1398,24 @@ function landingWordingChecks() {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8')
     .split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n'); // code only, not comments
   for (const [f, t] of [['index.html', html], ['party.js', js]]) assert.ok(!/Drive|ไดรฟ์/.test(t), `${f}: no mention of Drive for guests`);
+}
+
+/* landing page layout guards from the QA pass: text sizes follow the browser's text-size setting, focused fields
+   clear the sticky header, "บันทึกรูป" stays in reach on phones, and the camera's check mark does not stay up */
+function landingLayoutChecks() {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'party.css'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'party.js'), 'utf8');
+  const pxFonts = css.match(/(?<![-\w])font(?:-size)?\s*:[^;}]*\d+(?:\.\d+)?px/g) || [];
+  assert.deepEqual(pxFonts, [], 'party.css text sizes are in rem, not px');
+  assert.match(css, /html\{scroll-padding-top:calc\(var\(--top-h\)/, 'focused fields scroll clear of the sticky header');
+  assert.match(css, /html\.editing\{scroll-padding-top:/, '... and of the edit bar while editing');
+  assert.match(css, /@media \(max-height:500px\) and \(orientation:landscape\)\{\n  \.top\{position:relative/, 'header scrolls away on a phone held sideways');
+  assert.match(html, /<div class="res-save" id="resSave">\s*<button class="pbtn pri block save-btn" id="saveBtn"/, 'save button sits in the sticky row');
+  assert.match(css, /\.res-save\{position:sticky;bottom:0/, 'save row sticks to the bottom on phones');
+  assert.match(js, /shootNum\('✓', true\)[^\n]*\n\s*if \(!SH\.cancelled\) clearNum\(\)/, 'live camera: the check mark clears after each shot');
+  assert.match(js, /setTimeout\(clearNum, \d+\)/, 'camera app: the check mark clears too');
+  assert.ok(!/say\('ดาวน์โหลดรูปแล้ว/.test(js), 'download note goes in the banner, not a toast over the buttons');
 }
 
 main().then(() => { srv.kill(); process.exit(0); }, (e) => { console.error('FAILED:', e); srv.kill(); process.exit(1); });
