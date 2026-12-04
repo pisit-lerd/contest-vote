@@ -144,7 +144,8 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
      cards (cut along the corner marks; print at 100%); each card has a QR code with its code built in, so scanning
      gets the guest straight in.
      If a batch of cards is lost or taken before voting starts, delete the printed codes and print new ones: anyone
-     who already joined with an old card is signed out and cannot vote. (Deleting is refused once a card has voted.)
+     who already joined with an old card is signed out and cannot vote. (Deleting is refused once a card has voted; the
+     admin page then turns the button off and says to reset the votes first.)
      "ลบรหัสโหวตทั้งหมด" (delete all codes, in "โซนอันตราย"; type "ลบรหัส" to confirm) also removes cards taken at the registration desk and sets its "cards taken"
      count back to 0; emailed codes stay.
      One card can be signed in on up to 10 phones at a time; joining on an 11th signs out the oldest.
@@ -157,7 +158,8 @@ what the big screen shows now and jumps to its controls; on phones the tabs sit 
    judging criteria. It shows only on the admin page (under the topic name) and is never sent to guests or the big screen.
    "ดึงจากหัวข้ออื่น" copies contestants from another topic, for example round-one finalists into the final: pick the
    topic, tick people (or "3/5/10 อันดับแรก" by that topic's votes). It is a copy: the first topic keeps everyone and
-   its votes, the copies start at 0, each has its own photo file, and someone already copied cannot be copied twice.
+   its votes, the copies start at 0, each has its own photo file, and someone already copied cannot be copied twice
+   (nor copied back into the topic they came from, nor into a topic that already has a copy of the same person).
    Numbers stay the same where free; a number already taken gets the next one after the highest.
    **Special points ("คะแนนพิเศษ")**, for example garlands guests buy for a contestant: first set the types on the
    settings tab ("คะแนนพิเศษ (เช่น พวงมาลัย)": a name and the points one unit is worth, up to 50 types). Then press
@@ -317,7 +319,8 @@ library with "เลือกรูปจากคลังภาพ"; the frame
 on the same screen**: name, department and concept (the caption on the frame updates as they type; a joined guest's
 name and department are filled in, still editable), with "ถ่ายใหม่" / "รูปอื่น" beside the picture, and send it with
 "ส่งประกวด". Missing fields are flagged only after that press. The departments come from "แผนกสำหรับส่งประกวดชุด" on the admin's settings tab (add several
-at once, separated by commas or new lines; up to 100). The server refuses a department not on that list; with no
+at once, separated by commas or new lines; up to 100, each at most 24 characters: a longer name is refused with
+"ชื่อแผนกยาวได้ไม่เกิน 24 ตัวอักษร", not cut). The server refuses a department not on that list; with no
 departments set, guests type their own. Deleting a topic deletes its guest entries too. An old `db.json` from before
 per-topic photos moves the old global setting onto the topic it pointed at; other topics start closed.
 
@@ -330,7 +333,9 @@ The guest takes or picks a new photo and checks name, department and concept (fi
 "ขึ้นทันที" puts the new photo and name on the contestant at once; "รอแอดมินอนุมัติ" keeps the old photo on show and
 lists the change in the topic's "รับรูปจากแขก" section with old and new pictures, "ใช้รูปใหม่" or "ไม่อนุมัติ" (the guest then sees
 that the new photo was not accepted). Once the topic closes voting the server refuses "ใช้รูปใหม่" too, like the
-guest's edit; reject it, or reopen voting first. Votes and special points stay with the contestant either way, and replaced
+guest's edit; reject it, or reopen voting first. Closing a topic also switches its photo intake off (it cannot be
+switched on again until voting reopens): the server then refuses new photos for it, edits to photos still waiting,
+and "อนุมัติ" for them ("ไม่อนุมัติ" still works). Votes and special points stay with the contestant either way, and replaced
 pictures are deleted. Only the phone (or joined guest) that sent an entry can edit it, 3 edits then 1 every 2
 minutes; an edit is not a new entry.
 
@@ -339,7 +344,7 @@ Contestants made from entries are named `name (department) · concept`. The gues
 shows a short "ส่งประกวดชุด" how-to under the event name. Each guest has one entry per topic: while it is waiting or a
 contestant, the photo page hides that topic from new entries and the server refuses a second one, so a guest changes
 their picture with "แก้ไข / เปลี่ยนรูป" (see below); they may still enter other topics. A rejected entry, or one whose
-contestant the admin removed, frees the slot (up to 5 tries per topic). This is counted per joined voter or, for a guest who has not joined, per phone (a random key kept in the phone's storage, so clearing it starts again). The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
+contestant the admin removed, frees the slot (up to 5 tries per topic). This is counted per joined voter and per phone (a random key kept in the phone's storage, so clearing it starts again); the phone's key is kept with a joined guest's entry too, so after "ไม่ใช่คุณ?", a vote reset or deleted codes the same phone still sees and edits its entry and cannot send a second one. A photo refused as not a real picture or too big does not use up one of the guest's tries. The whole room is limited to 30 entries at once, then 12 a minute, at most 1,000 kept, and each photo at most 1 MB. Pictures sent while
 Drive is set up also go to Drive when they are JPEG. Names and departments are personal data in `db.json`,
 like the rest; "ล้างรายการรูปจากแขก" in "โซนอันตราย" clears the list after the event (approved contestants stay).
 
@@ -667,7 +672,9 @@ The voter page, big screen and admin page load their first state with a plain re
 `/api/screen/state`, `/api/admin/state`), so they always open, and then receive updates over a stream.
 If the stream delivers nothing within 6 seconds (a proxy is holding it back), the page drops the stream so it does not
 hold a connection open, and polls every ~3 seconds instead (the big screen every ~2 seconds). That device does not try
-the stream again for 6 hours.
+the stream again for 6 hours. Each snapshot carries the server's clock (`now`) so countdowns are right on a phone whose
+clock is off; a poll that differs only in `now` corrects the clock without redrawing the page (so a form being typed
+in is left alone), and the voter stream sends nothing when only the clock moved.
 If a stream that was working goes quiet for over 40 seconds, the page polls too, and retries the stream every 30
 seconds.
 

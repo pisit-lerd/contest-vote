@@ -114,7 +114,9 @@ if (['entriesOpen', 'entriesAuto', 'entriesTopicId'].some((k) => k in db.event))
   delete db.event.entriesOpen; delete db.event.entriesAuto; delete db.event.entriesTopicId;
 }
 for (const t of db.topics) if (!t.entries || typeof t.entries !== 'object') t.entries = { open: false, mode: 'auto' };
+for (const t of db.topics) if (t.status === 'closed') t.entries.open = false; // a closed topic takes no photos
 const DEPT_MAX = 100;
+const DEPT_NAME_MAX = 24; // characters in one department name (the admin's list, a guest's entry and profile)
 
 let saveTimer = null;
 function save() {
@@ -895,7 +897,8 @@ const pub = (c) => ({ id: c.id, number: c.number, name: c.name, photo: c.photo |
 
 /* ---------------- snapshots ---------------- */
 
-function voterState() {
+/** what guests see, without the clock: the stream compares this to tell a real change from a tick of the clock */
+function voterView() {
   return {
     event: { name: db.event.name, accessMode: db.event.accessMode },
     // now: the contestant the big screen is introducing (number and name only, and only during the intro), so the
@@ -909,9 +912,11 @@ function voterState() {
     topics: db.topics
       .filter((t) => t.status !== 'draft')
       .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, contestants: t.contestants.map(pub) })),
-    now: Date.now(), // pages correct their countdowns for a phone clock that is off
   };
 }
+// now: pages correct their countdowns for a phone clock that is off. It changes on every snapshot, so pages leave
+// it out when they check whether anything changed (liveStream in common.js), and so does the voter stream below.
+const voterState = () => ({ ...voterView(), now: Date.now() });
 
 function screenState() {
   const s = db.screen;
@@ -964,7 +969,8 @@ function adminState() {
       return { ...t, voters: r.voters, results: r.sorted, bonus: db.bonus[t.id] || [] };
     }),
     // printed-card codes only; emailed codes are counted under mail
-    codes: { total: Object.keys(db.codes).filter(isCardCode).length, used: [...usedCodes()].filter(isCardCode).length },
+    // deleteBlocked: card or desk codes have ballots, so "ลบรหัส" is refused until the votes are reset
+    codes: { total: Object.keys(db.codes).filter(isCardCode).length, used: [...usedCodes()].filter(isCardCode).length, deleteBlocked: cardCodeVotes() },
     desk: { handed: db.desk.handed || 0, codes: Object.keys(db.codes).filter(isDeskCode).length },
     mail: mailSummary(),
     publicLink: publicLink(),
@@ -1079,8 +1085,9 @@ setInterval(() => {
   }
   if (!dirty) return;
   dirty = false;
-  const vj = JSON.stringify(voterState());
-  if (vj !== lastVoterJson) { lastVoterJson = vj; sendRaw(clients.voter, vj); }
+  const view = voterView();
+  const vj = JSON.stringify(view);
+  if (vj !== lastVoterJson) { lastVoterJson = vj; send(clients.voter, { ...view, now: Date.now() }); }
   if (clients.screen.size) send(clients.screen, screenState());
   if (clients.admin.size) send(clients.admin, adminState());
 }, 400);
@@ -1403,7 +1410,7 @@ app.put('/api/me/profile', (req, res) => {
 function closeExpired() {
   const now = Date.now();
   let any = false;
-  for (const t of db.topics) if (t.status === 'open' && t.closesAt && t.closesAt <= now) { t.status = 'closed'; any = true; }
+  for (const t of db.topics) if (t.status === 'open' && t.closesAt && t.closesAt <= now) { t.status = 'closed'; t.entries.open = false; any = true; }
   if (any) changed();
 }
 setInterval(closeExpired, 1000).unref();
@@ -1501,7 +1508,7 @@ app.post('/api/booth', async (req, res) => {
 });
 
 /** topics taking costume photos from guests now (each topic has its own switch and mode) */
-const entryTopics = () => db.topics.filter((t) => t.entries?.open);
+const entryTopics = () => db.topics.filter((t) => t.entries?.open && t.status !== 'closed');
 /** "auto" = a guest's photo joins the topic at once ("ขึ้นทันที"); "review" = it waits for the admin */
 const entryModeOf = (t) => (t?.entries?.mode === 'review' ? 'review' : 'auto');
 /** an approved entry is visible to guests only once its topic is open for voting */
@@ -1515,8 +1522,9 @@ const entryActive = (e) => e.status === 'pending' || (e.status === 'approved' &&
  *  replace = still waiting for the admin, swapped in place · now = live contestant updated at once ("ขึ้นทันที") ·
  *  review = kept aside until the admin approves the change ("รอแอดมินอนุมัติ"); the old photo stays meanwhile */
 function entryEditMode(e) {
+  if (findTopic(e.topicId)?.status === 'closed') return null; // voting closed: nothing changes, waiting or not
   if (e.status === 'pending') return 'replace';
-  if (e.status !== 'approved' || findTopic(e.topicId)?.status === 'closed' || !entryContestant(e)) return null;
+  if (e.status !== 'approved' || !entryContestant(e)) return null;
   return entryModeOf(findTopic(e.topicId)) === 'review' ? 'review' : 'now';
 }
 /** puts a guest's new photo and text on an approved entry and its contestant (votes and special points stay) */
@@ -1572,7 +1580,8 @@ app.post('/api/entries', (req, res) => {
   // no sign-in needed: a joined guest is counted by voter, anyone else by the device key their phone sent
   const v = voterFromReq(req), device = entryDevice(req);
   if (!v && !device) return fail(res, 400, 'เปิดหน้านี้ใหม่แล้วลองส่งอีกครั้ง');
-  const who = v ? 'v:' + v.id : 'd:' + device;
+  // both keys when the phone sends both: signing out (or a new session) does not give a guest fresh tries
+  const whos = [v && 'v:' + v.id, device && 'd:' + device].filter(Boolean);
   const b = req.body || {};
   const name = oneLine(b.name, 24), dept = oneLine(b.dept, 24), concept = oneLine(b.concept, 32);
   if (!name || !dept || !concept) return fail(res, 400, 'กรุณากรอกชื่อ แผนก และ Concept ให้ครบ');
@@ -1581,6 +1590,8 @@ app.post('/api/entries', (req, res) => {
   const open = entryTopics();
   const topic = b.topicId ? findTopic(String(b.topicId)) : open.length === 1 ? open[0] : null;
   if (!topic) return fail(res, 400, 'เลือกหัวข้อที่จะส่งประกวด');
+  closeExpired();
+  if (topic.status === 'closed') return fail(res, 409, `หัวข้อ “${topic.title}” ปิดโหวตแล้ว ส่งรูปไม่ได้`);
   if (!topic.entries?.open) return fail(res, 409, `หัวข้อ “${topic.title}” ไม่ได้เปิดรับรูปแล้ว`);
   const mine = entriesOf(v, device).filter((e) => e.topicId === topic.id);
   // one entry per guest per topic: while it is waiting or a contestant, changes go through editing it (PUT /api/entries/:id)
@@ -1588,12 +1599,17 @@ app.post('/api/entries', (req, res) => {
   if (mine.length >= ENTRY_TOTAL_PER_VOTER) return fail(res, 409, `ส่งหัวข้อนี้ได้ไม่เกิน ${ENTRY_TOTAL_PER_VOTER} ครั้งต่อคน`);
   if (db.entries.filter((e) => e.status === 'pending').length >= ENTRY_PENDING_MAX) return fail(res, 409, 'มีรูปรอตรวจเยอะมาก รอแอดมินสักครู่แล้วลองใหม่');
   if (db.entries.length >= ENTRY_MAX) return fail(res, 409, 'รับรูปประกวดครบจำนวนแล้ว');
-  const wait = Math.max(guestLimits.entry.wait(who), guestLimits.entryAll.wait('*'));
+  // a photo that is not a real picture (or too big) is refused before it costs one of the guest's tries
+  const ph = checkPhoto(b.photo, 1024 * 1024);
+  if (ph.error) return fail(res, 400, ph.error);
+  const wait = Math.max(...whos.map((k) => guestLimits.entry.wait(k)), guestLimits.entryAll.wait('*'));
   if (wait) return limited(res, wait, 'ส่งถี่ไป ลองใหม่ใน {s}');
-  guestLimits.entry.take(who); guestLimits.entryAll.take('*');
-  const p = savePhoto(b.photo, 1024 * 1024);
-  if (p.error) return fail(res, 400, p.error);
-  const e = { id: newId('e'), voterId: v ? v.id : null, device: v ? null : device, topicId: topic.id, name, dept, concept, photo: p.url, status: 'pending', createdAt: new Date().toISOString() };
+  for (const k of whos) guestLimits.entry.take(k);
+  guestLimits.entryAll.take('*');
+  const p = { url: writePhoto(ph) };
+  // the device key is kept even for a joined guest: if their session ends (signed out, codes deleted, votes reset),
+  // the same phone still owns its entry, can edit it, and cannot send a second one to the same topic
+  const e = { id: newId('e'), voterId: v ? v.id : null, device: device || null, topicId: topic.id, name, dept, concept, photo: p.url, status: 'pending', createdAt: new Date().toISOString() };
   db.entries.push(e);
   if (entryModeOf(topic) === 'auto') entryToContestant(e, topic); // "ขึ้นทันที": straight onto the voting page and Live Score
   changed();
@@ -1614,9 +1630,10 @@ app.put('/api/entries/:id', (req, res) => {
   const name = oneLine(b.name, 24), dept = oneLine(b.dept, 24), concept = oneLine(b.concept, 32);
   if (!name || !dept || !concept) return fail(res, 400, 'กรุณากรอกชื่อ แผนก และ Concept ให้ครบ');
   if (db.event.departments.length && !db.event.departments.includes(dept)) return fail(res, 400, 'กรุณาเลือกแผนกจากรายการ');
+  const ph = checkPhoto(b.photo, 1024 * 1024);
+  if (ph.error) return fail(res, 400, ph.error); // refused before it costs one of the guest's tries
   guestLimits.entryEdit.take(req.entryWho); guestLimits.entryAll.take('*');
-  const p = savePhoto(b.photo, 1024 * 1024);
-  if (p.error) return fail(res, 400, p.error);
+  const p = { url: writePhoto(ph) };
   const ch = { name, dept, concept, photo: p.url };
   if (e.change) { removePhoto(e.change.photo); delete e.change; }
   delete e.changeRejected;
@@ -1672,28 +1689,35 @@ app.get('/api/admin/stream', (req, res) => { res.adminToken = req.adminToken; op
 
 app.put('/api/admin/event', (req, res) => {
   const b = req.body || {};
+  // every field is checked before any is applied: a request with one bad field changes nothing
+  const set = {};
   if (b.name !== undefined) {
     const name = String(b.name).trim().slice(0, 120);
     if (!name) return fail(res, 400, 'กรุณาตั้งชื่องาน');
-    db.event.name = name;
+    set.name = name;
   }
   if (b.publicUrl !== undefined) {
     const u = String(b.publicUrl).trim();
     if (u && !/^https?:\/\/[^\s]+$/i.test(u)) return fail(res, 400, 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://');
-    db.event.publicUrl = u;
+    set.publicUrl = u;
   }
   if (b.departments !== undefined) {
     if (!Array.isArray(b.departments)) return fail(res, 400, 'รายชื่อแผนกไม่ถูกต้อง');
-    const list = [...new Set(b.departments.map((d) => oneLine(d, 24)).filter(Boolean))];
+    const all = b.departments.map((d) => oneLine(d, 1000)).filter(Boolean);
+    // a long name is refused, not cut: a cut name ends mid-word and no guest would recognise it
+    const long = all.find((d) => [...d].length > DEPT_NAME_MAX);
+    if (long) return fail(res, 400, `ชื่อแผนกยาวได้ไม่เกิน ${DEPT_NAME_MAX} ตัวอักษร: “${[...long].slice(0, DEPT_NAME_MAX).join('')}…”`);
+    const list = [...new Set(all)];
     if (list.length > DEPT_MAX) return fail(res, 400, `ใส่แผนกได้ไม่เกิน ${DEPT_MAX} แผนก`);
-    db.event.departments = list;
+    set.departments = list;
   }
   if (b.accessMode !== undefined && b.accessMode !== db.event.accessMode) {
     if (!ACCESS_MODES.includes(b.accessMode)) return fail(res, 400, 'รูปแบบการเข้าโหวตไม่ถูกต้อง');
     if (totalBallots() > 0) return fail(res, 409, 'มีคนโหวตแล้ว เปลี่ยนรูปแบบการเข้าไม่ได้ ต้องล้างผลโหวตทั้งหมดก่อน');
-    db.event.accessMode = b.accessMode;
-    db.sessions = {}; sessionIdx = null;
+    set.accessMode = b.accessMode;
   }
+  Object.assign(db.event, set);
+  if (set.accessMode) { db.sessions = {}; sessionIdx = null; }
   changed();
   res.json(adminState());
 });
@@ -1755,11 +1779,32 @@ app.put('/api/admin/topics/:id', (req, res) => {
     const over = Object.values(db.ballots[topic.id] || {}).some((p) => p.length > v.maxVotes);
     if (over) return fail(res, 409, `มีคนเลือกไว้เกิน ${v.maxVotes} คนแล้ว ลดจำนวนไม่ได้`);
   }
+  // every field is checked before any is applied: a request with one bad field changes nothing
   // guest photos for this topic: { open, mode: auto ("ขึ้นทันที") | review ("รอแอดมินอนุมัติ") }
   const ent = b.entries;
   if (ent !== undefined) {
     if (!ent || typeof ent !== 'object') return fail(res, 400, 'ตั้งค่ารับรูปไม่ถูกต้อง');
     if (ent.mode !== undefined && !['auto', 'review'].includes(ent.mode)) return fail(res, 400, 'รูปแบบการรับรูปไม่ถูกต้อง');
+  }
+  if (b.status !== undefined) {
+    if (!['draft', 'open', 'closed'].includes(b.status)) return fail(res, 400, 'สถานะไม่ถูกต้อง');
+    if (b.status === 'open' && topic.contestants.length === 0) return fail(res, 400, 'เพิ่มผู้เข้าประกวดก่อนเปิดโหวต');
+  }
+  closeExpired();
+  const status = b.status !== undefined ? b.status : topic.status;
+  // a closed topic takes no guest photos (closing switches them off); reopen voting first
+  if (ent && ent.open === true && status === 'closed') return fail(res, 409, 'หัวข้อนี้ปิดโหวตแล้ว เปิดรับรูปไม่ได้ (เปิดโหวตอีกครั้งก่อน)');
+  // deadline: closesAt (ms) or closeInMin (minutes from now); null clears it. Only for an open topic.
+  let deadline;
+  if (b.closesAt !== undefined || b.closeInMin !== undefined) {
+    let at = b.closeInMin !== undefined ? Date.now() + Number(b.closeInMin) * 60000 : b.closesAt === null ? null : Number(b.closesAt);
+    if (at !== null) {
+      if (status !== 'open') return fail(res, 409, 'ตั้งเวลาปิดได้เมื่อหัวข้อเปิดโหวตอยู่');
+      if (!Number.isFinite(at) || at <= Date.now() + 5000) return fail(res, 400, 'เวลาปิดต้องอยู่ในอนาคต');
+      if (at > Date.now() + 24 * 3600 * 1000) return fail(res, 400, 'ตั้งเวลาปิดได้ไม่เกิน 24 ชั่วโมงข้างหน้า');
+      at = Math.round(at / 1000) * 1000;
+    }
+    deadline = { at };
   }
   Object.assign(topic, v);
   if (ent) {
@@ -1767,9 +1812,8 @@ app.put('/api/admin/topics/:id', (req, res) => {
     if (ent.mode !== undefined) topic.entries.mode = ent.mode;
   }
   if (b.status !== undefined) {
-    if (!['draft', 'open', 'closed'].includes(b.status)) return fail(res, 400, 'สถานะไม่ถูกต้อง');
-    if (b.status === 'open' && topic.contestants.length === 0) return fail(res, 400, 'เพิ่มผู้เข้าประกวดก่อนเปิดโหวต');
     topic.status = b.status;
+    if (b.status === 'closed') topic.entries.open = false;
     // a deadline already passed (or a manual close) is dropped, so reopening never closes again at once
     if (b.status !== 'open' || (topic.closesAt && topic.closesAt <= Date.now())) topic.closesAt = null;
     // voting opens right after the intro: the screen moves on to the counter and the QR
@@ -1778,17 +1822,7 @@ app.put('/api/admin/topics/:id', (req, res) => {
       db.screen.mode = 'hidden'; db.screen.revealStep = 0;
     }
   }
-  // deadline: closesAt (ms) or closeInMin (minutes from now); null clears it. Only for an open topic.
-  if (b.closesAt !== undefined || b.closeInMin !== undefined) {
-    let at = b.closeInMin !== undefined ? Date.now() + Number(b.closeInMin) * 60000 : b.closesAt === null ? null : Number(b.closesAt);
-    if (at !== null) {
-      if (topic.status !== 'open') return fail(res, 409, 'ตั้งเวลาปิดได้เมื่อหัวข้อเปิดโหวตอยู่');
-      if (!Number.isFinite(at) || at <= Date.now() + 5000) return fail(res, 400, 'เวลาปิดต้องอยู่ในอนาคต');
-      if (at > Date.now() + 24 * 3600 * 1000) return fail(res, 400, 'ตั้งเวลาปิดได้ไม่เกิน 24 ชั่วโมงข้างหน้า');
-      at = Math.round(at / 1000) * 1000;
-    }
-    topic.closesAt = at;
-  }
+  if (deadline) topic.closesAt = deadline.at;
   changed();
   res.json(topic);
 });
@@ -1829,16 +1863,25 @@ function sniffImage(buf) {
   return null;
 }
 
-function savePhoto(dataUrl, max = 3 * 1024 * 1024) {
+/** checks an uploaded photo by its content without keeping it: { buf, ext } or { error } */
+function checkPhoto(dataUrl, max = 3 * 1024 * 1024) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m) return { error: 'ไฟล์รูปไม่ถูกต้อง ใช้ JPG, PNG หรือ WEBP' };
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > max) return { error: `รูปใหญ่เกิน ${Math.round(max / 1024 / 1024)} MB` };
   const ext = sniffImage(buf);
   if (!ext) return { error: 'ไฟล์นี้ไม่ใช่รูป JPG, PNG หรือ WEBP จริง ลองเลือกรูปอื่น' };
+  return { buf, ext };
+}
+/** writes a photo checkPhoto accepted; returns its public URL */
+function writePhoto({ buf, ext }) {
   const name = crypto.randomBytes(8).toString('hex') + '.' + ext;
   fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
-  return { url: '/uploads/' + name };
+  return '/uploads/' + name;
+}
+function savePhoto(dataUrl, max = 3 * 1024 * 1024) {
+  const ph = checkPhoto(dataUrl, max);
+  return ph.error ? ph : { url: writePhoto(ph) };
 }
 function removePhoto(url) {
   if (!url || !url.startsWith('/uploads/')) return;
@@ -1943,8 +1986,9 @@ app.post('/api/admin/topics/:id/contestants/copy', (req, res) => {
   if (from === topic) return fail(res, 400, 'เลือกหัวข้ออื่นที่ไม่ใช่หัวข้อนี้');
   if (!Array.isArray(b.contestantIds) || !b.contestantIds.length) return fail(res, 400, 'เลือกผู้เข้าประกวดอย่างน้อย 1 คน');
   const want = new Set(b.contestantIds.map(String));
-  const have = new Set(topic.contestants.map((c) => c.copiedFrom).filter(Boolean));
-  const picked = from.contestants.filter((c) => want.has(c.id) && !have.has(c.id));
+  // already here: copied in before, a copy of someone in this topic (A→B then B→A), or a copy of the same original
+  const have = new Set([...topic.contestants.map((c) => c.id), ...topic.contestants.map((c) => c.copiedFrom).filter(Boolean)]);
+  const picked = from.contestants.filter((c) => want.has(c.id) && !have.has(c.id) && !(c.copiedFrom && have.has(c.copiedFrom)));
   if (!picked.length) return fail(res, 409, 'ผู้เข้าประกวดที่เลือกอยู่ในหัวข้อนี้แล้ว');
   // keep each number that is still free in this topic; the clashing ones then get the next numbers after the highest
   const used = new Set(topic.contestants.map((c) => c.number));
@@ -2029,9 +2073,10 @@ app.get('/api/admin/codes', async (req, res) => {
   res.json({ eventName: db.event.name, voteUrl: base, codes: list });
 });
 
+/** someone who joined with a printed or desk card has voted: those codes cannot be deleted until the votes are reset */
+function cardCodeVotes() { return Object.values(db.ballots).some((b) => Object.keys(b).some((vid) => db.voters[vid]?.kind === 'code' && isClearable(db.voters[vid].key))); }
 app.delete('/api/admin/codes', (req, res) => {
-  const hasCodeVotes = Object.values(db.ballots).some((b) => Object.keys(b).some((vid) => db.voters[vid]?.kind === 'code' && isClearable(db.voters[vid].key)));
-  if (hasCodeVotes) return fail(res, 409, 'มีคนใช้รหัสโหวตแล้ว ลบรหัสไม่ได้ ต้องล้างผลโหวตทั้งหมดก่อน');
+  if (cardCodeVotes()) return fail(res, 409, 'มีคนใช้รหัสโหวตแล้ว ลบรหัสไม่ได้ ต้องล้างผลโหวตทั้งหมดก่อน');
   // printed cards and desk cards go; emailed codes stay (they are removed one by one from the email list)
   const gone = new Set(Object.keys(db.codes).filter(isClearable));
   for (const code of gone) delete db.codes[code];
@@ -2253,6 +2298,8 @@ app.post('/api/admin/entries/:id/approve', (req, res) => {
   // the topic the guest sent it to; an old entry from before per-topic photos needs the admin to pick one
   const topic = findTopic(String(e.topicId || req.body?.topicId || ''));
   if (!topic) return fail(res, 400, 'เลือกหัวข้อที่จะเพิ่มผู้เข้าประกวด');
+  closeExpired();
+  if (topic.status === 'closed') return fail(res, 409, 'หัวข้อนี้ปิดโหวตแล้ว อนุมัติรูปไม่ได้ (ไม่อนุมัติได้ หรือเปิดโหวตอีกครั้งก่อน)');
   entryToContestant(e, topic);
   changed();
   res.json(adminState());
