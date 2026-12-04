@@ -1,11 +1,13 @@
 # contest-vote in a container. Data (votes, photos, TLS cert) lives in the /data volume.
 #   docker compose up -d --build        (see "Run with Docker" in the README)
-# pinned by digest so a rebuild gets exactly this image; to take a newer one on purpose:
-#   docker buildx imagetools inspect node:22-alpine   (copy the Digest line here)
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+# Follows the current Node LTS line on purpose: every build fetches the newest node:lts-alpine
+# (compose.yaml sets build.pull) and upgrades Alpine packages, so security fixes arrive with each rebuild.
+# Rebuild before every event: docker compose up -d --build
+FROM node:lts-alpine
 
 # openssl: makes the self-signed certificate when HTTPS_PORT is set
-RUN apk add --no-cache openssl
+# apk upgrade: take Alpine security fixes published after the base image was made
+RUN apk upgrade --no-cache && apk add --no-cache openssl
 
 WORKDIR /app
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000
