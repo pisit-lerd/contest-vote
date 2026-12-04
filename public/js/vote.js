@@ -11,6 +11,8 @@ const S = {
   view: { name: 'loading' }, // loading | join | profile (edit in place on the list) | list | topic {id, change}
   drafts: {},         // topicId -> [cid] (unsaved selection)
   joinError: '',
+  joinNote: '',       // why the guest is back on the join screen (session ended), shown above the field
+  otherCard: null,    // { code, sig }: this phone is joined already and another card's link was opened
   topicMsg: null,     // { kind, text } banner on the topic view
   topicWarn: '',      // "already picked N" — shown in the bottom bar, where the finger is
   sendErr: '',        // the last send failed: shown in the bottom bar with a retry
@@ -28,6 +30,8 @@ $('#offline-icon').innerHTML = icon('wifiOff');
 Bgm.enable($('#bgmBtn')); // background music carried over from the landing page
 $('#back').innerHTML = icon('chevronLeft') + '<span>หัวข้อทั้งหมด</span>';
 $('#back').addEventListener('click', () => go({ name: 'list' }));
+// the page keeps room for the picking bar (and the toast sits above it) at whatever height it has
+if ('ResizeObserver' in window) new ResizeObserver(() => document.body.style.setProperty('--bar-h', $('#bar').offsetHeight + 'px')).observe($('#bar'));
 window.addEventListener('popstate', () => {
   const v = $('dialog.viewer[open]');
   if (v) { v.dataset.popped = '1'; v.close(); return; } // back closes the large photo, not the page
@@ -49,15 +53,24 @@ async function loadMe() {
     S.me = await api('GET', '/api/me', undefined, { 'X-Voter-Token': S.token });
     return true;
   } catch (e) {
-    if (e.status === 401) { forget(); return false; }
+    if (e.status === 401) { forget(); S.joinNote = lostText(); return false; }
     throw e;
   }
 }
 function forget() { localStorage.removeItem(TOKEN_KEY); S.token = null; S.me = null; }
+// the session was ended on the server (votes reset, codes deleted, too many sessions): say so on the join screen
+const lostText = () => (S.pub?.event.accessMode === 'code' ? 'เซสชันหมดอายุ เข้าร่วมใหม่ด้วยบัตรเดิม'
+  : S.pub?.event.accessMode === 'name' ? 'เซสชันหมดอายุ พิมพ์ชื่อเพื่อเข้าร่วมอีกครั้ง' : '');
+function sessionLost() {
+  forget(); S.drafts = {}; S.sending = false; S.joinError = ''; S.joinNote = lostText();
+  if ($('#cheer').open) $('#cheer').close();
+  return ensureSession().catch((e) => renderFatal(e.message));
+}
 
 async function join(body) {
   const r = await api('POST', '/api/join', body);
   S.token = r.token; localStorage.setItem(TOKEN_KEY, r.token);
+  S.joinNote = ''; S.otherCard = null;
   await loadMe();
   if (urlCode) history.replaceState(null, '', location.pathname + (urlNext ? '?next=' + urlNext : ''));
   if (urlNext && !S.me?.needsProfile) backToPhotoPage(); // with a name/department still to give, that step comes first
@@ -83,12 +96,25 @@ async function joinByName(name, onSlow) {
   }
 }
 
+const codeKey = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+let urlCardUsed = false; // the card link is tried once; after that the guest chooses
 async function ensureSession() {
-  if (await loadMe()) { if (urlNext && !S.me.needsProfile) return backToPhotoPage(); S.view = { name: 'list' }; return render(); }
   const mode = S.pub.event.accessMode;
+  const card = mode === 'code' && urlCode && !urlCardUsed ? { code: urlCode, sig: urlSig || undefined } : null;
+  if (await loadMe()) {
+    // joined already, and another card's link was opened: say so, and let the guest choose (see renderList)
+    if (card) {
+      urlCardUsed = true;
+      history.replaceState(history.state, '', location.pathname + (urlNext ? '?next=' + urlNext : ''));
+      if (S.me.label && codeKey(card.code) !== codeKey(S.me.label)) S.otherCard = card;
+    }
+    if (urlNext && !S.me.needsProfile && !S.otherCard) return backToPhotoPage();
+    S.view = { name: 'list' }; return render();
+  }
   if (mode === 'open') { await join({}); S.view = { name: 'list' }; return render(); }
-  if (mode === 'code' && urlCode) {
-    try { await join({ code: urlCode, sig: urlSig || undefined }); S.view = { name: 'list' }; return render(); }
+  if (card) {
+    urlCardUsed = true;
+    try { await join(card); S.joinError = ''; S.view = { name: 'list' }; return render(); }
     catch (e) { S.joinError = e.message; }
   }
   S.view = { name: 'join' }; render();
@@ -140,7 +166,10 @@ function render() {
   $('#event-name').hidden = v.name === 'topic';
   $('#bar').hidden = true;
   $('#app').classList.remove('wide');
-  if (v.name === 'join') renderJoin();
+  // the join form shows nothing that changes with a live update (only the entry method, which rebuilds it): once it
+  // is on the page, leave it alone, so a poll or an intro step never wipes what the guest is typing or closes the
+  // phone keyboard. Errors and a new entry method call renderJoin() themselves.
+  if (v.name === 'join') { if ($('#join-form')?.dataset.mode !== S.pub.event.accessMode) renderJoin(); }
   // a live update while typing in the name/department form: leave the form alone
   else if ((S.me?.needsProfile || v.name === 'profile') && $('#profile-form')?.contains(document.activeElement)) { /* keep */ }
   // code mode: name + department are asked once, before anything else (the server refuses votes until then)
@@ -181,9 +210,10 @@ function renderJoin() {
         ${errHtml('join-err', e)}
         <p class="hint">พิมพ์ตามรายชื่อของงาน เปลี่ยนเครื่องก็ใช้ชื่อเดิมได้ จะเห็นโหวตเดิมของคุณ</p></div>`;
   $('#app').innerHTML = `
-    <form class="card vcard buddy" id="join-form" novalidate>
+    <form class="card vcard buddy" id="join-form" data-mode="${mode}" novalidate>
       ${cardHead(mode === 'code' ? 'เข้าร่วมงาน' : 'บอกเราว่าคุณคือใคร', '')}
       <p class="hint vc-sub">ใช้ตลอดงาน: เชียร์ขึ้นจอ และโหวต</p>
+      ${S.joinNote ? `<div class="banner banner-warning" role="status">${icon('alert')}<span>${esc(S.joinNote)}</span></div>` : ''}
       ${field}
       <button class="btn btn-primary btn-block btn-lg" type="submit" id="j-go">เข้าร่วม</button>
       ${mode === 'name' ? `<div class="pow" id="pow" hidden><div class="pow-bar" aria-hidden="true"><i id="pow-fill"></i></div>
@@ -191,7 +221,7 @@ function renderJoin() {
       ${mode === 'code' ? `<div class="divider">ไม่อยากพิมพ์?</div>
         <div class="pic-wrap"><label class="btn btn-secondary btn-block pic-btn" for="j-pic">${icon('image')}<span>ใช้รูปบัตรที่บันทึกไว้</span></label>
         <input id="j-pic" type="file" accept="image/*" class="visually-hidden"></div>
-        <p class="hint center">รูปบัตร รูปแคปหน้าจอ หรือรูปถ่ายบัตรกระดาษ · อ่าน QR ในเครื่องนี้เท่านั้น ไม่ส่งรูปออกไป</p>` : ''}
+        <p class="hint center">รูปบัตร รูปแคปหน้าจอ หรือรูปถ่ายบัตรกระดาษ&nbsp;· อ่าน QR ในเครื่องนี้เท่านั้น ไม่ส่งรูปออกไป</p>` : ''}
     </form>`;
   // the subtitle sits under the title on wide cards, beside the otter
   $('.vc-title').append($('.vc-sub'));
@@ -211,7 +241,7 @@ function renderJoin() {
         await join(card);
         await Buddy.cheer($('#join-form'));
         S.joinError = ''; go({ name: 'list' }, false);
-      } catch (err2) { S.joinError = err2.message; renderJoin(); }
+      } catch (err2) { const typed = $('#j-in').value; S.joinError = err2.message; renderJoin(); $('#j-in').value = typed; }
       finally { if (lbl.isConnected) lbl.innerHTML = old; }
     });
   });
@@ -281,13 +311,14 @@ function profileFields() {
         ${errHtml('pf-dept-err', profileErr.dept)}</div>`;
   return { p, deps, html: nameField + deptField + errHtml('pf-err', profileErr.all) };
 }
-const PRIVACY = '<p class="hint">ผู้จัดใช้ดูว่าใครมาร่วมงานบ้าง · ไม่ขึ้นจอใหญ่ และไม่มีใครเห็นว่าคุณโหวตใคร</p>';
+const PRIVACY = '<p class="hint fine">ผู้จัดใช้ดูว่าใครมาร่วมงานบ้าง&nbsp;· ไม่ขึ้นจอใหญ่ และไม่มีใครเห็นว่าคุณโหวตใคร</p>';
 
 function renderProfileStep() {
   const { html } = profileFields();
   const nextLabel = urlNext === 'contest' ? 'ถัดไป · กลับไปส่งรูปประกวด' : urlNext === 'booth' ? 'ถัดไป · กลับไปถ่ายรูป' : 'เริ่มโหวต';
   const cheering = S.pub.cheer.open && (S.pub.cheer.emoji || S.pub.cheer.text);
   $('#app').innerHTML = `<div class="stack">
+    ${otherCardHtml()}
     ${urlNext ? `<div class="banner banner-info">${icon('image')}<span>มาจากหน้าถ่ายรูป · กรอกเสร็จแล้วพากลับไป${urlNext === 'contest' ? 'ส่งรูปประกวด' : 'ถ่ายรูป'}ต่อ</span></div>` : ''}
     ${cheering ? `<div class="banner banner-warning" role="status">${icon('megaphone')}<span><b>จอใหญ่กำลังแนะนำตัว</b><br>กรอกชื่อและแผนกก่อน แล้วแถบเชียร์จะขึ้นที่ล่างจอทันที</span></div>` : ''}
     <form class="card vcard buddy profile-form" id="profile-form" novalidate>
@@ -298,7 +329,7 @@ function renderProfileStep() {
       ${PRIVACY}
     </form></div>`;
   Buddy.attach($('#profile-form'), $('#pf-name') || $('#pf-dept'));
-  bindProfile(true);
+  bindProfile(true); bindOtherCard();
   if (!coarse()) ($('#pf-name') || $('#pf-dept')).focus();
 }
 
@@ -345,11 +376,31 @@ function bindProfile(required) {
         toast(required ? 'พร้อมโหวตแล้ว' : 'บันทึกข้อมูลแล้ว');
         if (required) go({ name: 'list' }, false); else history.back();
       } catch (err2) {
-        if (err2.status === 401) { forget(); S.view = { name: 'join' }; return render(); }
+        if (err2.status === 401) { S.profileDraft = null; profileErr = noErr(); return sessionLost(); }
         profileErr = { ...noErr(), all: err2.message }; keep(); again();
       }
     });
   });
+}
+
+/* ---------- another card's link on a phone that has joined already ---------- */
+function otherCardHtml() {
+  if (!S.otherCard || !S.me) return '';
+  const who = S.me.profile?.name || S.me.fixedName;
+  return `<section class="card other-card" role="status" aria-labelledby="oc-h">
+    <h2 id="oc-h">${icon('alert')}<span>เครื่องนี้เข้าร่วมด้วยบัตร${who ? `ของ <b>${esc(who)}</b>` : 'อีกใบ'}อยู่แล้ว</span></h2>
+    <p class="hint">บัตรที่เพิ่งเปิดยังไม่ได้ใช้ · ถ้าเป็นบัตรของคุณ กดใช้บัตรใบนี้แทน (โหวตเดิมยังอยู่กับบัตรเดิม)</p>
+    <div class="two-btn"><button type="button" class="btn" id="oc-keep">ใช้บัตรเดิมต่อ</button>
+      <button type="button" class="btn btn-primary" id="oc-use">ใช้บัตรใบนี้แทน</button></div></section>`;
+}
+function bindOtherCard() {
+  $('#oc-keep')?.addEventListener('click', () => { S.otherCard = null; render(); });
+  $('#oc-use')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const card = S.otherCard;
+    forget(); localStorage.removeItem(NICK_KEY); S.drafts = {}; S.profileDraft = null; S.otherCard = null;
+    try { await join(card); S.joinError = ''; go({ name: 'list' }, false); }
+    catch (err) { S.joinError = err.message; go({ name: 'join' }, false); }
+  }));
 }
 
 /* ---------- 2 · topic list ---------- */
@@ -420,14 +471,18 @@ function renderList() {
       + (todo.length || voted.length ? '' : waitingHtml(S.pub.cheer.open ? 'กำลังแนะนำผู้เข้าประกวด' : 'รอหัวข้อถัดไป', waitText('ผู้จัดเปิดหัวข้อใหม่เมื่อไร จะขึ้นตรงนี้ทันที')))
       + section('รอคุณโหวต', todo) + section('โหวตแล้ว', voted) + section('ปิดรับโหวตแล้ว', closed);
   }
-  $('#app').innerHTML = `<div class="stack">${head}<div class="stack list-body"${editing ? ' inert aria-hidden="true"' : ''}>${body}</div></div>`;
-  $('#app').querySelectorAll('.trow[data-id]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.id, change: !!b.dataset.change })));
-  $('#app').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.go })));
+  // open mode, nickname form open: update only the list under it, so typing (caret, keyboard) is never touched
+  const keepHead = !!(editingNick && $('#nick-form') && $('#app .list-body'));
+  if (keepHead) $('#app .list-body').innerHTML = body;
+  else $('#app').innerHTML = `<div class="stack">${otherCardHtml()}${head}<div class="stack list-body"${editing ? ' inert aria-hidden="true"' : ''}>${body}</div></div>`;
+  $('#app .list-body').querySelectorAll('.trow[data-id]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.id, change: !!b.dataset.change })));
+  $('#app .list-body').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go({ name: 'topic', id: b.dataset.go })));
+  if (keepHead) return;
   $('#switch')?.addEventListener('click', () => {
-    forget(); localStorage.removeItem(NICK_KEY); S.drafts = {}; S.joinError = ''; S.profileDraft = null; go({ name: 'join' }, false);
+    forget(); localStorage.removeItem(NICK_KEY); S.drafts = {}; S.joinError = ''; S.joinNote = ''; S.otherCard = null; S.profileDraft = null; go({ name: 'join' }, false);
   });
   if (editing) bindProfile(false);
-  bindMe();
+  bindOtherCard(); bindMe();
 }
 
 /* ---------- 3 · pick, 4 · saved / change of mind ---------- */
@@ -456,20 +511,23 @@ function renderTopic(t) {
   const saved = savedPicks(t);
   if (open && saved.length && !S.view.change) return renderDone(t, saved);
   const changing = open && saved.length > 0;
-  const draft = draftPicks(t);
+  const draft = open ? draftPicks(t) : saved;
   const single = t.maxVotes === 1;
   const full = !single && draft.length >= t.maxVotes;
   const rule = single ? 'เลือก 1 คน' : `เลือกได้สูงสุด ${t.maxVotes} คน`;
   let msg = S.topicMsg;
   if (!open) msg = { kind: 'info', text: saved.length ? 'หัวข้อนี้ปิดโหวตแล้ว ด้านล่างคือที่คุณเลือกไว้' : 'หัวข้อนี้ปิดโหวตแล้ว คุณไม่ได้โหวตหัวข้อนี้' };
   const msgHtml = msg ? `<div class="banner banner-${msg.kind}" role="status">${icon(msg.kind === 'success' ? 'check' : msg.kind === 'info' ? 'lock' : 'alert')}<span>${esc(msg.text)}</span></div>` : '';
+  const zoomNote = t.contestants.some((c) => c.photo) ? 'แตะรูปเพื่อดูรูปใหญ่' : '';
+  const headNote = !open ? zoomNote
+    : changing ? 'กำลังเปลี่ยนใจ · ที่โหวตไว้มีป้าย “ที่โหวตไว้”' : `${rule} · แตะแถวเพื่อเลือก${zoomNote ? ' · ' + zoomNote : ''}`;
   const was = (c) => (changing && saved.includes(c.id) ? ' <span class="was-t">ที่โหวตไว้</span>' : '');
   const cls = (c) => `choice${changing && saved.includes(c.id) ? ' was' : ''}${full && !draft.includes(c.id) ? ' dim' : ''}`;
   $('#app').innerHTML = `<div class="stack">
     <div class="topic-head"><p class="kicker"><span class="tno">${topicNo(t)}</span>${pill(t)}${deadlineHtml(t)}</p><h2>${esc(t.title)}</h2>
-      <p class="muted small">${changing ? 'กำลังเปลี่ยนใจ · ที่โหวตไว้มีป้าย “ที่โหวตไว้”' : `${rule} · แตะแถวเพื่อเลือก${t.contestants.some((c) => c.photo) ? ' · แตะรูปเพื่อดูรูปใหญ่' : ''}`}</p></div>
+      ${headNote ? `<p class="muted small">${headNote}</p>` : ''}</div>
     ${msgHtml}
-    <ul class="choices" role="group" aria-label="${esc(t.title)}">
+    <ul class="choices${open ? '' : ' closed'}" role="group" aria-label="${esc(t.title)}">
       ${t.contestants.map((c) => `<li><button class="${cls(c)}" data-id="${c.id}" aria-pressed="${draft.includes(c.id)}" ${open ? '' : 'disabled'}>
         <span class="bno"><span class="sr">หมายเลข </span>${esc(c.number)}</span>
         <span class="thumb">${c.photo ? '' : avatar(c, 64)}</span>
@@ -507,7 +565,7 @@ function renderBar(t, { saved, draft, single, changing, rule }) {
   const changed = !same(draft, saved);
   const picks = pickedOf(t, draft);
   const warn = S.topicWarn ? `<p class="bar-warn" role="status">${icon('alert')}<span>${esc(S.topicWarn)}</span></p>` : '';
-  const err = S.sendErr ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>ส่งไม่สำเร็จ · ${esc(S.sendErr)} · ที่เลือกไว้ยังอยู่ กดส่งอีกครั้งได้</span></div>` : '';
+  const err = S.sendErr ? `<div class="banner banner-error" role="alert">${icon('alert')}<span>ส่งไม่สำเร็จ · ${esc(S.sendErr)}<span class="err-more"> · ที่เลือกไว้ยังอยู่ กดส่งอีกครั้งได้</span></span></div>` : '';
   const sendBtn = (label, extra = '') => `<button class="btn btn-vote btn-block btn-lg${extra}" id="save" ${S.sending ? 'disabled aria-busy="true"' : ''}>${S.sending ? '<span class="spin" aria-hidden="true"></span>กำลังส่ง…' : label}</button>`;
   const undo = '<button class="btn btn-ghost btn-block" id="undo">ยกเลิก ใช้ของเดิม</button>';
   let html;
@@ -524,6 +582,18 @@ function renderBar(t, { saved, draft, single, changing, rule }) {
       ${warn}${err}${draft.length ? sendBtn(S.sendErr ? 'บันทึกอีกครั้ง' : 'บันทึกการเปลี่ยนใจ') : sendBtn('ถอนโหวตหัวข้อนี้', ' btn-danger-solid')}${undo}`;
   }
   bar.innerHTML = `<div class="wrap bar-in">${html}</div>`;
+  const chips = bar.querySelector('.pickchips');
+  if (chips) {
+    const more = () => {
+      const over = chips.scrollWidth - chips.clientWidth > 2;
+      const edge = chips.getBoundingClientRect().right;
+      const hidden = over ? [...chips.children].filter((c) => c.getBoundingClientRect().right > edge + 2).length : 0;
+      chips.parentElement.classList.toggle('more', hidden > 0);
+      chips.parentElement.dataset.more = hidden ? '+' + hidden : '';
+    };
+    chips.addEventListener('scroll', more, { passive: true }); more();
+    if ('ResizeObserver' in window) new ResizeObserver(more).observe(chips);
+  }
   $('#undo')?.addEventListener('click', () => { delete S.drafts[t.id]; go({ name: 'topic', id: t.id }, false); });
   $('#save')?.addEventListener('click', () => sendVote(t, draft));
 }
@@ -542,7 +612,7 @@ async function sendVote(t, picks) {
     S.topicMsg = { kind: 'success', text: 'ถอนโหวตหัวข้อนี้แล้ว' }; render();
   } catch (err) {
     S.sending = false;
-    if (err.status === 401) { forget(); return ensureSession(); }
+    if (err.status === 401) return sessionLost();
     S.sendErr = err.status === 0 ? 'เน็ตหลุด' : err.message;
     render();
   }
@@ -642,7 +712,7 @@ function startCool(kind, sec) {
 async function postCheer(body) {
   try { await api('POST', '/api/cheer', body, { 'X-Voter-Token': S.token }); return null; }
   catch (e) {
-    if (e.status === 401) { if ($('#cheer').open) $('#cheer').close(); forget(); ensureSession(); return ''; }
+    if (e.status === 401) { sessionLost(); return ''; }
     return e;
   }
 }
@@ -713,8 +783,7 @@ async function sendText() {
 const NICK_KEY = 'cv_nick';
 const SHOWCODE_KEY = 'cv_showcode';
 const fmtCode = (c) => (/^[A-Z0-9]{8}$/.test(c) ? c.slice(0, 4) + '-' + c.slice(4) : c);
-let editingNick = false;
-let meTyping = false;
+let editingNick = false; // while true, live updates leave the nickname form in place (renderList)
 
 function whoHtml() {
   if (!S.me) return '';
@@ -726,7 +795,7 @@ function whoHtml() {
     const pf = S.me.profile;
     if (pf) {
       return `<button class="hello" id="pf-edit" aria-label="แก้ชื่อและแผนก: ${esc(pf.name)}${pf.dept ? ' · ' + esc(pf.dept) : ''}">
-        <span class="t">สวัสดี <b>${esc(pf.name)}</b>${pf.dept ? ` · ${esc(pf.dept)}` : ''}</span><span class="ed">${icon('pencil')}แก้</span></button>`;
+        <span class="t"><span class="nm">สวัสดี <b>${esc(pf.name)}</b></span>${pf.dept ? `<span class="dp">${esc(pf.dept)}</span>` : ''}</span><span class="ed">${icon('pencil')}แก้</span></button>`;
     }
     return `<div class="who"><span class="t">${S.me.fixedName ? `สวัสดี <b>${esc(S.me.fixedName)}</b>` : 'เข้าร่วมด้วยบัตรแล้ว'}</span><button class="lnk" id="switch">ไม่ใช่คุณ?</button></div>`;
   }
@@ -734,17 +803,13 @@ function whoHtml() {
   const nick = localStorage.getItem(NICK_KEY) || '';
   const who = editingNick
     ? `<form class="me-edit" id="nick-form"><label class="visually-hidden" for="nick">ชื่อของคุณ</label>
-        <input id="nick" class="input" value="${esc($('#nick')?.value ?? nick)}" placeholder="ชื่อที่อยากให้เรียก" autocomplete="nickname" enterkeyhint="done">
+        <input id="nick" class="input" maxlength="40" value="${esc(nick)}" placeholder="ชื่อที่อยากให้เรียก" autocomplete="nickname" enterkeyhint="done">
         <button class="btn btn-primary btn-sm">บันทึก</button></form>`
     : `<div class="who"><span class="t">คุณ: <b>${nick ? esc(nick) : 'ไม่ระบุชื่อ'}</b></span><button class="lnk" id="nick-edit">${nick ? 'แก้ชื่อ' : 'ตั้งชื่อ'}</button></div>`;
   return `${who}<p class="who-note">${icon('alert')}<span>รอบนี้ไม่ต้องยืนยันตัวตน จึงกันการโหวตซ้ำไม่ได้ · ผลโหวตเพื่อความสนุก</span></p>`;
 }
 
 function bindMe() {
-  // a live update re-renders the list: keep typing where it was
-  if (editingNick && meTyping) { const i = $('#nick'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
-  $('#nick')?.addEventListener('focus', () => { meTyping = true; });
-  $('#nick')?.addEventListener('blur', () => { setTimeout(() => { meTyping = !!document.activeElement && document.activeElement.id === 'nick'; }, 0); });
   $('#pf-edit')?.addEventListener('click', () => { S.profileDraft = null; profileErr = noErr(); go({ name: 'profile' }); const f = $('#pf-name') || $('#pf-dept'); if (f && !coarse()) f.focus(); });
   $('#me-eye')?.addEventListener('click', () => {
     localStorage.setItem(SHOWCODE_KEY, localStorage.getItem(SHOWCODE_KEY) === '1' ? '0' : '1');
