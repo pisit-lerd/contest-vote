@@ -117,9 +117,10 @@ docker compose logs -f    # the same startup messages as npm start
 - `compose.yaml` locks the container down: everything but `/data` and `/tmp` is read-only, it has no Linux
   capabilities, it cannot gain privileges, and it may use at most 512 MB of memory and 200 processes. If you add
   something that writes files elsewhere, mount a volume for it; raise `mem_limit` only if the logs show it running out.
-- The base image is pinned by digest in the `Dockerfile`, so a rebuild gives the same image. To take a newer
-  `node:22-alpine` (for security fixes), replace the digest with the one from
-  `docker buildx imagetools inspect node:22-alpine` and rebuild.
+- The image follows the current Node LTS line (`node:lts-alpine`): every build fetches the newest one
+  (`build.pull` in `compose.yaml`) and upgrades the Alpine packages, so `docker compose up -d --build` picks up
+  security fixes. Rebuild shortly before each event. When a new Node LTS major comes out, the next build moves to it
+  on its own; run the tests once on that version (the app needs Node 18 or later).
 - **Docker Desktop (Mac, Windows) shows every phone to the app as one address.** Limits counted per address (wrong
   admin passwords, wrong vote codes) then count the whole room together, so one person guessing can make everyone
   wait. Docker on a Linux server keeps each phone's own address. For a real event, prefer Docker on Linux or run

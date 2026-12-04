@@ -2,7 +2,10 @@
 # Settings come from .env (cp .env.example .env). Set PUBLIC_URL there to this machine's address.
 services:
   vote:
-    build: .
+    build:
+      context: .
+      # always fetch the newest node:lts-alpine when building, so each build gets current security fixes
+      pull: true
     image: contest-vote
     restart: unless-stopped
     init: true
