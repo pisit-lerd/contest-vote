@@ -43,7 +43,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: 12px; back
 .t-qr svg { width: 100%; height: 100%; display: block; }
 .t-lbl { font-size: var(--fs-14); color: var(--color-text-muted); }
 .t-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: clamp(26px, 9vw, 36px); font-weight: 700; line-height: 1.2; letter-spacing: .04em; white-space: nowrap; }
-.t-stub { position: relative; padding: var(--sp-3) var(--sp-6) var(--sp-4); font-size: var(--fs-12); color: var(--color-text-muted); line-height: 1.5; overflow-wrap: anywhere;
+.t-stub { position: relative; padding: var(--sp-3) var(--sp-6) var(--sp-4); font-size: var(--fs-12); color: var(--color-text-muted); line-height: 1.5; overflow-wrap: break-word; text-wrap: balance;
   border-top: 2px dashed var(--color-border-strong); margin: 0 var(--sp-4); }
 .t-stub::before, .t-stub::after { content: ""; position: absolute; top: -12px; width: 22px; height: 22px; border-radius: 50%; background: var(--color-surface-2);
   border: 1px solid var(--color-border); }
@@ -59,3 +59,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: 12px; back
 /* messages here use the plain tinted banners from base.css (vote.css draws banners as white cards) */
 .claim .banner-error { background: var(--color-danger-bg); color: var(--color-danger); border-color: transparent; box-shadow: none; }
 .c-paper { border-style: dashed; background: transparent; color: var(--color-text-muted); }
+
+/* phones: Thai stays at 15px or more (step labels, stub, notes, the warning and the event name step up) */
+@media (max-width: 639px) { body { --fs-12: 0.9375rem; --fs-14: 0.9375rem; } }
+/* "ใช้เครื่องนี้รับบัตรให้อีกคน": a full touch target */
+.claim .btn-sm { min-height: 44px; }

@@ -1355,9 +1355,35 @@ async function main() {
   await introCheerChecks();
   await effectsWiringChecks();
   landingWordingChecks();
+  await votePageQaChecks();
   landingLayoutChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
+}
+
+/* the voting page after the QA pass: live updates never rebuild a form the guest is typing in, an ended session
+   says why on the join screen (the server answers 401 for it), another card's link on a joined phone is pointed out,
+   and the claim page names the button the voting page really has (the browser parts are checked by reading the code) */
+async function votePageQaChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const vote = read('js/vote.js'), css = read('css/vote.css'), claim = read('js/claim.js');
+  assert.match(vote, /if \(v\.name === 'join'\) \{ if \(\$\('#join-form'\)\?\.dataset\.mode !== S\.pub\.event\.accessMode\) renderJoin\(\); \}/, 'vote: a live update leaves the join form alone');
+  assert.match(vote, /id="join-form" data-mode="\$\{mode\}"/, 'vote: the join form records its entry method');
+  assert.match(vote, /if \(keepHead\) \$\('#app \.list-body'\)\.innerHTML = body;/, 'vote: an open nickname form is not rebuilt');
+  assert.match(vote, /contains\(document\.activeElement\)\) \{ \/\* keep \*\/ \}/, 'vote: the profile form is not rebuilt while typing');
+  assert.match(vote, /<input id="nick" class="input" maxlength="40"/, 'vote: nickname is at most 40 characters');
+  assert.ok(vote.includes('เซสชันหมดอายุ เข้าร่วมใหม่ด้วยบัตรเดิม'), 'vote: an ended session says so');
+  for (const re of [/if \(err\.status === 401\) return sessionLost\(\);/, /if \(e\.status === 401\) \{ sessionLost\(\); return ''; \}/, /return sessionLost\(\); \}/]) assert.match(vote, re, 'vote: 401 goes through sessionLost');
+  assert.ok(vote.includes('เครื่องนี้เข้าร่วมด้วยบัตร'), 'vote: another card on a joined phone is pointed out');
+  const btn = /<span>(ใช้รูปบัตรที่บันทึกไว้)<\/span>/.exec(vote);
+  assert.ok(btn && claim.includes(`“${btn[1]}”`), 'claim: help text names the button on the voting page');
+  assert.match(css, /\.trow \.ts \.dl b\.urgent \{ color: var\(--color-danger\); \}/, 'vote.css: the list countdown turns red');
+  // the page's "session ended" path relies on these answers for a token the server no longer knows
+  const gone = { 'X-Voter-Token': crypto.randomBytes(24).toString('base64url') };
+  assert.equal((await req('GET', '/api/me', undefined, gone)).status, 401);
+  assert.equal((await req('POST', '/api/vote', { topicId: 'x', picks: [] }, gone)).status, 401);
+  assert.equal((await req('POST', '/api/cheer', { emoji: '👏' }, gone)).status, 401);
+  assert.equal((await req('PUT', '/api/me/profile', { name: 'ก', dept: 'ข' }, gone)).status, 401);
 }
 
 /* ================= a guest keeps their costume entry when their session ends; bad uploads cost no tries ================= */

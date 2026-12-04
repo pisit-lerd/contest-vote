@@ -82,7 +82,7 @@ function renderCard(card, fresh = false) {
       <a class="btn btn-primary btn-big" href="/vote">เข้าร่วมกิจกรรม${icon('chevronRight')}</a>
       <p class="note">ถัดไปที่หน้าโหวต: กรอกชื่อและแผนกครั้งเดียว แล้วเริ่มโหวตได้</p>
     </div>
-    <p class="hint">เปลี่ยนเครื่องหรือล้างเบราว์เซอร์? เปิดหน้าโหวตแล้วเลือก “เปิดจากรูปบัตรที่บันทึกไว้”</p>
+    <p class="hint">เปลี่ยนเครื่องหรือล้างเบราว์เซอร์? เปิดหน้าโหวตแล้วกด “ใช้รูปบัตรที่บันทึกไว้”</p>
     ${ticket && !fresh ? `<button class="btn btn-ghost btn-sm" id="again">ใช้เครื่องนี้รับบัตรให้อีกคน</button>` : ''}`;
   $('#save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const box = $('#save-err');
