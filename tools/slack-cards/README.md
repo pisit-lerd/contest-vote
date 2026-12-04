@@ -170,6 +170,8 @@ Import again after every send (each import replaces the last one).
 10. If a card went to the wrong person, or is lost or stolen, cancel that one card in the admin page
     ("ยกเลิกบัตรใบเดียว…": its code and QR stop working at once, anyone who joined with it is signed out and its votes
     are removed), then follow step l. Do not delete all codes for this, and never send the cancelled picture again.
+    The right person gets a new card in Slack (step l) or from the registration desk (a desk ticket at `/checkin`;
+    desk codes are separate).
 11. An AI assistant must ask the owner before any real `--send` (and before `--test-to` to anyone other than the
     owner). It must not create, read, print, change or store the token, and must not change the app's scopes.
 
@@ -179,7 +181,7 @@ Import again after every send (each import replaces the last one).
 |---|---|---|
 | `invalid_auth`, `not_authed`, `token_revoked` | The token is wrong, revoked, or not a bot token | Copy the Bot User OAuth Token (`xoxb-…`) again from OAuth & Permissions; `read -s` it again |
 | `missing_scope` + a scope name (e.g. `files:write`) | The app lacks that scope | Add it under Bot Token Scopes, press Reinstall to Workspace, copy the token again (it can change), run again |
-| `ไม่พบอีเมลนี้ใน Slack (users_not_found)` | The email is not a Slack account in this workspace, is spelled differently, or belongs to a guest the app cannot see | Check the email in the person's Slack profile, fix `people.csv`, run again; or give them a printed or desk card |
+| `ไม่พบอีเมลนี้ใน Slack (users_not_found)` | The email is not a Slack account in this workspace, is spelled differently, or belongs to a guest the app cannot see | Check the email in the person's Slack profile, fix `people.csv`, run again; or send them to the registration desk for a card |
 | `บัตรไม่พอ … ขาด N ใบ` | Fewer unused cards than people | Admin page: create at least N more codes, export the ZIP again (numbering stays), unzip over the same folder, run again |
 | `Slack ให้รอ N วินาที` / `ratelimited` | Slack is slowing the tool down | Nothing: it waits and retries. If it gives up, run the same command again later |
 | A person says they did not get it | | Find their email in the log: `sent` means Slack accepted it. Ask them to check the DM from the app (search the app's name). `failed`/`pending`: run `--send` again. Not in the log: they are not in `people.csv` or were not found |
