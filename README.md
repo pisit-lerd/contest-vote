@@ -408,8 +408,10 @@ While the intro is on, guests get a **cheer bar docked at the bottom of `/vote`*
 rise on the right of the big screen, and a message button for short messages (up to 60 characters) that slide across
 it. The bar steps aside while a guest is picking contestants (the picking bar owns the bottom of the screen then) and
 comes back on the other views. In code mode a guest who has not yet given a name and department is asked for them
-first (the server refuses cheers until then); the bar appears as soon as they are saved. Leaving the intro clears the
-screen and the bar disappears.
+first (the server refuses cheers until then); the bar appears as soon as they are saved. The bar names who is on
+stage ("เชียร์ หมายเลข 3 · Name"): during the intro `/api/state` and `/api/stream` carry `cheer.now`, the number and
+name of the contestant the big screen shows at that moment (never the next ones; `null` outside the intro). Leaving
+the intro clears the screen and the bar disappears.
 
 - Messages show at once with no sender name. On the "เชียร์จากมือถือ" (cheers from phones) card the admin can turn
   emoji or messages off, "ล้างจอ" (clear screen), hide one message, or block its sender (the sender is not told; their

@@ -5,3 +5,5 @@ gdrive-key.json
 secrets/
 # the original clips folder (only the three in public/sounds/ are used and committed)
 /sounds/
+# agent worktrees (Claude Code)
+.claude/worktrees/

@@ -1309,8 +1309,85 @@ async function main() {
   await deadlineChecks();
   await deskPageChecks();
   await closedChangeChecks();
+  await introCheerChecks();
+  await effectsWiringChecks();
   landingWordingChecks();
   console.log('ALL PASSED');
+}
+
+/* the cheer bar names the contestant on stage: number and name of the one the big screen shows, only during the
+   intro, never the ones not yet introduced, and nothing else changes for hidden scores */
+async function introCheerChecks() {
+  const firstData = async (u) => {
+    const c = new AbortController();
+    const r = await fetch(BASE + u, { signal: c.signal });
+    const rd = r.body.getReader(); let txt = '';
+    while (!txt.includes('\n\n')) { const { value: v, done } = await rd.read(); if (done) break; txt += new TextDecoder().decode(v); }
+    c.abort();
+    return txt.split('data: ')[1].split('\n')[0];
+  };
+  const pubNow = async () => {
+    const out = [];
+    for (const u of ['/api/state', '/api/screen/state']) out.push([u, (await (await fetch(BASE + u)).json()).cheer.now]);
+    for (const u of ['/api/stream', '/api/screen/stream']) out.push([u, JSON.parse(await firstData(u)).cheer.now]);
+    return out;
+  };
+  const before = ok(await req('GET', '/api/admin/state')).screen;
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'เชียร์ใครอยู่', maxVotes: 1 }));
+  const names = ['ปลาทูเปิดตัว', 'กุ้งรอคิว', 'หอยยังไม่ขึ้น'];
+  const cs = [];
+  for (let i = 0; i < 3; i++) cs.push(ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: String(i + 1), name: names[i] })));
+  ok(await req('PUT', '/api/admin/screen', { topicId: t.id }));
+  for (const [u, now] of await pubNow()) assert.equal(now, null, `${u}: nobody named outside the intro`);
+  ok(await req('PUT', '/api/admin/screen', { mode: 'intro' }));
+  for (const [u, now] of await pubNow()) assert.deepEqual(now, { number: '1', name: names[0] }, `${u}: the first contestant during the intro`);
+  for (const u of ['/api/state', '/api/stream']) {
+    const txt = u.endsWith('stream') ? await firstData(u) : await (await fetch(BASE + u)).text();
+    assert.ok(!txt.includes(names[1]) && !txt.includes(names[2]), `${u}: contestants not yet introduced stay private`);
+    assert.ok(!txt.includes(cs[0].id), `${u}: number and name only, no contestant id`);
+  }
+  ok(await req('PUT', '/api/admin/screen', { introIndex: 1 }));
+  for (const [u, now] of await pubNow()) assert.deepEqual(now, { number: '2', name: names[1] }, `${u}: follows the screen`);
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/state'))).includes(names[2]), 'the next one is still a surprise');
+  // opening voting ends the intro: hidden scores again, nobody named, still no counts
+  ok(await req('PUT', `/api/admin/topics/${t.id}`, { status: 'open' }));
+  for (const [u, now] of await pubNow()) assert.equal(now, null, `${u}: nobody named after the intro`);
+  for (const u of ['/api/state', '/api/screen/state']) {
+    const txt = await (await fetch(BASE + u)).text();
+    assert.ok(!/"(counts|bonus|bonusLabel|votes|total)"/.test(txt), `hidden mode: ${u} has no scores`);
+  }
+  ok(await req('PUT', '/api/admin/screen', { mode: 'live' }));
+  assert.equal(ok(await req('GET', '/api/state')).cheer.now, null, 'live mode: nobody named');
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+  ok(await req('PUT', '/api/admin/screen', { topicId: before.topicId }));
+}
+
+/* the effects the redesign must keep wired: hidden-score shuffle with its music, the countdown sounds, the landing
+   music and welcome card, the booth countdown and flash (the browser parts are checked by reading the page code) */
+async function effectsWiringChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const screen = read('js/screen.js'), screenCss = read('css/screen.css'), common = read('js/common.js');
+  assert.match(screen, /shuffleT = setInterval\(shuffleCards, SHUFFLE_MS\)/, 'screen: hidden scores start the shuffle');
+  assert.match(screen, /hype\(s\.mode === 'hidden' && !!topic && topic\.status === 'open'\)/, 'screen: draw() turns the shuffle on for hidden scores');
+  assert.match(screen, /querySelector\('\.c-grid'\)/, 'screen: the shuffle finds the grid');
+  assert.match(screen, /class="c-grid \$\{tags \? 'tags' : 'cards'\}/, 'screen: hidden() renders the grid the shuffle uses');
+  assert.match(screen, /<div class="c-card">/, 'screen: hidden() renders the boxes the shuffle swaps');
+  for (const f of ['function shuffleCards', 'function swapNodes', 'function clash', 'function soloHype', "'/sounds/avengers.mp3'", 'confetti()']) assert.ok(screen.includes(f), `screen: ${f}`);
+  for (const k of ['clashFx', 'soloGlow', 'soloFx', 'fall', 'clockPulse', 'ch-rise', 'ch-slide']) assert.match(screenCss, new RegExp('@keyframes ' + k + '\\b'), `screen.css: @keyframes ${k}`);
+  assert.match(common, /minute: '\/sounds\/iron-chep\.mp3', timeUp: '\/sounds\/time-up\.mp3'/, 'countdown clips');
+  assert.ok(common.includes('finalMinute(); }') && common.includes('timeUp(d); }'), 'countdown sounds fire from checkDeadlines');
+  for (const [f, re] of [['js/screen.js', /noteTopics\(data\.topics\)/], ['js/vote.js', /noteTopics\(data\.topics\)/], ['js/party.js', /noteTopics\(data\.topics\)/]]) assert.match(read(f), re, `${f}: feeds the countdown sounds`);
+  for (const f of ['js/screen.js', 'js/vote.js', 'js/party.js']) assert.ok(/data-deadline|dataset\.deadline/.test(read(f)), `${f}: shows a countdown`);
+  assert.match(read('js/party.js'), /Bgm\.enable\(\$\('#bgmBtn'\)\)/, 'landing: music button');
+  assert.match(read('js/vote.js'), /Bgm\.enable\(\$\('#bgmBtn'\)\)/, 'vote: music button');
+  const index = read('index.html');
+  for (const id of ['bgmBtn', 'welcome', 'welcomeGo', 'shootNum', 'shootFlash', 'heroCountdown']) assert.ok(index.includes(`id="${id}"`), `index.html: #${id}`);
+  assert.ok(read('vote.html').includes('id="bgmBtn"'), 'vote.html: #bgmBtn');
+  for (const s of ['avengers.mp3', 'home-loop.mp3', 'iron-chep.mp3', 'time-up.mp3']) {
+    const r = await fetch(BASE + '/sounds/' + s);
+    assert.equal(r.status, 200, s); assert.match(r.headers.get('content-type') || '', /audio\//, s);
+    await r.arrayBuffer();
+  }
 }
 
 /* the landing page never tells guests where booth pictures are copied (the organisers' wish): no "Drive" in its
