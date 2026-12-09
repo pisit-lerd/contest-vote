@@ -64,6 +64,8 @@ If there is more than one ZIP in `work/zip/` or folder from earlier exports, del
 
 **c. Prepare `people.csv`** (UTF-8; Excel's "CSV UTF-8" is fine). One header row with a column `email`; `name` is
 optional and is used in the message ("สวัสดีคุณ{name}"). One person per line, no duplicate emails.
+An email-only list works (leave `name` empty or drop the column), but names help on the night: after you import
+`sent-log.csv`, "ดูรายการบัตร…" in the admin page finds a card by the person's name, so a lost card is cancelled faster.
 
 ```csv
 email,name
@@ -109,7 +111,8 @@ In Slack, open the DM from the app and check that:
 - on a phone, the vote page → "ลงชื่อโหวต" → "ใช้รูปบัตรที่บันทึกไว้" reads the saved picture,
 - the link in the message opens the vote page on the real server.
 
-The test card is a real card. The log reserves it to your email, so it is never given to anyone else. If your email
+The test card is a real card, taken from the end of the free cards (with 5 cards the first test gets `card-005`,
+the next person `card-004`). The log reserves it to that email, so it is never given to anyone else. If your email
 is in `people.csv`, `--send` later sends you the same card for real and uses no extra card. If it is not, the card
 stays yours. Run `--test-to` again and you get the same card, so no card is used up.
 
@@ -122,7 +125,8 @@ mv ~/Downloads/index.csv tools/slack-cards/work/index.csv
 
 The tool refuses `--send` and `--test-to` with a list older than 30 minutes (or one without "ส่งออกเมื่อ", from before
 this rule) and says so; `--allow-old-index` overrides it, only if you are sure no card was cancelled since. It asks
-you to type the number of people:
+you to type the number of people, so run `--send` in a normal terminal window (not through a tool that cannot
+type an answer); the dry run and `--test-to` ask nothing:
 
 ```bash
 node --env-file=tools/slack-cards/work/slack.env tools/slack-cards/send-cards.js --cards tools/slack-cards/work --people tools/slack-cards/work/people.csv --send
