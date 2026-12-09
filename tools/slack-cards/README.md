@@ -71,7 +71,11 @@ somchai@company.com,สมชาย
 suda@company.com,สุดา
 ```
 
-Save it as `tools/slack-cards/work/people.csv`.
+Save it as `tools/slack-cards/work/people.csv`. A template is in `tools/slack-cards/people.example.csv`:
+
+```bash
+cp tools/slack-cards/people.example.csv tools/slack-cards/work/people.csv   # then replace the example lines
+```
 
 **d. Give the token to the tool.** Copy the template into the work folder and paste the token after
 `SLACK_BOT_TOKEN=` (no quotes). The file is ignored by git and Docker, is separate from the app's `.env`, and every

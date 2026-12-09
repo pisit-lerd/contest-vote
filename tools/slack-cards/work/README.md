@@ -9,7 +9,7 @@ contents after the event**.
 | `slack.env` | The Slack bot token (copy of `../slack.env.example`, token after `SLACK_BOT_TOKEN=`) |
 | `zip/` | The "บัตรโหวต-….zip" downloaded from the admin page |
 | `card-*.png`, `index.csv` | The ZIP unzipped here (download a fresh `index.csv` right before each send) |
-| `people.csv` | Who gets a card (`email`, `name`) |
+| `people.csv` | Who gets a card (`email`, `name`); start from `../people.example.csv` |
 | `sent-log.csv`, `*.plan.csv` | Written by the tool |
 
 Run from the repository root:
