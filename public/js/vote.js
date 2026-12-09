@@ -21,6 +21,8 @@ const S = {
 };
 const urlCode = new URLSearchParams(location.search).get('c');
 const urlSig = new URLSearchParams(location.search).get('s'); // signed QR on newer cards
+// the card link's code fills the field once; not after it joined (a later sign-out) or turned out to be cancelled
+let prefillCode = urlCode;
 // came from the photo page (/?#booth, /#contest), which needs a joined guest: go back there once joined
 const urlNext = ['booth', 'contest'].includes(new URLSearchParams(location.search).get('next')) ? new URLSearchParams(location.search).get('next') : null;
 const backToPhotoPage = () => { location.replace('/#' + urlNext); return true; };
@@ -70,19 +72,24 @@ async function loadMe() {
   }
 }
 function forget() { localStorage.removeItem(TOKEN_KEY); S.token = null; S.me = null; }
-// the session was ended on the server (votes reset, codes deleted, too many sessions): say so on the join screen
-const lostText = () => (S.pub?.event.accessMode === 'code' ? 'เซสชันหมดอายุ เข้าร่วมใหม่ด้วยบัตรเดิม'
+// the session was ended on the server (votes reset, codes deleted, the card cancelled, too many sessions): say so on
+// the join screen. Code mode cannot tell which; joining again says if the card was cancelled.
+const lostText = () => (S.pub?.event.accessMode === 'code' ? 'ออกจากระบบแล้ว กดเข้าร่วมอีกครั้งด้วยบัตรของคุณ ถ้าขึ้นว่าบัตรถูกยกเลิก ให้ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน'
   : S.pub?.event.accessMode === 'name' ? 'เซสชันหมดอายุ พิมพ์ชื่อเพื่อเข้าร่วมอีกครั้ง' : '');
-function sessionLost() {
-  forget(); S.drafts = {}; S.sending = false; S.joinError = ''; S.joinNote = lostText();
+// unsent: a vote was being sent when the session turned out to be gone, so it was not saved
+function sessionLost(unsent = false) {
+  forget(); S.drafts = {}; S.sending = false; S.joinError = '';
+  S.joinNote = [lostText(), unsent ? 'โหวตที่เพิ่งกดยังไม่ได้ส่ง เข้าร่วมแล้วเลือกใหม่อีกครั้ง' : ''].filter(Boolean).join(' · ');
   if ($('#cheer').open) $('#cheer').close();
   return ensureSession().catch((e) => renderFatal(e.message));
 }
 
 async function join(body) {
-  const r = await api('POST', '/api/join', body);
+  let r;
+  // a failed try has its own message; the "signed out" note above the field would only contradict it
+  try { r = await api('POST', '/api/join', body); } catch (e) { S.joinNote = ''; throw e; }
   S.token = r.token; localStorage.setItem(TOKEN_KEY, r.token);
-  S.joinNote = ''; S.otherCard = null;
+  S.joinNote = ''; S.otherCard = null; prefillCode = null;
   await loadMe();
   if (urlCode) history.replaceState(null, '', location.pathname + (urlNext ? '?next=' + urlNext : ''));
   if (urlNext && !S.me?.needsProfile) backToPhotoPage(); // with a name/department still to give, that step comes first
@@ -108,14 +115,16 @@ async function joinByName(name, onSlow) {
   }
 }
 
-// a signed card link whose code is not found: the card was cancelled (codes deleted). Say so, and forget it if it is
-// the card the claim page keeps on this phone (cv_card), so that page stops showing it as valid.
+// a cancelled card: the server says so (410, scanned or typed), or a signed card link whose code is gone (all codes
+// deleted, 404). Say so, and forget it if it is the card the claim page keeps on this phone (cv_card), so that page
+// stops showing it as valid.
 function cardGone(card, e) {
-  if (e.status !== 404 || !card.sig) return '';
+  if (!(e.status === 410 || (e.status === 404 && card.sig))) return '';
   try {
     const kept = JSON.parse(localStorage.getItem('cv_card') || 'null');
     if (kept && codeKey(kept.code) === codeKey(card.code)) localStorage.removeItem('cv_card');
   } catch { /* storage blocked */ }
+  S.joinNote = ''; prefillCode = null;
   return 'บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน';
 }
 const codeKey = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -162,6 +171,15 @@ function noteOpened(data) {
 const lastDeadline = {};
 function noteDeadlines(data) { for (const t of data.topics) if (t.status === 'open') lastDeadline[t.id] = t.closesAt || null; }
 const isFresh = (t) => t.status === 'open' && fresh[t.id] && Date.now() - fresh[t.id] < FRESH_MS;
+
+// back on the page (phone unlocked, tab switched back): check the sign-in again, so a card cancelled or a session
+// ended meanwhile shows now instead of at the next tap. At most every 5 seconds; never while a vote is being sent.
+let meCheckedAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !S.pub || !S.token || S.sending || Date.now() - meCheckedAt < 5000) return;
+  meCheckedAt = Date.now();
+  try { if (await loadMe()) render(); else if (!S.token) sessionLost(); } catch { /* offline: the next action tells */ }
+});
 
 liveStream('/api/stream', async (data) => {
   noteServerTime(data.now); noteTopics(data.topics);
@@ -228,7 +246,7 @@ function renderJoin() {
   const e = S.joinError;
   const field = mode === 'code'
     ? `<div class="field"><label for="j-in">รหัส 8 ตัวบนบัตร</label>
-        <input id="j-in" class="input code-input" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="12" enterkeyhint="go" placeholder="เช่น K7QM2XPA" value="${esc(urlCode || '')}" ${invalid('join-err', e)}>
+        <input id="j-in" class="input code-input" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="12" enterkeyhint="go" placeholder="เช่น K7QM2XPA" value="${esc(prefillCode || '')}" ${invalid('join-err', e)}>
         ${errHtml('join-err', e)}</div>`
     : `<div class="field"><label for="j-in">ชื่อ-นามสกุล หรือรหัสพนักงาน</label>
         <input id="j-in" class="input" autocomplete="name" maxlength="80" enterkeyhint="go" ${invalid('join-err', e)}>
@@ -253,7 +271,7 @@ function renderJoin() {
   const input = $('#j-in');
   Buddy.attach($('#join-form'), input);
   keepInView(input);
-  if (!urlCode && !coarse()) input.focus(); // phones: no keyboard popping over the picture button
+  if (!prefillCode && !coarse()) input.focus(); // phones: no keyboard popping over the picture button
   const pic = $('#j-pic');
   if (pic) pic.addEventListener('change', () => {
     const f = pic.files[0]; pic.value = '';
@@ -291,7 +309,8 @@ function renderJoin() {
         S.joinError = ''; go({ name: 'list' }, false);
       } catch (err2) {
         stop();
-        S.joinError = err2.message; renderJoin(); $('#j-in').value = val; $('#j-in').focus();
+        const gone = mode === 'code' && cardGone({ code: val }, err2);
+        S.joinError = gone || err2.message; renderJoin(); $('#j-in').value = gone ? '' : val; $('#j-in').focus();
       }
     });
   });
@@ -694,7 +713,7 @@ async function sendVote(t, picks) {
     S.topicMsg = { kind: 'success', text: 'ถอนโหวตหัวข้อนี้แล้ว' }; render();
   } catch (err) {
     S.sending = false;
-    if (err.status === 401) return sessionLost();
+    if (err.status === 401) return sessionLost(true);
     S.sendErr = err.status === 0 ? 'เน็ตหลุด' : err.message;
     render();
   }

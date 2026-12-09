@@ -105,7 +105,8 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **User text is escaped** in pages and emails, line breaks are removed from email headers, and CSV cells that start
   with `=`, `+`, `-` or `@` are neutralised.
 - **Desk tickets are one-time and never show a code.** The desk receives only a QR picture; a ticket is used up by the
-  first claim (checked with 30 at once), expires after a minute, and is replaced by "เปลี่ยน QR".
+  first claim (checked with 30 at once), expires after a minute (one replaced on expiry stays claimable 30 seconds
+  more), and is replaced by "เปลี่ยน QR".
 - **Topics not yet open stay private except during the intro**, and then only the contestants already introduced
   are sent. Live mode is refused for a draft and the screen state carries no ids, counts or voter count for one.
   A topic's "หมายเหตุ" (`remark`) is admin-only. Its "ข้อความถึงแขก" (`guestNote`) goes into the public state only

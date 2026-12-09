@@ -489,7 +489,9 @@ and the name they gave, and who it was sent to in Slack if a sent-log was import
 it. It works at any time, also after voting started: the code, its QR link and typed code stop working at once;
 everyone who joined with it is signed out on every phone and removed with the name and department they typed; **its
 votes are taken out of every topic** (closed ones too), so the guest's new card can vote again without counting
-twice. Other cards keep their codes and numbers; the desk count stays. The guest then gets a new card from a
+twice. Other cards keep their codes and numbers; the desk count stays. Scanning or typing the cancelled card then
+says "บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน" (the server keeps only the code and the time it was cancelled,
+until "ลบรหัสโหวตทั้งหมด"); a phone still open on `/vote` notices when it is opened again. The guest then gets a new card from a
 registration-desk ticket (`/checkin`), or, for a wrong Slack recipient, fix `people.csv`, download the latest
 `index.csv` and run the Slack tool again. Emailed codes are removed from the email list instead.
 
@@ -534,8 +536,9 @@ In code mode: settings → "จุดลงทะเบียนหน้าง�
 - The desk shows a QR for a **one-time ticket**, never a vote code. The guest scans it and presses **"รับบัตร"** on
   their phone (`/claim`); only then is a code made, seen by that phone only. The desk says "รับบัตรแล้ว ·
   เชิญคนถัดไป" and shows a new QR. Of 30 phones pressing at once, one gets the card.
-- An unclaimed ticket expires after one minute; "เปลี่ยน QR" in the staff bar replaces it at once. The bar counts
-  cards taken.
+- An unclaimed ticket expires after one minute and the desk shows a new one; a phone that scanned the old one just
+  before still has 30 seconds to press "รับบัตร". "เปลี่ยน QR" in the staff bar replaces it at once (the old one stops
+  working at once). The bar counts cards taken.
 - The phone shows the card with **"บันทึกรูปบัตร"** and "เข้าร่วมกิจกรรม", which opens `/vote` signed in and asks for
   name and department.
 - A phone that already has a card is never switched silently: it offers "รับบัตรให้อีกคน" (a card for someone else,

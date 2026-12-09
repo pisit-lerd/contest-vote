@@ -300,7 +300,8 @@ function openTopicForm(t) {
 /* the guest's entry, in plain words: [pill kind, pill text, one line about it] */
 function entryState(e) {
   // a special-points-only topic: nobody votes, the judges' points decide
-  if (bonusTopic(e.topicId)) {
+  // the entry says itself (the server sends guestVoting with it); older answers fall back to the topic lists
+  if (typeof e.guestVoting === 'boolean' ? !e.guestVoting : bonusTopic(e.topicId)) {
     if (!e.edit) return ['closed', 'ปิดรอบแล้ว', 'รอฟังประกาศผลได้เลย · แก้ไขไม่ได้แล้ว'];
     if (e.status === 'pending') return ['wait', 'รอแอดมินตรวจ', 'ผ่านแล้วรูปจะขึ้น Live Score'];
     if (e.changeRejected && !e.changePending) return ['no', 'รูปใหม่ไม่ผ่าน', 'ยังใช้รูปเดิมอยู่ แก้ไขใหม่ได้'];

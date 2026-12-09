@@ -85,11 +85,21 @@ async function req(method, url, body, headers = {}) {
   }
   return r;
 }
-async function rawReq(method, url, body, headers = {}) {
-  const r = await fetch(BASE + url, {
-    method, headers: { 'Content-Type': 'application/json', cookie, ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+async function rawReq(method, url, body, headers = {}, retried = false) {
+  let r;
+  try {
+    r = await fetch(BASE + url, {
+      method, headers: { 'Content-Type': 'application/json', cookie, ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    // macOS keeps only 128 waiting connections per listening socket (kern.ipc.somaxconn), so a burst such as 200
+    // joins at once can have a few connections reset before the server ever reads them. That is the test machine,
+    // not the app: try such a request once more (a connection reset from the backlog was never read by the server).
+    const code = e.cause?.code || e.code;
+    if (!retried && code === 'ECONNRESET') return rawReq(method, url, body, headers, true);
+    throw e;
+  }
   const sc = r.headers.get('set-cookie');
   if (sc && sc.startsWith('admin=')) cookie = sc.split(';')[0];
   const text = await r.text();
@@ -1394,6 +1404,7 @@ async function main() {
   adminWideChecks();
   await revokeCardChecks();
   deskAndScreenTabChecks();
+  await qa6GuestChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -1409,8 +1420,8 @@ async function votePageQaChecks() {
   assert.match(vote, /if \(keepHead\) \$\('#app \.list-body'\)\.innerHTML = body;/, 'vote: an open nickname form is not rebuilt');
   assert.match(vote, /contains\(document\.activeElement\)\) \{ \/\* keep \*\/ \}/, 'vote: the profile form is not rebuilt while typing');
   assert.match(vote, /<input id="nick" class="input" maxlength="40"/, 'vote: nickname is at most 40 characters');
-  assert.ok(vote.includes('เซสชันหมดอายุ เข้าร่วมใหม่ด้วยบัตรเดิม'), 'vote: an ended session says so');
-  for (const re of [/if \(err\.status === 401\) return sessionLost\(\);/, /if \(e\.status === 401\) \{ sessionLost\(\); return ''; \}/, /return sessionLost\(\); \}/]) assert.match(vote, re, 'vote: 401 goes through sessionLost');
+  assert.ok(vote.includes('ออกจากระบบแล้ว กดเข้าร่วมอีกครั้งด้วยบัตรของคุณ'), 'vote: an ended session says so');
+  for (const re of [/if \(err\.status === 401\) return sessionLost\(true\);/, /if \(e\.status === 401\) \{ sessionLost\(\); return ''; \}/, /return sessionLost\(\); \}/]) assert.match(vote, re, 'vote: 401 goes through sessionLost');
   assert.ok(vote.includes('เครื่องนี้เข้าร่วมด้วยบัตร'), 'vote: another card on a joined phone is pointed out');
   const btn = /<span>(ใช้รูปบัตรที่บันทึกไว้)<\/span>/.exec(vote);
   assert.ok(btn && claim.includes(`“${btn[1]}”`), 'claim: help text names the button on the voting page');
@@ -1993,7 +2004,7 @@ async function voteQa2Checks() {
   assert.match(claim, /if \(forOther\) return renderOther\(card\);\n\s*keep\(card\);\n\s*try \{ localStorage\.setItem\(TOKEN_KEY, r\.token\)/, 'claim: a card for someone else is not stored and keeps this phone signed in');
   const other = claim.slice(claim.indexOf('function renderOther'), claim.indexOf('function renderCard'));
   assert.ok(other.length > 100 && !/keep\(|setItem\(/.test(other), 'claim: the other card view writes nothing to storage');
-  assert.match(vote, /function cardGone\(card, e\) \{\n\s*if \(e\.status !== 404 \|\| !card\.sig\) return '';/, 'vote: a cancelled signed card is named and forgotten');
+  assert.match(vote, /function cardGone\(card, e\) \{\n\s*if \(!\(e\.status === 410 \|\| \(e\.status === 404 && card\.sig\)\)\) return '';/, 'vote: a cancelled card is named and forgotten');
   assert.match(buddy, /if \(!hearts && covers\(wrap, slot, b\)\)/, 'buddy: its own lines never cover the step chip');
   // the server answers these pages rely on
   const before = ok(await req('GET', '/api/admin/state')).event.accessMode;
@@ -2973,8 +2984,8 @@ async function revokeCardChecks() {
   assert.deepEqual(r.desk, deskBefore, 'printed card: desk count unchanged');
   assert.equal((await req('GET', '/api/me', undefined, HA)).status, 401, 'the session ends at once');
   assert.equal((await req('POST', '/api/vote', { topicId: T.id, picks: [B.id] }, HA)).status, 401, 'no vote with the old session');
-  assert.equal((await req('POST', '/api/join', { code: cA.code, sig: sig(cA) })).status, 404, 'old QR link refused');
-  assert.equal((await req('POST', '/api/join', { code: fmt(cA.code) })).status, 404, 'typed code refused');
+  assert.equal((await req('POST', '/api/join', { code: cA.code, sig: sig(cA) })).status, 410, 'old QR link refused (cancelled)');
+  assert.equal((await req('POST', '/api/join', { code: fmt(cA.code) })).status, 410, 'typed code refused (cancelled)');
   assert.equal((await req('DELETE', `/api/admin/codes/${cA.code}`)).status, 404, 'cancelled twice: not found');
   assert.deepEqual(await results(), [['บียกเลิก', 2], ['เอยกเลิก', 0]], 'its vote is taken out');
   // B, on two phones, without the dash: both sessions end
@@ -3067,7 +3078,7 @@ async function revokeCardChecks() {
   assert.deepEqual(rd.revoked, { code: desk.code, kind: 'desk', no: desk.no });
   assert.deepEqual(rd.desk, { handed: ds.handed, codes: ds.codes - 1 }, 'desk: handed count kept, one desk code fewer');
   assert.equal((await req('GET', '/api/me', undefined, HD)).status, 401, 'desk card session ends');
-  assert.equal((await req('POST', '/api/join', { code: desk.code, sig: new URL(desk.link).searchParams.get('s') })).status, 404, 'desk card link refused');
+  assert.equal((await req('POST', '/api/join', { code: desk.code, sig: new URL(desk.link).searchParams.get('s') })).status, 410, 'desk card link refused (cancelled)');
 
   // the session cap still holds after the cancels: D joins 11 times, keeps 10, the oldest is dropped
   const tokens = [];
@@ -3123,4 +3134,141 @@ function deskAndScreenTabChecks() {
   assert.ok(!tab.includes('โหวตแล้ว ${nf(t.voters)} คน'), 'screen tab: every turnout line goes through screenVoted');
   assert.equal((tab.match(/\$\{screenVoted\(t\)\}/g) || []).length, 3, 'screen tab: preview, open and closed lines');
   console.log('desk/claim: no paper cards; screen tab: special-points round label');
+}
+
+/* QA round 6, guests: a cancelled card says so (410) when scanned or typed, without counting as a wrong code, and the
+   server keeps only its code and time until "ลบรหัสโหวตทั้งหมด"; a desk QR replaced on expiry stays claimable 30 s
+   (not after "เปลี่ยน QR"), still once; the big screen gets no id for a draft outside the intro; a guest's entry
+   carries guestVoting. A server of its own (fresh limits, a desk ticket that is already old), on its own data folder. */
+async function qa6GuestChecks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const vote = read('js/vote.js'), party = read('js/party.js'), css = read('css/vote.css');
+  // the pages
+  assert.match(vote, /catch \(e\) \{ S\.joinNote = ''; throw e; \}/, 'vote: a failed join clears the "signed out" note');
+  assert.match(vote, /value="\$\{esc\(prefillCode \|\| ''\)\}"/, 'vote: the card code is prefilled only until it joined or was cancelled');
+  assert.ok(vote.includes("'โหวตที่เพิ่งกดยังไม่ได้ส่ง เข้าร่วมแล้วเลือกใหม่อีกครั้ง'"), 'vote: an unsent pick is pointed out');
+  assert.match(vote, /const gone = mode === 'code' && cardGone\(\{ code: val \}, err2\);/, 'vote: a typed cancelled code is named');
+  assert.match(vote, /document\.addEventListener\('visibilitychange', async \(\) => \{\n\s*if \(document\.hidden \|\| !S\.pub \|\| !S\.token/, 'vote: sign-in checked again when the page is shown');
+  assert.match(css, /\.two-btn \{ display: grid; grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 8\.5rem\), 1fr\)\);/, 'vote.css: two buttons wrap on narrow screens');
+  assert.match(css, /\.other-card > \* \{ min-width: 0; \}/, 'vote.css: the other-card panel never overflows');
+  assert.match(party, /function entryState\(e\) \{[^]*?if \(typeof e\.guestVoting === 'boolean' \? !e\.guestVoting : bonusTopic\(e\.topicId\)\)/, 'party: the entry says its own round kind first');
+
+  const port = PORT + 1000, base = `http://localhost:${port}`;
+  const run = async (dbJson, fn) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cv-qa6-')), pw = randomPw();
+    fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(dbJson));
+    const p = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+      env: { ...process.env, PORT: port, DATA_DIR: dir, ADMIN_PASSWORD: pw, TRUST_PROXY: '', HTTPS_PORT: '', ENV_FILE: path.join(dir, 'none.env'), BREVO_API_KEY: '', GDRIVE_KEY_FILE: '' },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    try {
+      let up = false;
+      for (let i = 0; i < 50 && !up; i++) { try { await fetch(base + '/'); up = true; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+      assert.ok(up, 'qa6 server started');
+      const login = await fetch(base + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+      const ck = login.headers.get('set-cookie').split(';')[0];
+      const call = async (method, url, body, headers = {}) => {
+        const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', cookie: ck, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+        const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
+        return { status: r.status, data };
+      };
+      const readDb = async () => { await new Promise((r) => setTimeout(r, 400)); return JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8')); };
+      await fn(call, readDb);
+    } finally {
+      await new Promise((r) => { p.once('exit', r); p.kill('SIGTERM'); });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const tk = () => crypto.randomBytes(16).toString('hex');
+
+  // 1 · cancelled cards; 3 · desk grace; 5 · screen; 6 · entries
+  const A = tk(), old = Date.now() - 10 * 1000;
+  await run({ event: { name: 'qa6', accessMode: 'code', publicUrl: '', departments: [] }, desk: { ticket: { t: A, exp: old }, handed: 0 } }, async (call, readDb) => {
+    // a ticket that ran out 10 s ago and is replaced now stays claimable until 30 s after it ran out, once
+    const d1 = ok(await call('POST', '/api/admin/desk', {}));
+    assert.ok(d1.expiresIn > 50000, 'desk: a new ticket is shown');
+    const B = (await readDb()).desk.ticket.t;
+    assert.notEqual(B, A);
+    const got = ok(await call('POST', '/api/desk/claim', { t: A }));
+    assert.ok(got.code && got.token, 'desk: the replaced ticket still gives a card within the grace');
+    assert.equal((await call('POST', '/api/desk/claim', { t: A })).status, 410, 'desk: still one claim per ticket');
+    // "เปลี่ยน QR" ends the shown ticket at once, with no grace
+    ok(await call('POST', '/api/admin/desk', { skip: true }));
+    assert.equal((await call('POST', '/api/desk/claim', { t: B })).status, 410, 'desk: a skipped ticket stops at once');
+    const C = (await readDb()).desk.ticket.t;
+    ok(await call('POST', '/api/desk/claim', { t: C }));
+    ok(await call('POST', '/api/admin/desk', {}));
+    assert.equal((await call('POST', '/api/desk/claim', { t: C })).status, 410, 'desk: a claimed ticket gives no second card');
+
+    // cancelled card: scanned and typed say so (410); typed tries never count as wrong codes
+    ok(await call('POST', '/api/admin/codes', { count: 3 }));
+    const list = ok(await call('GET', '/api/admin/codes?qr=0')).codes;
+    const [c1, c2] = list, sigOf = (c) => new URL(c.link).searchParams.get('s');
+    const H = { 'X-Voter-Token': ok(await call('POST', '/api/join', { code: c1.code, sig: sigOf(c1) })).token };
+    ok(await call('DELETE', `/api/admin/codes/${c1.code}`));
+    assert.equal((await call('GET', '/api/me', undefined, H)).status, 401, 'cancelled: the phone is signed out');
+    const scan = await call('POST', '/api/join', { code: c1.code, sig: sigOf(c1) });
+    assert.equal(scan.status, 410); assert.equal(scan.data.error, 'บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน', 'cancelled: QR says so');
+    for (let i = 0; i < 25; i++) {
+      const typed = await call('POST', '/api/join', { code: i % 2 ? c1.code.toLowerCase() : c1.code });
+      assert.equal(typed.status, 410, `cancelled: typed says so, never limited (${i})`);
+    }
+    assert.equal((await call('POST', '/api/join', { code: 'ZZZZ9999' })).status, 404, 'cancelled tries did not use up the wrong-code limit');
+    assert.equal((await call('POST', '/api/join', { code: c1.code, sig: 'wrong' })).status, 410, 'cancelled: a bad signature is a typed try');
+    let db = await readDb();
+    const code1 = c1.code.replace(/[^A-Z0-9]/g, '');
+    assert.deepEqual(Object.keys(db.revoked), [code1], 'only the cancelled code is kept');
+    assert.ok(typeof db.revoked[code1] === 'string' && !Number.isNaN(Date.parse(db.revoked[code1])), 'with only the time');
+    ok(await call('POST', '/api/join', { code: c2.code, sig: sigOf(c2) })); // other cards still join
+    // nothing public tells whether a code exists or was cancelled
+    for (const u of ['/api/state', '/api/screen/state']) assert.ok(!JSON.stringify(ok(await call('GET', u))).includes(code1), `no cancelled code in ${u}`);
+    // "ลบรหัสโหวตทั้งหมด" forgets them: the code is just unknown again
+    ok(await call('DELETE', '/api/admin/codes'));
+    db = await readDb();
+    assert.deepEqual(db.revoked, {}, 'delete all codes: cancelled notes go too');
+    assert.equal((await call('POST', '/api/join', { code: c1.code })).status, 404, 'after delete all: unknown code');
+
+    // 5 · a draft on the big screen outside the intro: no id; during the intro it is named
+    const T = ok(await call('POST', '/api/admin/topics', { title: 'ร่างลับ', maxVotes: 1 }));
+    ok(await call('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'คนแรก' }));
+    ok(await call('PUT', '/api/admin/screen', { topicId: T.id, mode: 'hidden' }));
+    const firstData = async (u) => {
+      const c = new AbortController();
+      const r = await fetch(base + u, { signal: c.signal });
+      const rd = r.body.getReader(); let txt = '';
+      while (!txt.includes('\n\n')) { const { value: v, done } = await rd.read(); if (done) break; txt += new TextDecoder().decode(v); }
+      c.abort();
+      return JSON.parse(txt.split('data: ')[1].split('\n')[0]);
+    };
+    assert.equal(ok(await call('GET', '/api/screen/state')).screen.topicId, null, 'screen: no draft id outside the intro');
+    assert.equal((await firstData('/api/screen/stream')).screen.topicId, null, 'screen stream: no draft id outside the intro');
+    assert.ok(!JSON.stringify(ok(await call('GET', '/api/screen/state'))).includes(T.id), 'screen: the draft id appears nowhere');
+    ok(await call('PUT', '/api/admin/screen', { topicId: T.id, mode: 'intro' }));
+    assert.equal(ok(await call('GET', '/api/screen/state')).screen.topicId, T.id, 'screen: the intro names its topic');
+    ok(await call('PUT', '/api/admin/topics/' + T.id, { status: 'open' }));
+    ok(await call('PUT', '/api/admin/screen', { topicId: T.id, mode: 'hidden' }));
+    assert.equal(ok(await call('GET', '/api/screen/state')).screen.topicId, T.id, 'screen: an open topic is named');
+
+    // 6 · a guest's entry says whether guests vote in its topic, also for a draft in no public list
+    const R = ok(await call('POST', '/api/admin/topics', { title: 'คะแนนพิเศษ', maxVotes: 1 }));
+    ok(await call('PUT', `/api/admin/topics/${R.id}`, { guestVoting: false, entries: { open: true, mode: 'auto' } }));
+    ok(await call('PUT', `/api/admin/topics/${T.id}`, { entries: { open: true, mode: 'auto' } }));
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const D = { 'X-Entry-Device': tk() };
+    const eR = ok(await call('POST', '/api/entries', { name: 'มายด์', dept: 'CS', concept: 'ชุด', photo: png, topicId: R.id }, D)).entry;
+    assert.equal(eR.guestVoting, false, 'entry: special-points round');
+    const eT = ok(await call('POST', '/api/entries', { name: 'มายด์', dept: 'CS', concept: 'ชุด', photo: png, topicId: T.id }, D)).entry;
+    assert.equal(eT.guestVoting, true, 'entry: guest round');
+    ok(await call('PUT', `/api/admin/topics/${R.id}`, { entries: { open: false, mode: 'auto' } }));
+    const mine = ok(await call('GET', '/api/entries/mine', undefined, D)).entries;
+    assert.equal(mine.find((e) => e.id === eR.id).guestVoting, false, 'entry: still known once the draft stops taking photos');
+  });
+
+  // a ticket that ran out more than 30 s ago gets no grace when it is replaced
+  const Z = tk();
+  await run({ event: { name: 'qa6', accessMode: 'code', publicUrl: '', departments: [] }, desk: { ticket: { t: Z, exp: Date.now() - 40 * 1000 }, handed: 0 } }, async (call) => {
+    ok(await call('POST', '/api/admin/desk', {}));
+    assert.equal((await call('POST', '/api/desk/claim', { t: Z })).status, 410, 'desk: no grace past 30 s');
+  });
+  console.log('qa6 guest: cancelled card 410 (QR and typed, not limited, cleared with all codes), desk QR grace, no draft id on the screen, entry guestVoting');
 }
