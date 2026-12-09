@@ -84,6 +84,9 @@ function emptyDb() {
     // cheers on the big screen: switches, the admin's extra blocked words, and muted voter ids.
     // The messages themselves are never written to disk (see "cheers" below).
     cheer: { emoji: true, text: true, words: '', muted: {} },
+    // cancelled cards ("ยกเลิกบัตรใบนี้"): CODE -> time cancelled, nothing else. Only so a guest who scans or types a
+    // cancelled card is told to fetch a new one at the desk; cleared with "ลบรหัสโหวตทั้งหมด".
+    revoked: {},
     desk: { ticket: null, handed: 0 }, // check-in desk: the one-time ticket on screen now { t, exp }, and how many were claimed
     mail: { recipients: [], lastError: '' }, // email delivery of codes, see "email" below
     roster: [],   // name mode allow-list: [{ id, code, name }]
@@ -107,6 +110,7 @@ if (fs.existsSync(DB_FILE)) {
   catch (e) { console.error('อ่าน db.json ไม่ได้:', e.message); process.exit(1); }
 }
 if (!Array.isArray(db.event.departments)) db.event.departments = []; // db.json from before the department list
+if (!db.revoked || typeof db.revoked !== 'object' || Array.isArray(db.revoked)) db.revoked = {}; // db.json from before
 if (!Array.isArray(db.bonusTypes)) db.bonusTypes = []; // db.json from before special points
 if (!db.bonus || typeof db.bonus !== 'object' || Array.isArray(db.bonus)) db.bonus = {};
 // guest photos used to be one global setting (open + auto + target topic); they are now per topic: topic.entries
@@ -187,7 +191,7 @@ const isDeskCode = (code) => !!db.codes[code] && !!db.codes[code].desk;
 const isClearable = (code) => isCardCode(code) || isDeskCode(code);
 function newCode(extra = {}) {
   let code;
-  do code = randomString(CODE_LENGTH, CODE_ALPHABET); while (db.codes[code]);
+  do code = randomString(CODE_LENGTH, CODE_ALPHABET); while (db.codes[code] || db.revoked[code]);
   db.codes[code] = { createdAt: new Date().toISOString(), ...extra };
   return code;
 }
@@ -936,7 +940,9 @@ const voterState = () => ({ ...voterView(), now: Date.now() });
 function screenState() {
   const s = db.screen;
   const topic = s.topicId ? findTopic(s.topicId) : null;
-  let screen = { topicId: topic ? topic.id : null, mode: s.mode, revealStep: s.revealStep };
+  // a draft outside the intro is not named either (not even its id): the screen shows its lobby
+  const shown = topic && (s.mode === 'intro' || topic.status !== 'draft') ? topic : null;
+  let screen = { topicId: shown ? shown.id : null, mode: s.mode, revealStep: s.revealStep };
   if (topic && s.mode === 'intro') {
     // the intro runs before voting opens, so the topic may still be a draft (drafts are otherwise never public).
     // Only contestants already presented are sent: the next ones stay a surprise even to someone reading this API.
@@ -1349,11 +1355,16 @@ app.post('/api/join', (req, res) => {
     const code = normCode(body.code);
     if (!code) return fail(res, 400, 'กรุณากรอกรหัสโหวต');
     const sig = String(body.sig || '');
+    // a cancelled card says so (410), from its QR or typed. Its code is known to whoever holds the card, so this tells
+    // nothing new; a typed try still waits behind the limiter but does not count as a wrong code.
+    const gone = () => fail(res, 410, 'บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน');
+    if (sig && !db.codes[code] && db.revoked[code] && safeEqual(sig, codeSig(code))) return gone();
     if (sig && db.codes[code] && safeEqual(sig, codeSig(code))) {
       voter = getOrCreateVoter('code', code, code); // scanned the card's QR
     } else {
       const wait = joinFailWait(ip);
       if (wait) return limited(res, wait, 'กรอกรหัสผิดหลายครั้งเกินไป ระบบพักการกรอกรหัสไว้ {s} ถ้ามีบัตรให้สแกน QR บนบัตรแทน');
+      if (!db.codes[code] && db.revoked[code]) return gone();
       if (!db.codes[code]) { joinFailed(ip); return fail(res, 404, 'ไม่พบรหัสนี้ ตรวจตัวอักษรบนบัตรอีกครั้ง'); }
       voter = getOrCreateVoter('code', code, code);
     }
@@ -1601,7 +1612,9 @@ function entryOwner(req, e) {
 }
 /** what the owner's own page sees (only ever sent to the owner); a staged change stays out of it */
 const entryForGuest = (e) => ({
-  id: e.id, topicId: e.topicId || null, topic: findTopic(e.topicId)?.title || null, name: e.name, dept: e.dept, concept: e.concept, photo: (e.status === 'approved' && entryContestant(e)?.photo) || e.photo || null,
+  // guestVoting: whether guests vote in its topic (false = special points only), so the page words it right even
+  // for a draft topic that is in no public list
+  id: e.id, topicId: e.topicId || null, topic: findTopic(e.topicId)?.title || null, guestVoting: findTopic(e.topicId)?.guestVoting !== false, name: e.name, dept: e.dept, concept: e.concept, photo: (e.status === 'approved' && entryContestant(e)?.photo) || e.photo || null,
   status: e.status, live: entryLive(e), active: entryActive(e), edit: entryEditMode(e), changePending: !!e.change, changeRejected: !!e.changeRejected,
   // the owner's own waiting text, so editing again starts from it (the staged photo stays out)
   change: e.change ? { name: e.change.name, dept: e.change.dept, concept: e.change.concept } : null,
@@ -2130,7 +2143,7 @@ app.post('/api/admin/codes', (req, res) => {
   let made = 0;
   while (made < n) {
     const code = randomString(CODE_LENGTH, CODE_ALPHABET);
-    if (db.codes[code]) continue;
+    if (db.codes[code] || db.revoked[code]) continue; // a cancelled code is never handed out again
     db.codes[code] = { createdAt: now, no: ++db.cardNo };
     made++;
   }
@@ -2163,6 +2176,7 @@ app.delete('/api/admin/codes', (req, res) => {
   // printed cards and desk cards go; emailed codes stay (they are removed one by one from the email list)
   const gone = new Set(Object.keys(db.codes).filter(isClearable));
   for (const code of gone) delete db.codes[code];
+  db.revoked = {}; // the cancelled-card notes go too: those codes are now just unknown
   // db.cardNo stays: new cards get new numbers, so an old Slack log never mistakes a new card for a deleted one
   // the desk starts again from 0, and the QR on its screen now is replaced
   db.desk = { ticket: null, handed: 0 };
@@ -2246,6 +2260,7 @@ app.delete('/api/admin/codes/:code', (req, res) => {
   dropSessions(ids); // resets sessionIdx
   for (const id of ids) delete db.voters[id];
   delete db.codes[f.code];
+  db.revoked[f.code] = new Date().toISOString(); // only the code and when: the join page can then say it was cancelled
   changed();
   res.json({ ...adminState(), revoked: { code: card.code, kind: card.kind, no: card.no } });
 });
@@ -2256,10 +2271,16 @@ app.delete('/api/admin/codes/:code', (req, res) => {
    claims expires, so a photo of the desk screen is worth nothing; the vote code itself is never on that screen.
    Pressing a button (not just opening the link) also keeps link previews in camera or chat apps from using it. */
 const TICKET_MS = 60 * 1000;
+// a guest who scanned just before the minute ran out still gets the card: when a ticket expires unclaimed and the
+// desk shows the next one, the old one stays claimable this much longer (db.desk.prev). Not after a claim or
+// "เปลี่ยน QR" (skip), and each ticket is still claimed once.
+const TICKET_GRACE_MS = 30 * 1000;
 const deskTicketLink = (t) => `${voteUrl()}claim?t=${t}`;
 function deskTicket() {
   const k = db.desk.ticket;
   if (k && k.exp > Date.now()) return k;
+  // k expired unclaimed: it becomes the previous ticket. No k (claimed or skipped): an earlier previous one keeps its time
+  if (k) db.desk.prev = k.exp + TICKET_GRACE_MS > Date.now() ? { t: k.t, until: k.exp + TICKET_GRACE_MS } : null;
   db.desk.ticket = { t: token(), exp: Date.now() + TICKET_MS };
   save();
   return db.desk.ticket;
@@ -2267,7 +2288,7 @@ function deskTicket() {
 
 app.post('/api/admin/desk', async (req, res) => {
   if (db.event.accessMode !== 'code') return fail(res, 409, 'จุดลงทะเบียนใช้ได้เฉพาะวิธีเข้าโหวตแบบ "รหัสโหวต" เปลี่ยนได้ที่แท็บตั้งค่างาน');
-  if ((req.body || {}).skip) db.desk.ticket = null;
+  if ((req.body || {}).skip) { db.desk.ticket = null; db.desk.prev = null; } // "เปลี่ยน QR": the shown one ends now
   const k = deskTicket();
   res.json({
     eventName: db.event.name,
@@ -2280,11 +2301,16 @@ app.post('/api/admin/desk', async (req, res) => {
 
 app.post('/api/desk/claim', async (req, res) => {
   if (db.event.accessMode !== 'code') return fail(res, 409, 'ตอนนี้ไม่ได้ใช้บัตรรหัสโหวต ติดต่อเจ้าหน้าที่ที่จุดลงทะเบียน');
-  const k = db.desk.ticket;
+  const k = db.desk.ticket, p = db.desk.prev, now = Date.now();
   const t = String((req.body || {}).t || '');
-  if (!k || !t || !safeEqual(t, k.t)) return fail(res, 410, 'QR นี้ใช้ไปแล้วหรือหมดอายุ สแกน QR ใหม่ที่จุดลงทะเบียน');
-  if (k.exp <= Date.now()) { db.desk.ticket = null; return fail(res, 410, 'QR นี้หมดอายุแล้ว สแกน QR ใหม่ที่จุดลงทะเบียน'); }
-  db.desk.ticket = null; // one claim per ticket
+  // the ticket on screen (its minute plus the grace, until the desk replaces it), or the one just replaced (grace)
+  const isK = !!(k && t && safeEqual(t, k.t)), isP = !isK && !!(p && t && safeEqual(t, p.t));
+  if (!isK && !isP) return fail(res, 410, 'QR นี้ใช้ไปแล้วหรือหมดอายุ สแกน QR ใหม่ที่จุดลงทะเบียน');
+  if (isK ? k.exp + TICKET_GRACE_MS <= now : p.until <= now) {
+    if (isK) db.desk.ticket = null; else db.desk.prev = null;
+    return fail(res, 410, 'QR นี้หมดอายุแล้ว สแกน QR ใหม่ที่จุดลงทะเบียน');
+  }
+  if (isK) db.desk.ticket = null; else db.desk.prev = null; // one claim per ticket
   db.desk.handed = (db.desk.handed || 0) + 1;
   const code = newCode({ desk: true, no: db.desk.handed });
   const voter = getOrCreateVoter('code', code, code);

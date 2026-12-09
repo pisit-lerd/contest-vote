@@ -329,7 +329,11 @@ async function main() {
 
   const loadPng = (card) => {
     const f = path.join(cardsDir, card.file);
-    let b; try { b = fs.readFileSync(f); } catch { throw new Error(`ไม่พบไฟล์ ${card.file} ในโฟลเดอร์บัตร`); }
+    // usually a card made after the ZIP was downloaded: the latest index.csv lists it, the folder has no picture yet
+    let b; try { b = fs.readFileSync(f); } catch {
+      fail(`ไม่พบไฟล์ ${card.file} ในโฟลเดอร์บัตร (บัตรใบนี้อาจสร้างหลังดาวน์โหลด ZIP) ยังไม่ได้ส่งอะไร\n`
+        + 'ในหน้าแอดมินกด “ดาวน์โหลดรูปบัตร (ZIP)” อีกครั้ง แตกไฟล์ทับโฟลเดอร์เดิม (เลขบัตรเดิมไม่เปลี่ยน) แล้วรันคำสั่งเดิมอีกครั้ง');
+    }
     if (b.length < 8 || b.readUInt32BE(0) !== 0x89504E47) throw new Error(`${card.file} ไม่ใช่รูป PNG`);
     return b;
   };
