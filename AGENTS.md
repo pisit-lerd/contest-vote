@@ -41,6 +41,11 @@ ADMIN_PASSWORD=... npm start   # or put settings in .env
 
 Run both tests before you finish any change, and say plainly if you could not run them.
 
+**Sending cards by Slack:** follow `tools/slack-cards/README.md` step by step (files only in `tools/slack-cards/work/`).
+You may unzip, prepare `people.csv` and give the owner the commands. Never read, print or ask for the token in
+`work/slack.env` (check it is there with `grep -c` only). The owner runs `--test-to` and `--send` themselves; ask
+before a `--test-to` to anyone else, and never run `--send` or `--yes` yourself.
+
 ## Conventions
 
 - Node 18 or later. Do not use APIs that need a newer Node.
