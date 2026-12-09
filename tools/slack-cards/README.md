@@ -129,7 +129,8 @@ The exit code is 0 only if everyone on the list got their card. The log is `~/ev
 
 **j. Re-run to retry.** Download the latest `index.csv` again (step h), then run the same `--send` command. People
 already sent are skipped. Failed people get their same card (if it was used to join meanwhile, it is not sent again).
-People added to `people.csv` get the next unused cards.
+People added to `people.csv` get the next unused cards. Codes created after your ZIP need their pictures: press
+"ดาวน์โหลดรูปบัตร (ZIP)" again and unzip over the same folder (numbers stay) before running.
 
 **k. Import the log into the admin page.** Admin page → "นำเข้ารายชื่อผู้รับจาก Slack (sent-log.csv)…" → pick
 `~/event-cards/sent-log.csv`. The browser reads it and stores only, per card, the name, email, status and time of the
@@ -188,6 +189,7 @@ Import again after every send (each import replaces the last one).
 | `ถือบัตรเลขที่ N อยู่แล้ว … ไม่มีใน index.csv นี้` | An old `index.csv` (no ส่งออกเมื่อ) does not list this person's card | Download the latest `index.csv` (step h); a fresh list tells a cancelled card from a used one |
 | `index.csv ส่งออกเมื่อ … อาจยังมีบัตรที่ยกเลิกไปแล้ว` | The list is older than 30 minutes, or has no export time | Download the latest `index.csv` (step h) and run again |
 | `บัตรเลขที่ N ของ … ยกเลิกแล้ว/ไม่อยู่ในรายการล่าสุด` | That card was cancelled in the admin page | Nothing: the person gets the next free card (step l). If they should not, remove them from `people.csv` first |
+| `ไม่พบไฟล์ card-NNN.png ในโฟลเดอร์บัตร` | The latest `index.csv` lists a card made after your ZIP, so its picture is not in the folder | Admin page: "ดาวน์โหลดรูปบัตร (ZIP)" again, unzip over the same folder (numbering stays), run the same command again. Nothing was sent before this check |
 | `บัตรใบเดิมใช้เข้าโหวตแล้ว ไม่ส่งซ้ำ` | A person whose send failed already joined with that card | Nothing to do; ask them if they need help |
 | The picture will not read on a phone | Camera or picture problem | Tap the link in the message, or type the code shown on the card on the vote page |
 

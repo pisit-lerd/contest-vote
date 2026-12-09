@@ -641,7 +641,7 @@ function screenPreview(t, s) {
     const top = t.results.slice(0, 3), max = Math.max(1, ...t.results.map((r) => r.total));
     body = `<div class="pv-live"><b>${esc(t.title)}</b>${top.map((r) => `<span class="pv-r"><span class="pv-nm">${esc(r.number)} ${esc(r.name)}</span><span class="pv-bar"><i style="width:${(r.total / max) * 100}%"></i></span><b>${nf(r.total)}</b></span>`).join('')}</div>`;
   } else {
-    body = `<div class="pv-c">${icon('trophy', 'pv-qr')}<b>${esc(t.title)}</b><span>${s.revealStep ? `ประกาศผล · เปิดถึงอันดับ ${4 - s.revealStep}` : 'ผลโหวตกำลังจะประกาศ…'}</span></div>`;
+    body = `<div class="pv-c">${icon('trophy', 'pv-qr')}<b>${esc(t.title)}</b><span>${s.revealStep ? `ประกาศผล · เปิดถึงอันดับ ${4 - s.revealStep}` : t.guestVoting === false ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'}</span></div>`;
   }
   return `<div class="scr-prev" role="img" aria-label="ภาพจำลองจอใหญ่ตอนนี้: ${esc(screenNow().topic)} · ${esc(screenNow().mode)}"><span class="pv-live-tag"><i class="dot"></i>จอตอนนี้</span>${body}</div>`;
 }
@@ -673,7 +673,8 @@ function modeSteps(t, s) {
     ['intro', 'แนะนำตัว', 'โชว์ทีละคน', t.contestants.length ? '' : 'เพิ่มผู้เข้าประกวดก่อน'],
     ['hidden', 'ซ่อนคะแนน', 'โหวตได้ ไม่เห็นคะแนน', draft ? 'เปิดโหวตก่อน' : ''],
     ['live', 'คะแนนสด', 'กราฟขยับตามโหวต', draft ? 'เปิดโหวตก่อน' : ''],
-    ['reveal', 'ประกาศผล', 'เปิดทีละอันดับ', t.status === 'closed' ? '' : 'ปิดโหวตก่อน'],
+    // a special-points-only round (guest voting off) is a "round", as on the big screen: ปิดรอบ, not ปิดโหวต
+    ['reveal', 'ประกาศผล', 'เปิดทีละอันดับ', t.status === 'closed' ? '' : t.guestVoting === false ? 'ปิดรอบก่อน' : 'ปิดโหวตก่อน'],
   ];
   return `<ol class="msteps" aria-label="สิ่งที่จอแสดง (เรียงตามลำดับงาน)">${steps.map(([k, label, sub, why], i) => {
     const on = s.mode === k && !why;
@@ -688,8 +689,9 @@ function modeControls(t, s) {
   if (s.mode === 'reveal' && t.status === 'closed') return revealControls(t, s);
   if (draft) return `<div class="banner banner-warning">${icon('alert')}<span>หัวข้อนี้ยังไม่เปิดโหวต จอใหญ่จึงแสดงหน้ารวม (QR + ชื่องาน) อยู่ ตอนนี้ใช้ได้แค่ <b>แนะนำตัว</b></span></div>
     <div class="row"><button class="btn btn-primary" data-act="status" data-id="${t.id}" data-to="open">เปิดโหวตหัวข้อนี้</button></div>`;
-  if (t.status === 'open') return `<div class="row"><p class="hint spacer">${statusBadge(t.status)} ${screenVoted(t)} · ประกาศผลได้หลังปิดโหวต</p>
-    <button class="btn btn-sm" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}ปิดโหวตหัวข้อนี้</button></div>`;
+  const round = t.guestVoting === false;
+  if (t.status === 'open') return `<div class="row"><p class="hint spacer">${statusBadge(t.status)} ${screenVoted(t)} · ${round ? 'ประกาศผลได้หลังปิดรอบ' : 'ประกาศผลได้หลังปิดโหวต'}</p>
+    <button class="btn btn-sm" data-act="status" data-id="${t.id}" data-to="closed">${icon('lock')}${round ? 'ปิดรอบนี้' : 'ปิดโหวตหัวข้อนี้'}</button></div>`;
   return `<p class="hint">${statusBadge(t.status)} ${screenVoted(t)} · กด “ประกาศผล” เพื่อเปิดทีละอันดับ</p>`;
 }
 
@@ -716,7 +718,7 @@ function revealControls(t, s) {
   const levels = [...new Set(top.map((r) => r.total))].slice(0, 3);
   const preview = levels.map((v, i) => `<li><b>อันดับ ${i + 1}</b> · ${top.filter((r) => r.total === v).map((r) => esc(r.number + ' ' + r.name)).join(', ')} (${v} คะแนน)</li>`).join('');
   return `<div class="intro-ctl">
-    <div class="ic-head"><b aria-live="polite">${step === 0 ? 'จอขึ้น “ผลโหวตกำลังจะประกาศ…”' : step === 3 ? 'เปิดครบทั้ง 3 อันดับแล้ว' : `เปิดถึงอันดับ ${4 - step} แล้ว`}</b>
+    <div class="ic-head"><b aria-live="polite">${step === 0 ? `จอขึ้น “${t.guestVoting === false ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'}”` : step === 3 ? 'เปิดครบทั้ง 3 อันดับแล้ว' : `เปิดถึงอันดับ ${4 - step} แล้ว`}</b>
       <span class="ic-dots" aria-hidden="true">${[1, 2, 3].map((k) => `<i class="${k <= step ? 'on' : ''}"></i>`).join('')}</span></div>
     <div class="ic-btns">
       ${step > 0 ? `<button class="btn ic-prev" data-act="step" data-step="0" aria-label="เริ่มลุ้นใหม่">${icon('refresh')}<span class="hide-sm" aria-hidden="true">เริ่มลุ้นใหม่</span></button>` : ''}
@@ -1665,20 +1667,20 @@ async function onAct(e) {
     case 'entry-ok': {
       const topicId = b.dataset.topic || $('#entry-topic')?.value || A.st.topics[0]?.id;
       A.entryTopic = topicId;
-      act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/approve`, { topicId }), 'เพิ่มเป็นผู้เข้าประกวดแล้ว');
+      reviewAct(b, () => api('POST', `/api/admin/entries/${id}/approve`, { topicId }), 'เพิ่มเป็นผู้เข้าประกวดแล้ว');
       break;
     }
     case 'entry-no': {
       const ok = await confirmDialog({ title: 'ไม่อนุมัติรูปนี้?', body: 'รูปจะถูกลบ แขกจะเห็นว่า “ไม่ผ่านการตรวจ”', confirmLabel: 'ไม่อนุมัติ', cancelLabel: 'เก็บไว้' });
-      if (ok) act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/reject`), 'ไม่อนุมัติแล้ว');
+      if (ok) reviewAct(b, () => api('POST', `/api/admin/entries/${id}/reject`), 'ไม่อนุมัติแล้ว');
       break;
     }
     case 'change-ok':
-      act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/change/approve`), 'เปลี่ยนเป็นรูปใหม่แล้ว');
+      reviewAct(b, () => api('POST', `/api/admin/entries/${id}/change/approve`), 'เปลี่ยนเป็นรูปใหม่แล้ว');
       break;
     case 'change-no': {
       const ok = await confirmDialog({ title: 'ไม่อนุมัติรูปใหม่?', body: 'รูปใหม่จะถูกลบ ผู้เข้าประกวดใช้รูปเดิมต่อ แขกจะเห็นว่ารูปใหม่ไม่ผ่านการตรวจ', confirmLabel: 'ไม่อนุมัติ', cancelLabel: 'เก็บไว้' });
-      if (ok) act(b, entryArea(id), () => api('POST', `/api/admin/entries/${id}/change/reject`), 'ไม่อนุมัติรูปใหม่แล้ว');
+      if (ok) reviewAct(b, () => api('POST', `/api/admin/entries/${id}/change/reject`), 'ไม่อนุมัติรูปใหม่แล้ว');
       break;
     }
     case 'entries-clear': {
@@ -1724,6 +1726,25 @@ async function onAct(e) {
   }
 }
 
+/** approve or reject one waiting photo: its row leaves the list, so keyboard focus goes on to the next waiting row
+ *  (or the one before it), then to the topic's "รับรูปจากแขก" switch (orphans: the topic picker) instead of the page top */
+async function reviewAct(b, fn, okMsg) {
+  const id = b.dataset.id, li = b.closest('li'), list = li?.parentElement;
+  const ids = list ? [...list.children].map((x) => x.querySelector('.rv-a [data-id]')?.dataset.id).filter(Boolean) : [];
+  const at = ids.indexOf(id), order = [...ids.slice(at + 1), ...ids.slice(0, Math.max(0, at)).reverse()];
+  const sw = b.closest('.intake')?.querySelector('[data-act="in-open"]')?.dataset.id;
+  await act(b, entryArea(id), fn, okMsg);
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && ae.isConnected) return; // still on the row (it failed) or the admin moved on
+  const main = $('#main');
+  for (const next of order) {
+    const row = main?.querySelector(`.rv-a [data-id="${CSS.escape(next)}"]`)?.closest('.rv-a');
+    const btn = row && [...row.querySelectorAll('button')].find((x) => !x.disabled);
+    if (btn) { btn.focus({ preventScroll: true }); return; }
+  }
+  (sw ? main?.querySelector(`[data-act="in-open"][data-id="${CSS.escape(sw)}"]`) : main?.querySelector('#entry-topic'))?.focus({ preventScroll: true });
+}
+
 /* small deletion: a simple confirm */
 async function delContestant(b, t, cid) {
   const c = t.contestants.find((x) => x.id === cid);
@@ -1744,7 +1765,7 @@ async function delContestant(b, t, cid) {
 /* ---------- dialogs (not touched by live re-render) ---------- */
 
 /** a form in a dialog. opts: head (html instead of the title), cls (extra classes), cancelLabel,
- *  note (html left of the buttons), focus (false: focus a button rather than the first field). No submitLabel = close only. */
+ *  note (html left of the buttons), focus (false: focus a button rather than the first field; a selector: that element). No submitLabel = close only. */
 /** an error inside an open dialog, where a toast would sit hidden under it; 401 closes it and asks to sign in again */
 function dlgFail(dlg, er, fallback = 'ทำรายการไม่สำเร็จ ลองอีกครั้ง', at) {
   if (er && er.status === 401) { dlg.close(); renderLogin('หมดเวลาเข้าสู่ระบบ กรุณาเข้าใหม่'); return; }
@@ -1797,7 +1818,8 @@ function formDialog(title, fieldsHtml, submitLabel, onSave, afterOpen, opts = {}
   if ((opts.cls || []).includes('dlg-sheet')) dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   dlg.showModal();
   afterOpen && afterOpen(dlg);
-  if (opts.focus === false) (form.querySelector('[data-step="1"]') || dlg.querySelector('[data-cancel]')).focus();
+  if (typeof opts.focus === 'string') dlg.querySelector(opts.focus)?.focus({ preventScroll: true });
+  else if (opts.focus === false) (form.querySelector('[data-step="1"]') || dlg.querySelector('[data-cancel]')).focus();
   else form.querySelector('input:not([type=checkbox]), select')?.focus();
 }
 
@@ -1820,6 +1842,17 @@ function topicDialog(t) {
    The server ends that card's sessions and removes its votes (DELETE /api/admin/codes/:code). */
 const RC_KIND = { card: 'บัตรเลขที่', desk: 'บัตรจากจุดลงทะเบียน ใบที่' };
 const rcNorm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** a used card's votes leave closed topics too: warn when results may already be out (the screen is revealing a
+ *  closed topic, or some topic is closed), as cancelling then changes announced results and redraws the screen */
+function rcResultsWarning() {
+  const s = A.st.screen, onScreen = findT(s.topicId);
+  const revealing = s.mode === 'reveal' && onScreen && onScreen.status === 'closed' ? onScreen : null;
+  const closed = A.st.topics.filter((t) => t.status === 'closed' && t !== revealing); // the one on screen is named first
+  if (!revealing && !closed.length) return '';
+  const names = closed.slice(0, 3).map((t) => `“${esc(t.title)}”`).join(', ') + (closed.length > 3 ? ` และอีก ${nf(closed.length - 3)} หัวข้อ` : '');
+  return `<div class="banner banner-warning rc-warn">${icon('alert')}<span><strong>ยกเลิกหลังประกาศผล ผลอาจเปลี่ยน</strong><br>
+    ${revealing ? `จอใหญ่กำลังประกาศผล “${esc(revealing.title)}” อยู่ ถ้าบัตรนี้โหวตหัวข้อนั้น คะแนนและอันดับบนจอเปลี่ยนทันที${closed.length ? ' · ' : ''}` : ''}${closed.length ? `${revealing ? 'หัวข้ออื่นที่ปิดแล้ว' : 'หัวข้อที่ปิดแล้ว'}: ${names} · คะแนนของบัตรนี้ในหัวข้อเหล่านี้ถูกลบด้วย` : ''}</span></div>`;
+}
 /** prefill: a code to look up at once (from the card list); after: called when the dialog closes, done = cancelled */
 function revokeCardDialog(prefill = '', after = null) {
   let shown = null; // { key: the typed code, normalised; card } once the lookup for what is in the field came back
@@ -1854,7 +1887,7 @@ function revokeCardDialog(prefill = '', after = null) {
         const who = !c.used ? 'ยังไม่มีใครใช้บัตรนี้เข้าโหวต'
           : c.name ? `มีคนใช้เข้าโหวตแล้ว · ชื่อที่ให้ไว้: <b>${esc(c.name)}</b>${c.dept ? ` (${esc(c.dept)})` : ''}`
             : 'มีคนใช้เข้าโหวตแล้ว · ยังไม่ได้กรอกชื่อ';
-        show(`<div class="rc-card">
+        show(`${c.used ? rcResultsWarning() : ''}<div class="rc-card">
             <p class="rc-k">${c.no ? `${RC_KIND[c.kind]} ${nf(c.no)}` : c.kind === 'desk' ? 'บัตรจากจุดลงทะเบียน' : 'บัตรพิมพ์หรือรูปบัตร'}</p>
             <p class="rc-code">${esc(c.code)}</p>
             <p class="small">${who}</p>
@@ -1862,7 +1895,7 @@ function revokeCardDialog(prefill = '', after = null) {
           </div>
           <ul class="rc-lose small">
             <li>รหัสและ QR บนบัตรใบนี้ใช้ไม่ได้ทันที</li>
-            ${c.used ? '<li>คนที่เข้าด้วยบัตรนี้ออกจากระบบทุกเครื่อง ชื่อและแผนกที่กรอกไว้ถูกลบ</li><li>ถ้าบัตรนี้โหวตไปแล้ว คะแนนของบัตรนี้ถูกลบออกจากทุกหัวข้อ (รวมหัวข้อที่ปิดโหวตแล้ว) ได้บัตรใหม่แล้วโหวตใหม่ได้</li>' : ''}
+            ${c.used ? '<li>คนที่เข้าด้วยบัตรนี้ออกจากระบบทุกเครื่อง ชื่อและแผนกที่กรอกไว้ถูกลบ</li><li>ถ้าบัตรนี้โหวตไปแล้ว คะแนนของบัตรนี้ถูกลบออกจากทุกหัวข้อ (รวมหัวข้อที่ปิดโหวตแล้ว) ได้บัตรใหม่แล้วโหวตใหม่ได้</li><li>ถ้าประกาศผลไปแล้ว ผลและอันดับอาจเปลี่ยน และจอใหญ่แสดงผลใหม่ทันที</li>' : ''}
             <li>บัตรใบอื่นใช้ได้ตามเดิม เลขที่บัตรใบอื่นในไฟล์ ZIP ไม่เปลี่ยน</li>
             <li>ย้อนกลับไม่ได้ · คนที่ถือบัตรนี้ต้องรับบัตรใหม่ที่จุดลงทะเบียน</li>
           </ul>`);
@@ -1911,9 +1944,14 @@ function cardListDialog() {
     </div>`, '', null, (dlg) => {
     const q = dlg.querySelector('#cl-q'), body = dlg.querySelector('#cl-body'), count = dlg.querySelector('#cl-count');
     const key = (s) => String(s || '').toLowerCase().replace(/[\s-]/g, '');
+    // a card number as typed or as named in the ZIP ("7", "007", "card-007", "card-007.png"): that card comes first
+    const numOf = (t) => { const m = /^(card-?)?(\d+)(\.png)?$/i.exec(t); return m ? { no: Number(m[2]), printed: !!m[1] } : null; };
+    const exact = (c, n) => !!n && c.no === n.no && (!n.printed || c.kind === 'card');
     const match = (c, t) => {
       if (!t) return true;
-      if (/^\d+$/.test(t) && c.no === Number(t)) return true;
+      const n = numOf(t);
+      if (exact(c, n)) return true;
+      if (n && n.printed) return false; // "card-…" names a printed card's file, not a code or a name
       const lt = t.toLowerCase(), has = (v) => !!v && v.toLowerCase().includes(lt);
       return key(c.code).includes(key(t)) || has(c.name) || has(c.dept) || has(c.sentTo?.name) || has(c.sentTo?.email);
     };
@@ -1930,7 +1968,11 @@ function cardListDialog() {
       if (!S.cards) { count.textContent = S.error || 'กำลังโหลด…'; return; }
       const all = S.cards, fn = CL_FILTERS.find(([k]) => k === S.f)[2];
       for (const [k, , f] of CL_FILTERS) dlg.querySelector(`[data-cln="${k}"]`).textContent = nf(all.filter(f).length);
-      const list = all.filter((c) => fn(c) && match(c, S.q.trim()));
+      const t = S.q.trim(), n = numOf(t);
+      const list = all.filter((c) => fn(c) && match(c, t));
+      // exact number first (a printed card before a desk card with the same number); the rest keep their order
+      const rank = (c) => (!exact(c, n) ? 2 : c.kind === 'card' ? 0 : 1);
+      if (n) list.sort((x, y) => rank(x) - rank(y));
       // keep keyboard focus on the same card's button when the rows are redrawn
       const ae = document.activeElement, focusCode = ae && body.contains(ae) ? ae.dataset.clrev : null;
       body.innerHTML = list.slice(0, CL_MAX).map(row).join('') || `<tr><td colspan="7" class="muted small">${S.q ? 'ไม่พบบัตรที่ค้นหา' : 'ไม่มีบัตรในกลุ่มนี้'}</td></tr>`;
@@ -1967,7 +2009,11 @@ function cardListDialog() {
       });
     });
     load();
-  }, { cls: ['dlg-cards'], cancelLabel: 'ปิด' });
+  }, {
+    cls: ['dlg-cards'], cancelLabel: 'ปิด',
+    // on a phone the keyboard would cover the list: focus the list, and the search box opens the keyboard when tapped
+    focus: matchMedia('(pointer: coarse)').matches ? '.cl-wrap' : undefined,
+  });
 }
 
 function nextNumber(t) {
