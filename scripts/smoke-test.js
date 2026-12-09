@@ -1394,6 +1394,7 @@ async function main() {
   adminWideChecks();
   await revokeCardChecks();
   deskAndScreenTabChecks();
+  adminQa6Checks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -3123,4 +3124,75 @@ function deskAndScreenTabChecks() {
   assert.ok(!tab.includes('โหวตแล้ว ${nf(t.voters)} คน'), 'screen tab: every turnout line goes through screenVoted');
   assert.equal((tab.match(/\$\{screenVoted\(t\)\}/g) || []).length, 3, 'screen tab: preview, open and closed lines');
   console.log('desk/claim: no paper cards; screen tab: special-points round label');
+}
+
+/* QA6 admin: the cancel-one-card dialog warns when results may be out; the Slack buttons wrap on phones; card-list
+   search by number ("7", "card-007.png") puts that card first; focus after a photo review; no keyboard on open on
+   phones; the screen tab says "รอบ" for a special-points round (read from the code, helpers run here) */
+function adminQa6Checks() {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const js = read('js/admin.js'), css = read('css/admin.css');
+  const slice = (from, to) => { const i = js.indexOf(from), j = js.indexOf(to, i); assert.ok(i >= 0 && j > i, `admin.js: ${from}`); return js.slice(i, j); };
+  const esc = (v) => String(v).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`), nf = (n) => String(n), icon = () => '';
+
+  // M1: the warning, run with a stand-in state
+  const warnSrc = slice('function rcResultsWarning()', '\n}\n') + '\n}';
+  const warn = (st) => new Function('A', 'findT', 'esc', 'nf', 'icon', `${warnSrc}\nreturn rcResultsWarning();`)(
+    { st }, (id) => st.topics.find((t) => t.id === id), esc, nf, icon);
+  const T = (id, status, title = id) => ({ id, status, title });
+  assert.equal(warn({ screen: { mode: 'live', topicId: 'a' }, topics: [T('a', 'open')] }), '', 'revoke: no warning before any result');
+  const w1 = warn({ screen: { mode: 'reveal', topicId: 'a' }, topics: [T('a', 'closed', 'ชุด<สวย>')] });
+  assert.ok(w1.includes('banner-warning') && w1.includes('ยกเลิกหลังประกาศผล ผลอาจเปลี่ยน'), 'revoke: banner when revealing');
+  assert.ok(w1.includes('จอใหญ่กำลังประกาศผล “ชุด&#60;สวย&#62;” อยู่') && !w1.includes('<สวย>'), 'revoke: names the screen topic, escaped');
+  assert.ok(!w1.includes('ปิดแล้ว:'), 'revoke: the topic on screen is not listed twice');
+  const w3 = warn({ screen: { mode: 'reveal', topicId: 'a' }, topics: [T('a', 'closed'), T('b', 'closed')] });
+  assert.ok(w3.includes('หัวข้ออื่นที่ปิดแล้ว: “b”'), 'revoke: other closed topics');
+  const w2 = warn({ screen: { mode: 'hidden', topicId: '' }, topics: [T('a', 'closed'), T('b', 'closed'), T('c', 'closed'), T('d', 'closed'), T('e', 'open')] });
+  assert.ok(w2.includes('หัวข้อที่ปิดแล้ว: “a”, “b”, “c” และอีก 1 หัวข้อ') && !w2.includes('จอใหญ่กำลัง'), 'revoke: closed topics listed');
+  assert.ok(js.includes('${c.used ? rcResultsWarning() : \'\'}<div class="rc-card">'), 'revoke: banner only for a used card');
+  assert.ok(js.includes('<li>ถ้าประกาศผลไปแล้ว ผลและอันดับอาจเปลี่ยน และจอใหญ่แสดงผลใหม่ทันที</li>'), 'revoke: the used-card line');
+
+  // L1: the long Slack button labels wrap on phones
+  assert.match(css, /\.card-zip \.cz-slack \.btn \{ white-space: normal;[^}]*height: auto;/, 'admin.css: Slack buttons wrap');
+  assert.match(css, /\.banner b \{ overflow-wrap: anywhere; \}/, 'admin.css: a long vote link in a banner breaks');
+  assert.match(css, /\.dept-list \.badge \{[^}]*white-space: normal; overflow-wrap: anywhere; \}/, 'admin.css: long department names wrap');
+
+  // L2: number search, run with the dialog's own helpers
+  const keySrc = slice('const key = (s) =>', '\n');
+  const helpers = slice('const numOf = (t) =>', '    const row = (c) =>');
+  const H = new Function(`${keySrc}\n${helpers}\nreturn { numOf, exact, match };`)();
+  const cards = [{ no: 17, kind: 'card', code: 'AAAA0007' }, { no: 7, kind: 'desk', code: 'BBBBBBBB' }, { no: 7, kind: 'card', code: 'CCCCCCCC' }, { no: 70, kind: 'card', code: 'DDDDDDDD', name: 'ทีม 7' }];
+  const rankSrc = slice('const rank = (c) =>', '\n');
+  const search = (q) => { const n = H.numOf(q), list = cards.filter((c) => H.match(c, q)); const rank = new Function('exact', 'n', `${rankSrc}\nreturn rank;`)(H.exact, n); if (n) list.sort((x, y) => rank(x) - rank(y)); return list.map((c) => `${c.kind}${c.no}`); };
+  assert.deepEqual(search('7'), ['card7', 'desk7', 'card17', 'card70'], 'card list: "7" puts printed card 7 first, then desk 7, then other matches');
+  assert.deepEqual(search('007'), ['card7', 'desk7', 'card17'], 'card list: "007" is card 7 first');
+  assert.deepEqual(search('card-007'), ['card7'], 'card list: "card-007" finds printed card 7');
+  assert.deepEqual(search('CARD-007.png'), ['card7'], 'card list: the ZIP file name finds it');
+  assert.deepEqual(search('card-008'), [], 'card list: no card 8');
+  assert.deepEqual(search('dddd'), ['card70'], 'card list: code search unchanged');
+  assert.ok(js.includes("if (n) list.sort((x, y) => rank(x) - rank(y));"), 'card list: sorted in draw()');
+
+  // L3: review actions go through reviewAct, which moves focus on
+  for (const a of ['/approve`, { topicId })', '/reject`)', '/change/approve`)', '/change/reject`)']) {
+    assert.ok(js.includes(`reviewAct(b, () => api('POST', \`/api/admin/entries/\${id}${a}`), `admin: ${a} through reviewAct`);
+  }
+  const ra = slice('async function reviewAct(', '\n}\n');
+  assert.ok(ra.includes('btn.focus({ preventScroll: true })') && ra.includes('[data-act="in-open"]') && ra.includes("'#entry-topic'"), 'admin: next row, then the intake switch');
+
+  // L4: no search focus on touch phones; sticky search on narrow screens
+  assert.ok(js.includes("focus: matchMedia('(pointer: coarse)').matches ? '.cl-wrap' : undefined"), 'card list: no keyboard on phones');
+  assert.ok(js.includes("if (typeof opts.focus === 'string') dlg.querySelector(opts.focus)?.focus({ preventScroll: true });"), 'formDialog: focus by selector');
+  assert.match(css, /\.cl-tools \{ position: sticky; top: 0;/, 'admin.css: sticky card-list tools on phones');
+
+  // screen L1: "รอบ" wording for a special-points round in the screen tab
+  const steps = new Function('icon', 'statusBadge', 'screenVoted', 'esc', `${slice('function modeSteps(', '\nfunction introControls')}\nreturn { modeSteps, modeControls };`)(icon, () => '', () => '', esc);
+  const bonusOpen = { id: 'x', status: 'open', guestVoting: false, contestants: [{}], results: [] };
+  const guestOpen = { ...bonusOpen, guestVoting: true };
+  assert.ok(steps.modeSteps(bonusOpen, { mode: 'live' }).includes('ปิดรอบก่อน') && steps.modeSteps(guestOpen, { mode: 'live' }).includes('ปิดโหวตก่อน'), 'screen tab: ปิดรอบก่อน');
+  const c1 = steps.modeControls(bonusOpen, { mode: 'live' }), c2 = steps.modeControls(guestOpen, { mode: 'live' });
+  assert.ok(c1.includes('ประกาศผลได้หลังปิดรอบ') && c1.includes('ปิดรอบนี้') && !c1.includes('ปิดโหวต'), 'screen tab: open special-points round');
+  assert.ok(c2.includes('ประกาศผลได้หลังปิดโหวต') && c2.includes('ปิดโหวตหัวข้อนี้'), 'screen tab: open guest round unchanged');
+  assert.ok(js.includes("t.guestVoting === false ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'"), 'screen tab: preview drum line');
+  assert.ok(js.includes("`จอขึ้น “${t.guestVoting === false ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'}”`"), 'screen tab: reveal controls heading');
+  console.log('admin QA6: revoke results warning, Slack buttons wrap, card number search, review focus, phone card list, round wording');
 }

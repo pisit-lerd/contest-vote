@@ -468,7 +468,7 @@ summary:focus-visible, .linkbtn:focus-visible, .now-strip:focus-visible, .tb-ite
 
 /* departments, special-point types, participants */
 .dept-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.dept-list .badge { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px 2px 2px var(--sp-3); font-size: var(--fs-14); }
+.dept-list .badge { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px 2px 2px var(--sp-3); font-size: var(--fs-14); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .dept-list .icon-btn { min-height: 32px; min-width: 32px; padding: 2px; }
 .dept-add { display: grid; gap: var(--sp-3); }
 .bt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
@@ -651,6 +651,10 @@ dialog.dlg-danger .dlg-actions { display: grid; grid-template-columns: minmax(0,
 .card-zip .cz-used input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-primary); flex: none; }
 .card-zip .cz-status { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
 .card-zip .cz-status:empty { margin: 0; } /* stays in the page: a live region that appears is often not read out */
+/* the Slack buttons have long labels: on a phone they wrap inside the button instead of pushing the page sideways */
+/* a long vote link in a warning (e.g. http://192.168.…:port/vote) breaks instead of widening the page on a phone */
+.banner b { overflow-wrap: anywhere; }
+.card-zip .cz-slack .btn { white-space: normal; text-align: start; height: auto; padding-block: var(--sp-2); max-width: 100%; }
 
 /* ---------- wide screens (>= 1440px, keep in step with WIDE in admin.js): a control-panel layout ----------
    topics: list on the left, the one opened topic on the right (admin.js renders .t-split only here);
@@ -722,6 +726,7 @@ dialog.dlg-revoke { width: min(480px, calc(100vw - 32px)); }
 .rc-k { font-weight: 600; }
 .rc-code { font-size: var(--fs-20); font-weight: 700; letter-spacing: .08em; }
 .rc-lose { margin: 0; padding-left: 1.25em; display: grid; gap: var(--sp-1); }
+.rc-warn { margin: 0; }
 dialog.dlg-revoke .dlg-actions .btn-primary:disabled { background: var(--color-surface-2); border-color: var(--color-border); color: var(--color-text-muted); box-shadow: none; }
 @media (max-width: 400px) { .rc-row { flex-wrap: wrap; } .rc-row .btn { flex: 1 1 100%; } }
 
@@ -756,4 +761,11 @@ dialog.dlg-cards { width: min(1100px, calc(100vw - 32px)); }
   .cl-st .small { display: inline; margin-left: var(--sp-2); }
   .cl-to:empty, .cl-who:empty { display: none; }
   .cl-wrap { max-height: none; border: 0; }
+  .cl-tools .seg { width: 100%; }
+  .cl-tools .seg .btn { flex: 1 1 auto; padding-inline: var(--sp-2); } /* the three filters fit one row at 390 px */
+}
+/* the whole dialog scrolls on a phone: search and filters stay at the top while the list scrolls under them
+   (not on very narrow or short screens, where the wrapped tools would take too much of the list's room) */
+@media (max-width: 700px) and (min-width: 340px) and (min-height: 600px) {
+  .cl-tools { position: sticky; top: 0; z-index: 2; margin-inline: calc(-1 * var(--sp-6)); padding: var(--sp-2) var(--sp-6); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
 }
