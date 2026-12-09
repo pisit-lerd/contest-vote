@@ -75,11 +75,23 @@ suda@company.com,สุดา
 
 Save it as `~/event-cards/people.csv`.
 
-**d. Give the token to this terminal only** (it is not echoed, not in shell history, gone when the window closes):
+**d. Give the token to the tool.** Either way keeps it out of the screen, shell history and git.
 
-```bash
-read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN
-```
+- *A private file (handy when you send in several sittings).* Copy the template outside the repository, put the
+  token after `SLACK_BOT_TOKEN=`, and add `--env-file` to every command below (Node 20.6 or later). This file is
+  separate from the app's `.env`.
+
+  ```bash
+  cp tools/slack-cards/slack.env.example ~/event-cards/slack.env && chmod 600 ~/event-cards/slack.env
+  open -e ~/event-cards/slack.env        # paste the token, save
+  node --env-file=$HOME/event-cards/slack.env tools/slack-cards/send-cards.js --cards ~/event-cards --people ~/event-cards/people.csv
+  ```
+
+- *This terminal only* (gone when the window closes):
+
+  ```bash
+  read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN
+  ```
 
 **e. Dry run.** Checks the token, looks up every email in Slack, and prints the plan. Nothing is sent.
 
@@ -152,8 +164,9 @@ Import again after every send (each import replaces the last one).
 
 ## 4. Rules (ข้อบังคับ)
 
-1. Never paste the token into a chat (including an AI assistant), a file, git, or a command line. Use
-   `read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN`. The tool refuses a token given on the command line.
+1. Never paste the token into a chat (including an AI assistant), git, or a command line. Keep it only in this
+   terminal (`read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN`) or in a private `slack.env` outside the repository
+   (`chmod 600`, step d). The tool refuses a token given on the command line.
 2. Never commit or share the cards folder, `people.csv`, the log or the plan. They hold codes, card links and
    emails. Keep them outside the repository. (`.gitignore` covers `sent-log*.csv` and `*.plan.csv` in case.)
 3. Never send cards to a channel or a group DM. The tool only sends to one person's DM. Do not forward the pictures by
@@ -167,7 +180,7 @@ Import again after every send (each import replaces the last one).
    the log, the tool cannot tell which cards were already given. Always put the latest `index.csv` in the folder right
    before sending; never edit it by hand.
 8. Keep the log until after the event. It is the only record of who holds which card.
-9. After the event, delete the cards folder, `people.csv`, the log and the plan.
+9. After the event, delete the cards folder, `people.csv`, the log, the plan and `slack.env`.
 10. If a card went to the wrong person, or is lost or stolen, cancel that one card in the admin page
     ("ยกเลิกบัตรใบเดียว…": its code and QR stop working at once, anyone who joined with it is signed out and its votes
     are removed), then follow step l. Do not delete all codes for this, and never send the cancelled picture again.

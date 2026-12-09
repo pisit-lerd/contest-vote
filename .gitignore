@@ -8,5 +8,7 @@ secrets/
 # agent worktrees (Claude Code)
 .claude/worktrees/
 # Slack card sending: log and plan hold vote codes, links and emails (tools/slack-cards/README.md)
+# slack.env holds the bot token (keep it outside the repo; this is a safety net)
+slack.env
 sent-log*.csv
 *.plan.csv
