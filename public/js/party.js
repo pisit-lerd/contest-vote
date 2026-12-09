@@ -90,7 +90,8 @@ function renderHome() {
   document.title = name;
   setText('#eventName', name); setText('#topTitle', name);
   const topics = P.pub.topics;
-  const people = topics.reduce((n, t) => n + t.contestants.length, 0);
+  // a finalist copied into a later round is one person, not two
+  const people = new Set(topics.flatMap((t) => t.contestants.map((c) => c.name))).size;
   setText('#heroTopics', String(topics.length));
   setText('#heroEntries', String(people));
   // a special-points-only topic (guestVoting false) is open but takes no votes: the pill and its countdown count
@@ -113,8 +114,10 @@ function renderHome() {
     else if (topics.length && topics.every((t) => t.status === 'closed')) { setText('#heroTimerLabel', topics.every((t) => t.guestVoting === false) ? 'ปิดรอบแล้ว' : 'ปิดโหวตแล้ว'); setText('#heroCountdown', ''); }
     else { setText('#heroTimerLabel', 'ยังไม่เปิดโหวต'); setText('#heroCountdown', ''); }
   }
-  // nothing to vote for right now: Live Score takes the gold, "ลงชื่อโหวต" stays (closed results, the next round)
-  $('.bh-actions').classList.toggle('bonus-round', bonusRound);
+  // nothing to vote for right now (a special-points round, or every topic closed): Live Score takes the gold,
+  // "ลงชื่อโหวต" stays (closed results, the next round)
+  const allClosed = topics.length > 0 && topics.every((t) => t.status === 'closed');
+  $('.bh-actions').classList.toggle('bonus-round', bonusRound || allClosed);
   $('#heroCountdown').hidden = !$('#heroCountdown').textContent;
   // Live Score and voting open once the admin opens a topic (they stay open afterwards for the results),
   // and during the contestant intro, when guests join to send cheers
@@ -758,7 +761,7 @@ async function keepOnPhone(ready) {
   if (!file) return longPressTip();
   if (IOS) {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return 'saved'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; }
+      try { await navigator.share({ files: [file] }); R.kept = true; return 'saved'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; }
     }
     return longPressTip();
   }
@@ -766,6 +769,7 @@ async function keepOnPhone(ready) {
   a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 30000);
   R.downloaded = true; // renderSave says where it went, in the banner above the buttons
+  R.kept = true;
   return 'saved';
 }
 function jpegUnder(c, max) { // data URL small enough for the server's 3 MB limit
@@ -782,8 +786,9 @@ async function uploadSheet() {
     setTimeout(showNextActions, 50);
   } catch (e) {
     // the server's wording may name the storage; only "too fast, try in N s" is passed on as is
+    // (otherwise renderSave words it by whether the phone already has the sheet)
     R.upload = null; R.state = 'fail';
-    R.note = e.status === 429 && e.message ? e.message : 'บันทึกไม่สำเร็จ กด “ลองอีกครั้ง” หรือเก็บรูปลงเครื่องอย่างเดียว';
+    R.note = e.status === 429 && e.message ? e.message : '';
   }
   renderSave();
 }
@@ -791,7 +796,8 @@ async function pressSave() {
   if (R.state === 'busy') return;
   if (R.state === 'fail') return uploadSheet(); // the phone already has it: only the copy is tried again
   const kept = keepOnPhone(R.ready); // first, while the tap still counts (iPhone share sheet)
-  if (R.drive && !R.upload) return uploadSheet();
+  // the iPhone share sheet can finish after the copy failed: say then that the phone has it
+  if (R.drive && !R.upload) { kept.then(renderSave); return uploadSheet(); }
   const r = await kept;
   if (r === 'saved') { R.state = 'done'; renderSave(); setTimeout(showNextActions, 50); }
 }
@@ -815,19 +821,23 @@ function renderSave() {
       : s === 'fail' ? [ic('retake', 'ic'), el('span', 'bt', 'ลองอีกครั้ง')]
         : [ic('down', 'ic'), el('span', 'bt', 'บันทึกรูป')]));
   b.setAttribute('aria-label', s === 'done' ? 'บันทึกแล้ว · กดเพื่อเก็บลงเครื่องอีกครั้ง' : b.textContent);
-  $('#saveLocal').hidden = s !== 'fail';
-  setText('#resultTitle', s === 'done' ? 'เก็บรูปแล้ว!' : 'ได้รูปแล้ว!');
-  setText('#resultText', s === 'done' ? 'ถ่ายต่อได้เลย หรือกลับหน้าแรก' : 'ชอบไหม? กด “บันทึกรูป” เก็บลงเครื่อง ไม่ชอบก็ถ่ายใหม่ได้');
+  // the phone already has the sheet: only the organisers' copy failed, so "keep on the phone only" is moot
+  $('#saveLocal').hidden = s !== 'fail' || !!R.kept;
+  const kept = s === 'done' || (s === 'fail' && R.kept); // the phone has it even if the organisers' copy failed
+  setText('#resultTitle', kept ? 'เก็บรูปแล้ว!' : 'ได้รูปแล้ว!');
+  setText('#resultText', kept ? 'ถ่ายต่อได้เลย หรือกลับหน้าแรก' : 'ชอบไหม? กด “บันทึกรูป” เก็บลงเครื่อง ไม่ชอบก็ถ่ายใหม่ได้');
   renderFlow($('#resultFlow'), flowBooth(), s === 'done' ? 3 : 2);
   const ban = $('#resultBan');
-  const msg = s === 'fail' ? R.note : R.tip ? TIP() : s === 'done' && R.downloaded ? 'ดาวน์โหลดรูปแล้ว ดูได้ในแกลเลอรีหรือโฟลเดอร์ดาวน์โหลด' : '';
+  const failMsg = R.note || (R.kept ? 'เก็บรูปลงเครื่องแล้ว แต่ส่งสำเนาให้ผู้จัดไม่สำเร็จ กด “ลองอีกครั้ง”'
+    : 'บันทึกไม่สำเร็จ กด “ลองอีกครั้ง” หรือเก็บรูปลงเครื่องอย่างเดียว');
+  const msg = s === 'fail' ? failMsg : R.tip ? TIP() : s === 'done' && R.downloaded ? 'ดาวน์โหลดรูปแล้ว ดูได้ในแกลเลอรีหรือโฟลเดอร์ดาวน์โหลด' : '';
   ban.hidden = !msg; ban.className = 'ban ' + (s === 'fail' ? 'warn' : s === 'done' && !R.tip ? 'ok' : 'info');
   if (msg) $('#resultBan span').textContent = (s === 'fail' || !IN_APP || !R.tip ? '' : 'เปิดในแอปอย่าง LINE อยู่? ') + msg;
   $('#againBtn').classList.toggle('pri', s === 'done');
 }
 function saveBoothResult() {
   const c = F.compose(1, SH.frame, SH.shots, '', SH.n, SH.shape);
-  Object.assign(R, { state: 'idle', note: '', tip: false, downloaded: false, upload: null, drive: !!P.pub?.booth.drive, c, ready: prepareSheet(c) });
+  Object.assign(R, { state: 'idle', note: '', tip: false, downloaded: false, kept: false, upload: null, drive: !!P.pub?.booth.drive, c, ready: prepareSheet(c) });
   // the organisers' copy is sent only when the guest presses save (someone unhappy with it just retakes)
   goScreen('result');
   setText('#resultH', 'ถ่ายรูปสนุกๆ');

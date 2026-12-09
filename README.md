@@ -199,7 +199,9 @@ always open, then receive updates over a Server-Sent Events stream.
   `X-Server-Now` header of each reply (and in each stream message), so countdowns are right on phones whose clock is
   off.
 - A tab hidden for 30 seconds closes its stream (over http a browser opens only 6 connections per server) and reads
-  the state again when shown. The big screen and the registration desk stay connected while hidden.
+  the state again when shown. The big screen and the registration desk stay connected while hidden, so on a plain
+  `http://` address the projector PC should run only `/screen` (plus `/admin` at most); an `https://` link (tunnel)
+  does not have this limit.
 - **Cloudflare Quick Tunnel** (`cloudflared tunnel --url …`, a `*.trycloudflare.com` link) carries no Server-Sent
   Events and allows about 200 requests in flight. Through such a link pages only poll, and the server answers stream
   requests once and closes them. Tested with 200 simulated phones keeping the page open, then scanning and voting at
@@ -486,7 +488,9 @@ used. It updates by itself while open. Admin only: names never reach guests or t
 "ยกเลิก…" in the card list). Type the code on the card (with or without the dash, any case; it is also in `index.csv`
 and the Slack log). The dialog shows which card it is (number, printed or desk card), whether someone joined with it
 and the name they gave, and who it was sent to in Slack if a sent-log was imported; the red "ยกเลิกบัตรใบนี้" cancels
-it. It works at any time, also after voting started: the code, its QR link and typed code stop working at once;
+it; if results were already announced (or a topic is closed) the dialog shows the warning "ยกเลิกหลังประกาศผล ผลอาจเปลี่ยน" ("ถ้าประกาศผลไปแล้ว ผลและอันดับอาจเปลี่ยน และจอใหญ่แสดงผลใหม่ทันที"). It works at any
+time, also after voting started: the code, its QR link and typed code stop working at once (joining with it shows
+"บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน");
 everyone who joined with it is signed out on every phone and removed with the name and department they typed; **its
 votes are taken out of every topic** (closed ones too), so the guest's new card can vote again without counting
 twice. Other cards keep their codes and numbers; the desk count stays. The guest then gets a new card from a
@@ -534,8 +538,9 @@ In code mode: settings → "จุดลงทะเบียนหน้าง�
 - The desk shows a QR for a **one-time ticket**, never a vote code. The guest scans it and presses **"รับบัตร"** on
   their phone (`/claim`); only then is a code made, seen by that phone only. The desk says "รับบัตรแล้ว ·
   เชิญคนถัดไป" and shows a new QR. Of 30 phones pressing at once, one gets the card.
-- An unclaimed ticket expires after one minute; "เปลี่ยน QR" in the staff bar replaces it at once. The bar counts
-  cards taken.
+- An unclaimed ticket is replaced by a new QR after one minute; the old ticket can still be claimed for about 30
+  seconds more (still once), so a guest who scanned just before the change gets the card. "เปลี่ยน QR" in the staff
+  bar replaces it and ends the old ticket at once. The bar counts cards taken.
 - The phone shows the card with **"บันทึกรูปบัตร"** and "เข้าร่วมกิจกรรม", which opens `/vote` signed in and asks for
   name and department.
 - A phone that already has a card is never switched silently: it offers "รับบัตรให้อีกคน" (a card for someone else,
@@ -588,7 +593,7 @@ tab, from a phone if you like.
 - **"ซ่อนคะแนน"** (hidden) shows only how many have voted; while open, the boxes swap places at random to
   `public/sounds/avengers.mp3` (never the real order). Up to 12 contestants show as photo cards, more as name tags in
   3 to 7 columns. Nothing the screen or guests receive in this mode contains votes or special points.
-- **"โชว์คะแนนสด"** (live) is refused for a topic not yet open. It shows the top 3 as cards and everyone else in pages
+- **"คะแนนสด"** (live) is refused for a topic not yet open. It shows the top 3 as cards and everyone else in pages
   of 8 rows that turn every 6 seconds ("อันดับ 4–11 จาก N คน"). It re-sorts on every change; ties share a place and
   nobody is placed on 0 points. The total is shown with the split underneath ("โหวต 12 · พวงมาลัย 30", or
   "คะแนนพิเศษ" with several types or typed totals).
