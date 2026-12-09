@@ -1406,6 +1406,7 @@ async function main() {
   deskAndScreenTabChecks();
   await qa6GuestChecks();
   adminQa6Checks();
+  qa6DocsChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -2759,7 +2760,7 @@ async function landingBonusChecks() {
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'party.css'), 'utf8');
   assert.match(js, /const votable = topics\.filter\(\(t\) => t\.status === 'open' && t\.guestVoting !== false\);/, 'party: the hero counts only votable topics');
   assert.match(js, /'รอบนี้แข่งด้วยคะแนนพิเศษ'/, 'party: the hero names a special-points round');
-  assert.match(js, /\$\('\.bh-actions'\)\.classList\.toggle\('bonus-round', bonusRound\);/, 'party: Live Score leads in a special-points round');
+  assert.match(js, /\$\('\.bh-actions'\)\.classList\.toggle\('bonus-round', bonusRound \|\| allClosed\);/, 'party: Live Score leads in a special-points round');
   assert.match(css, /\.bh-actions\.bonus-round \.bh-chip\.live:not\(\[aria-disabled="true"\]\)\{background:var\(--hi\)/, 'party.css: gold Live Score in a special-points round');
   assert.match(js, /\['live', 'ขึ้น Live Score แล้ว', 'รอบนี้ตัดสินด้วยคะแนนพิเศษ ขอให้โชคดี 🍀'\]/, 'party: entry card of a special-points round');
   assert.match(js, /t\?\.guestVoting === false\s*\? \(!t\.auto \? 'รูปจะรอแอดมินตรวจก่อนขึ้น Live Score' : t\.live \? 'รูปขึ้น Live Score ทันที'/, 'party: notes without "หน้าโหวต" for a special-points round');
@@ -3343,4 +3344,46 @@ function adminQa6Checks() {
   assert.ok(js.includes("t.guestVoting === false ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'"), 'screen tab: preview drum line');
   assert.ok(js.includes("`จอขึ้น “${t.guestVoting === false ? 'ผลกำลังจะประกาศ…' : 'ผลโหวตกำลังจะประกาศ…'}”`"), 'screen tab: reveal controls heading');
   console.log('admin QA6: revoke results warning, Slack buttons wrap, card number search, review focus, phone card list, round wording');
+}
+
+/* QA round 6, landing page and docs: the hero counts a finalist copied into a later round once; Live Score takes the
+   gold once every topic is closed; a booth sheet already kept on the phone whose organisers' copy failed says so,
+   hides "เก็บลงเครื่องอย่างเดียว" and never names Google Drive; the docs name the live button as on screen, list why
+   a guest is signed out, and .env.example lists every setting the README table has */
+function qa6DocsChecks() {
+  const root = path.join(__dirname, '..');
+  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  const js = read('public/js/party.js');
+  // run the hero's count on two rounds sharing a finalist
+  const count = /const people = (new Set\(topics\.flatMap\(\(t\) => t\.contestants\.map\(\(c\) => c\.name\)\)\)\.size);/.exec(js);
+  assert.ok(count, 'party: the hero counts distinct contestants');
+  const people = new Function('topics', `return ${count[1]};`);
+  assert.equal(people([{ contestants: [{ name: 'เอ' }, { name: 'บี' }, { name: 'ซี' }] }, { contestants: [{ name: 'เอ' }, { name: 'บี' }] }]), 3, 'hero: copied finalists counted once');
+  assert.match(js, /const allClosed = topics\.length > 0 && topics\.every\(\(t\) => t\.status === 'closed'\);/, 'party: every topic closed');
+  assert.match(js, /classList\.toggle\('bonus-round', bonusRound \|\| allClosed\)/, 'party: gold Live Score when all closed');
+  // the save banner: kept on the phone (download or share sheet) and only the copy failed
+  assert.equal((js.match(/R\.kept = true;/g) || []).length, 2, 'party: download and share both mark the sheet kept');
+  assert.match(js, /\$\('#saveLocal'\)\.hidden = s !== 'fail' \|\| !!R\.kept;/, 'party: no "keep on phone only" once kept');
+  assert.ok(js.includes("R.kept ? 'เก็บรูปลงเครื่องแล้ว แต่ส่งสำเนาให้ผู้จัดไม่สำเร็จ กด “ลองอีกครั้ง”'"), 'party: kept-but-copy-failed message');
+  assert.ok(js.includes("'บันทึกไม่สำเร็จ กด “ลองอีกครั้ง” หรือเก็บรูปลงเครื่องอย่างเดียว'"), 'party: nothing kept yet');
+  assert.match(js, /kept: false, upload/, 'party: a new sheet starts not kept');
+  assert.match(js, /kept\.then\(renderSave\)/, 'party: a late share sheet re-renders the banner');
+  // guest-facing text (string literals, not comments) never names the storage
+  const literals = js.replace(/\/\*[^]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/ \/\/ .*$/gm, '');
+  assert.ok(!/['"`][^'"`\n]*(Drive|ไดรฟ์)[^'"`\n]*['"`]/.test(literals), 'party: no guest text mentions Google Drive');
+  assert.ok(!/Drive|ไดรฟ์/.test(read('public/index.html')), 'landing page: no Google Drive wording');
+  // docs
+  for (const f of ['README.md', 'README.th.md']) assert.ok(!read(f).includes('โชว์คะแนนสด'), `${f}: live button named "คะแนนสด"`);
+  const trouble = read('docs/troubleshooting.md');
+  for (const s of ['บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน', '"ลบรหัสโหวตทั้งหมด"', 'เครื่องที่ 11', 'ราว 30 วินาที'])
+    assert.ok(trouble.includes(s), `troubleshooting.md: ${s}`);
+  const desk = read('docs/checkin-guide.md');
+  for (const s of ['บัตรใบนี้ถูกยกเลิกแล้ว ขอบัตรใบใหม่ที่โต๊ะลงทะเบียน', 'ราว 30 วินาที']) assert.ok(desk.includes(s), `checkin-guide.md: ${s}`);
+  for (const f of ['docs/screen-operator-guide.md', 'docs/event-day-checklist.md']) assert.match(read(f), /แค่ 6 ช่อง/, `${f}: projector PC runs only /screen`);
+  const env = read('.env.example');
+  for (const v of ['TRUST_PROXY', 'TLS_CERT', 'TLS_KEY', 'DATA_DIR']) assert.match(env, new RegExp(`^# ${v}=`, 'm'), `.env.example: ${v} as a commented line`);
+  const readmeVars = new Set([...read('README.md').matchAll(/^\| `([A-Z_]+)`/gm)].map((m) => m[1]));
+  readmeVars.delete('ENV_FILE'); // names the settings file itself
+  for (const v of readmeVars) assert.ok(new RegExp(`^#? ?${v}=`, 'm').test(env), `.env.example lists ${v}`);
+  console.log('QA6 landing/docs: distinct contestants, gold Live Score when closed, booth copy failure, docs');
 }
