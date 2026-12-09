@@ -12,3 +12,6 @@ secrets
 docs
 # results of security scans (ai-secure-audit): a list of weak points, not for the image
 .audit
+# Slack card sending: token, card pictures, people and logs never go into the image
+tools/slack-cards/work
+slack.env

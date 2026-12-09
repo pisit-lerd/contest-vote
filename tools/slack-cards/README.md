@@ -47,22 +47,20 @@ Commands are for macOS/Linux, run from the repository folder.
 **a. Export the cards.** Admin page → settings → "รหัสโหวต": create enough codes (people + about 10%), then press
 "ดาวน์โหลดรูปบัตร (ZIP)". Leave "รวมบัตรที่ใช้แล้ว" **unticked**.
 
-**b. Unzip into a folder OUTSIDE the repository:**
+**b. Put the ZIP in `tools/slack-cards/work/zip/` and unzip it into the work folder** (git and Docker ignore it; see `work/README.md`):
 
 ```bash
-mkdir -p ~/event-cards
-unzip ~/Downloads/บัตรโหวต-*.zip -d ~/event-cards
-ls ~/event-cards | head     # index.csv, card-001.png, card-002.png …
+unzip -o tools/slack-cards/work/zip/บัตรโหวต-*.zip -d tools/slack-cards/work
+ls tools/slack-cards/work | head     # index.csv, card-001.png, card-002.png …
 ```
 
 Safari unzips downloads by itself: there is no .zip, only a folder `~/Downloads/บัตรโหวต-…ใบ`. Then copy from it instead:
 
 ```bash
-mkdir -p ~/event-cards
-cp ~/Downloads/บัตรโหวต-*ใบ/* ~/event-cards/
+cp ~/Downloads/บัตรโหวต-*ใบ/* tools/slack-cards/work/
 ```
 
-If there is more than one ZIP or folder from earlier exports, delete the old ones first (or type the full name).
+If there is more than one ZIP in `work/zip/` or folder from earlier exports, delete the old ones first (or type the full name).
 
 **c. Prepare `people.csv`** (UTF-8; Excel's "CSV UTF-8" is fine). One header row with a column `email`; `name` is
 optional and is used in the message ("สวัสดีคุณ{name}"). One person per line, no duplicate emails.
@@ -73,40 +71,33 @@ somchai@company.com,สมชาย
 suda@company.com,สุดา
 ```
 
-Save it as `~/event-cards/people.csv`.
+Save it as `tools/slack-cards/work/people.csv`.
 
-**d. Give the token to the tool.** Either way keeps it out of the screen, shell history and git.
+**d. Give the token to the tool.** Copy the template into the work folder and paste the token after
+`SLACK_BOT_TOKEN=` (no quotes). The file is ignored by git and Docker, is separate from the app's `.env`, and every
+command below reads it with `--env-file` (Node 20.6 or later), so the token never shows on screen or in shell history.
 
-- *A private file (handy when you send in several sittings).* Copy the template outside the repository, put the
-  token after `SLACK_BOT_TOKEN=`, and add `--env-file` to every command below (Node 20.6 or later). This file is
-  separate from the app's `.env`.
+```bash
+cp tools/slack-cards/slack.env.example tools/slack-cards/work/slack.env && chmod 600 tools/slack-cards/work/slack.env
+open -e tools/slack-cards/work/slack.env        # paste the token, save
+```
 
-  ```bash
-  cp tools/slack-cards/slack.env.example ~/event-cards/slack.env && chmod 600 ~/event-cards/slack.env
-  open -e ~/event-cards/slack.env        # paste the token, save
-  node --env-file=$HOME/event-cards/slack.env tools/slack-cards/send-cards.js --cards ~/event-cards --people ~/event-cards/people.csv
-  ```
-
-- *This terminal only* (gone when the window closes):
-
-  ```bash
-  read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN
-  ```
+(Older Node: run `read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN` in the terminal instead and leave out `--env-file=…`.)
 
 **e. Dry run.** Checks the token, looks up every email in Slack, and prints the plan. Nothing is sent.
 
 ```bash
-node tools/slack-cards/send-cards.js --cards ~/event-cards --people ~/event-cards/people.csv
+node --env-file=tools/slack-cards/work/slack.env tools/slack-cards/send-cards.js --cards tools/slack-cards/work --people tools/slack-cards/work/people.csv
 ```
 
 **f. Read the plan.** On screen: how many will be sent, who is not found in Slack, which file each person gets, and a
-sample of the message. The same plan is in `~/event-cards/sent-log.csv.plan.csv`. Fix `people.csv` (wrong emails)
+sample of the message. The same plan is in `tools/slack-cards/work/sent-log.csv.plan.csv`. Fix `people.csv` (wrong emails)
 and run the dry run again until it looks right.
 
 **g. Send one test card to yourself:**
 
 ```bash
-node tools/slack-cards/send-cards.js --cards ~/event-cards --people ~/event-cards/people.csv --test-to you@company.com
+node --env-file=tools/slack-cards/work/slack.env tools/slack-cards/send-cards.js --cards tools/slack-cards/work --people tools/slack-cards/work/people.csv --test-to you@company.com
 ```
 
 In Slack, open the DM from the app and check that:
@@ -122,7 +113,7 @@ stays yours. Run `--test-to` again and you get the same card, so no card is used
 "ดาวน์โหลด index.csv ล่าสุด" and put it over the old one (the pictures stay):
 
 ```bash
-mv ~/Downloads/index.csv ~/event-cards/index.csv
+mv ~/Downloads/index.csv tools/slack-cards/work/index.csv
 ```
 
 The tool refuses `--send` and `--test-to` with a list older than 30 minutes (or one without "ส่งออกเมื่อ", from before
@@ -130,14 +121,14 @@ this rule) and says so; `--allow-old-index` overrides it, only if you are sure n
 you to type the number of people:
 
 ```bash
-node tools/slack-cards/send-cards.js --cards ~/event-cards --people ~/event-cards/people.csv --send
+node --env-file=tools/slack-cards/work/slack.env tools/slack-cards/send-cards.js --cards tools/slack-cards/work --people tools/slack-cards/work/people.csv --send
 ```
 
 It waits about one second between Slack requests: 3 paced requests per person plus the upload, and one lookup each
 at the start, so about 4 seconds per person. 200 people take about 14 minutes. Keep the laptop awake.
 
 **i. Check the summary and the log.** The line starting with `สรุป:` near the end says how many were sent, failed, not sent yet, or not found.
-The exit code is 0 only if everyone on the list got their card. The log is `~/event-cards/sent-log.csv`.
+The exit code is 0 only if everyone on the list got their card. The log is `tools/slack-cards/work/sent-log.csv`.
 
 **j. Re-run to retry.** Download the latest `index.csv` again (step h), then run the same `--send` command. People
 already sent are skipped. Failed people get their same card (if it was used to join meanwhile, it is not sent again).
@@ -145,7 +136,7 @@ People added to `people.csv` get the next unused cards. Codes created after your
 "ดาวน์โหลดรูปบัตร (ZIP)" again and unzip over the same folder (numbers stay) before running.
 
 **k. Import the log into the admin page.** Admin page → "นำเข้ารายชื่อผู้รับจาก Slack (sent-log.csv)…" → pick
-`~/event-cards/sent-log.csv`. The browser reads it and stores only, per card, the name, email, status and time of the
+`tools/slack-cards/work/sent-log.csv`. The browser reads it and stores only, per card, the name, email, status and time of the
 person it went to; "ดูรายการบัตร…" then shows "ส่งให้" next to each card, and the cancel dialog says who holds it.
 Import again after every send (each import replaces the last one).
 
@@ -167,8 +158,9 @@ Import again after every send (each import replaces the last one).
 1. Never paste the token into a chat (including an AI assistant), git, or a command line. Keep it only in this
    terminal (`read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN`) or in a private `slack.env` outside the repository
    (`chmod 600`, step d). The tool refuses a token given on the command line.
-2. Never commit or share the cards folder, `people.csv`, the log or the plan. They hold codes, card links and
-   emails. Keep them outside the repository. (`.gitignore` covers `sent-log*.csv` and `*.plan.csv` in case.)
+2. Never commit or share the cards, `people.csv`, the log, the plan or `slack.env`. They hold codes, card links,
+   emails and the token. Keep them only in `tools/slack-cards/work/`, which git and Docker ignore (or in a folder
+   outside the repository). Never `git add -f` anything from it.
 3. Never send cards to a channel or a group DM. The tool only sends to one person's DM. Do not forward the pictures by
    hand.
 4. Always do the dry run and `--test-to` yourself before `--send`.
@@ -180,7 +172,8 @@ Import again after every send (each import replaces the last one).
    the log, the tool cannot tell which cards were already given. Always put the latest `index.csv` in the folder right
    before sending; never edit it by hand.
 8. Keep the log until after the event. It is the only record of who holds which card.
-9. After the event, delete the cards folder, `people.csv`, the log, the plan and `slack.env`.
+9. After the event, empty `tools/slack-cards/work/` (cards, ZIP, `people.csv`, log, plan, `slack.env`); keep only
+   `README.md` and `zip/.gitkeep`.
 10. If a card went to the wrong person, or is lost or stolen, cancel that one card in the admin page
     ("ยกเลิกบัตรใบเดียว…": its code and QR stop working at once, anyone who joined with it is signed out and its votes
     are removed), then follow step l. Do not delete all codes for this, and never send the cancelled picture again.

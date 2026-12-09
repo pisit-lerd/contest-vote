@@ -12,3 +12,9 @@ secrets/
 slack.env
 sent-log*.csv
 *.plan.csv
+# Slack card work folder: cards, token, people and logs stay local (tools/slack-cards/work/README.md)
+tools/slack-cards/work/*
+!tools/slack-cards/work/README.md
+!tools/slack-cards/work/zip/
+tools/slack-cards/work/zip/*
+!tools/slack-cards/work/zip/.gitkeep

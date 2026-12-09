@@ -28,7 +28,7 @@ written to `data/db.json` (photos in `data/uploads/`).
 | `scripts/smoke-test.js` | End-to-end test, including 200 simultaneous voters and email via a local Brevo stand-in |
 | `scripts/mail-test.js` | Gmail/SMTP tests against local stand-in mail servers (needs `openssl`) |
 | `scripts/demo.js` | Sample data on port 3456 (or `PORT`), admin password `demo` |
-| `tools/slack-cards/` | `send-cards.js` sends each person their card picture (from the admin ZIP) in a Slack DM; `README.md` is the event-day runbook. Token only from `SLACK_BOT_TOKEN` (the shell, or a private copy of `slack.env.example` kept outside the repo and passed with `node --env-file`); tested in the smoke test |
+| `tools/slack-cards/` | `send-cards.js` sends each person their card picture (from the admin ZIP) in a Slack DM; `README.md` is the event-day runbook. Token only from `SLACK_BOT_TOKEN` (the shell, or `work/slack.env`, a copy of `slack.env.example`, passed with `node --env-file`); `work/` holds the cards, people, logs and token and is ignored by git and Docker (only its README and `zip/.gitkeep` are tracked); tested in the smoke test |
 
 ## Commands
 
