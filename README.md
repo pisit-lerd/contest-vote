@@ -94,8 +94,8 @@ a host's environment variables page) always win over the file.
 `SMTP_ALLOW_SELF_SIGNED` from earlier versions is retired and has no effect (the admin page warns if it is set). Use
 `SMTP_CA_FILE` instead. A few more variables (`BREVO_API_URL`, `GDRIVE_API_URL`, `GDRIVE_TOKEN_URL`,
 `GMAIL_SMTP_HOST`, `GMAIL_SMTP_PORT`, `GMAIL_SMTP_CA_FILE`) exist only so the tests can point the app at local
-stand-in servers; do not set them for an event. The Slack card tool has its own variables (`SLACK_BOT_TOKEN` and
-others), described in its README.
+stand-in servers; do not set them for an event. The Slack card tool has its own variable, `SLACK_BOT_TOKEN`, kept in
+`tools/slack-cards/work/slack.env` (from `tools/slack-cards/slack.env.example`), separate from this `.env`; see its README.
 
 ### The .env file
 
@@ -385,7 +385,8 @@ Everything is in `DATA_DIR` (`./data`, or the `vote-data` volume in Docker):
    email list (one by one), and "ล้างรายการรูปจากแขก".
 3. Delete the Google Drive key in the Cloud Console, and check the Drive folder (anyone at the venue could send booth
    pictures into it).
-4. Delete the Slack card files kept outside the repository: the cards folder, `people.csv`, the log and the plan.
+4. Empty the Slack card work folder `tools/slack-cards/work/` (card pictures, ZIP, `index.csv`, `people.csv`,
+   `sent-log.csv`, the plan and `slack.env` with the token); keep only its `README.md` and `zip/.gitkeep`.
 5. Delete backups you no longer need; they hold the same data.
 
 ## Tests
@@ -459,7 +460,8 @@ Create codes on the settings tab ("รหัสโหวต"), about 10% more th
   take a few seconds; 2,000 about half a minute and 250 MB.
   `tools/slack-cards/send-cards.js` then sends each person their own picture in a Slack DM, one card each, with a log
   so it can be re-run safely ([runbook](tools/slack-cards/README.md)). Right before each send, press "ดาวน์โหลด
-  index.csv ล่าสุด" (the list only, no pictures) and put it over the `index.csv` in the cards folder: the tool refuses
+  index.csv ล่าสุด" (the list only, no pictures) and put it over the `index.csv` in the work folder `tools/slack-cards/work/` (git and Docker ignore it; the ZIP goes
+  in `work/zip/`, the token in `work/slack.env`, the people list in `work/people.csv`): the tool refuses
   a list older than 30 minutes, never sends a card missing from it (cancelled), and gives a person whose card was
   cancelled the next free card.
   After each send, "นำเข้ารายชื่อผู้รับจาก Slack (sent-log.csv)…" reads the tool's log in the admin's browser and

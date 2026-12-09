@@ -160,7 +160,7 @@ Import again after every send (each import replaces the last one).
 ## 4. Rules (ข้อบังคับ)
 
 1. Never paste the token into a chat (including an AI assistant), git, or a command line. Keep it only in this
-   terminal (`read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN`) or in a private `slack.env` outside the repository
+   terminal (`read -s SLACK_BOT_TOKEN; export SLACK_BOT_TOKEN`) or in `tools/slack-cards/work/slack.env`
    (`chmod 600`, step d). The tool refuses a token given on the command line.
 2. Never commit or share the cards, `people.csv`, the log, the plan or `slack.env`. They hold codes, card links,
    emails and the token. Keep them only in `tools/slack-cards/work/`, which git and Docker ignore (or in a folder
