@@ -91,8 +91,13 @@ Each line below fixes a real problem found by a security check. Keep it working,
   every topic and its Slack recipient go; other cards and the desk count stay. Emailed codes are refused there.
 - **Card numbers are fixed.** Each printed card stores its number (`codes[CODE].no`, from `db.cardNo`, never reused,
   not even after deleting all codes), so `card-NNN` in a later ZIP, the card list and the Slack log always mean the
-  same card. `index.csv` lists every valid card with the server's export time; the Slack tool sends only from a list
+  same card. Only "เริ่มใหม่ทั้งหมด" (`POST /api/admin/factory-reset`) restarts numbering at 1; its dialog and the Slack
+  runbook tell the admin to empty `tools/slack-cards/work/` first. `index.csv` lists every valid card with the server's export time; the Slack tool sends only from a list
   under 30 minutes old (`--allow-old-index` overrides) and never sends a card missing from it (cancelled).
+- **"เริ่มใหม่ทั้งหมด" only runs on an emptied event.** `POST /api/admin/factory-reset` (typed word "เริ่มใหม่") is refused
+  while any vote, voter, special point or printed/desk card exists, or emails are being sent, so a stray click cannot
+  wipe a live event. It keeps `secret` (QR signatures), `adminSessions`, `adminPwFp`, `seq` and the emails-per-hour
+  count, deletes photos only inside `data/uploads/` (never Drive) and clears in-memory cheers, caches and the mail queue.
 - **The card list and Slack recipients are admin-only.** `/api/admin/cards` (names guests typed, who each card was
   sent to) and the `sentTo` import (`PUT /api/admin/cards/sent-to`: replace on import, capped rows, one line per
   field, length caps) never reach `/api/state`, `/api/screen/state`, the streams or `/api/me`. There is no public

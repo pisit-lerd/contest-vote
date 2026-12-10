@@ -382,7 +382,8 @@ Everything is in `DATA_DIR` (`./data`, or the `vote-data` volume in Docker):
 2. Delete the data: stop the server and delete `data/` (Docker: `docker compose down -v`). To keep the app's setup
    instead, use the admin page: "ล้างผลโหวตทั้งหมด" (votes, special points, joined guests with their names and
    departments, sessions), "ลบรหัสโหวตทั้งหมด" (also removes the Slack recipients imported from `sent-log.csv`), the
-   email list (one by one), and "ล้างรายการรูปจากแขก".
+   email list (one by one), and "ล้างรายการรูปจากแขก"; or, after the first two, "เริ่มใหม่ทั้งหมด", which also removes
+   topics, photos, the email and staff lists and the event settings.
 3. Delete the Google Drive key in the Cloud Console, and check the Drive folder (anyone at the venue could send booth
    pictures into it).
 4. Empty the Slack card work folder `tools/slack-cards/work/` (card pictures, ZIP, `index.csv`, `people.csv`,
@@ -454,7 +455,7 @@ Create codes on the settings tab ("รหัสโหวต"), about 10% more th
   desk: event name, the signed QR, the code as ABCD-EFGH, short steps, "คนละ 1 ใบ · อย่าโพสต์หรือส่งต่อ") and
   downloads `card-001.png` … with `index.csv` (number, code, file, used, link, export time). Every printed card has a
   fixed number (creation order), so a card keeps its number in a later ZIP; a cancelled card leaves a gap and its
-  number is never given again (not even after "ลบรหัสโหวตทั้งหมด"). Only pictures of unused cards are included unless
+  number is never given again (not even after "ลบรหัสโหวตทั้งหมด"; only "เริ่มใหม่ทั้งหมด" starts again at 001). Only pictures of unused cards are included unless
   "รวมบัตรที่ใช้แล้ว" is ticked; emailed and desk codes never are. `index.csv` always lists every card that is still
   valid (used ones marked "ใช้แล้ว") with the server's export time, so a card missing from it was cancelled. 100 cards
   take a few seconds; 2,000 about half a minute and 250 MB.
@@ -504,6 +505,16 @@ registration-desk ticket (`/checkin`), or, for a wrong Slack recipient, fix `peo
 **Delete all codes:** "ลบรหัสโหวตทั้งหมด" (in "โซนอันตราย", type "ลบรหัส") deletes printed and desk codes, removes
 desk cards and sets the desk count to 0 (card numbers do not restart), clears the imported Slack recipients, and signs
 out everyone who joined with them; emailed codes stay. It is refused once a card has voted (reset votes first).
+
+**Start over:** "เริ่มใหม่ทั้งหมด" (in "โซนอันตราย", type "เริ่มใหม่") returns the app to a fresh `db.json` without
+stopping the server, to wipe rehearsal data before making the real cards. It removes every topic and contestant with
+their photos, special point types, guest costume entries, the email list (those codes stop working), the name-mode
+staff list and the cheer settings, and sets the event settings and big screen back to their defaults. The admin stays
+signed in, the secret that signs QR links stays, and photos in Google Drive are not touched. Card numbers start again
+at 001, so before making new cards empty `tools/slack-cards/work/` (card pictures, ZIP, `index.csv`, `sent-log.csv`,
+the plan): an old `sent-log.csv` would skip people and clash with the new numbers. It is refused until
+"ล้างผลโหวตทั้งหมด" and "ลบรหัสโหวตทั้งหมด" are done (no votes, joined guests, special points, printed or desk cards)
+and while emails are being sent. It cannot be undone.
 
 **Guest details (code mode).** After joining, a guest gives a name and department once ("ข้อมูลของคุณ", department
 from "แผนกสำหรับส่งประกวดชุด" when a list is set) and presses "เริ่มโหวต". The server refuses votes and cheers until
