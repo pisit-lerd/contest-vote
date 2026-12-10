@@ -80,7 +80,8 @@ function emptyDb() {
     sessions: {}, // voter token -> voterId
     codes: {},    // CODE -> { createdAt, mail?, desk?, no? }   (mail = sent by email, desk = handed out at the check-in desk; neither is printed;
                   //  no = the card's fixed number: printed cards 1, 2, 3 … in creation order, desk cards the desk count when claimed)
-    // cardNo: the last number given to a printed card (kept in db.json; set below). A cancelled card's number is never reused.
+    // cardNo: the last number given to a printed card (kept in db.json; set below). A cancelled card's number is never reused;
+    // only "เริ่มใหม่ทั้งหมด" (factory reset) starts the numbering again.
     // cheers on the big screen: switches, the admin's extra blocked words, and muted voter ids.
     // The messages themselves are never written to disk (see "cheers" below).
     cheer: { emoji: true, text: true, words: '', muted: {} },
@@ -2553,6 +2554,55 @@ app.post('/api/admin/reset-votes', (req, res) => {
   db.sessions = {}; sessionIdx = null;
   db.screen.mode = 'hidden'; db.screen.revealStep = 0;
   changed();
+  res.json(adminState());
+});
+
+/* "เริ่มใหม่ทั้งหมด": back to a fresh db.json without stopping the server, to wipe rehearsal data before the real event.
+   Only after "ล้างผลโหวตทั้งหมด" and "ลบรหัสโหวตทั้งหมด", so no vote, voter, special point or printed/desk card is lost by
+   accident. Kept: the QR signing secret and admin sessions (the admin stays signed in), the password fingerprint, the
+   id sequence (seq: ids are never reused) and the emails-sent-per-hour count (the provider's daily limit does not
+   reset). Everything else becomes the emptyDb() default, and the photos of contestants and guest entries are deleted.
+   Card numbers start again at 1 (cardNo = 0): this is the only place numbering restarts. The old codes are gone, so old
+   cards stop working; the admin dialog and the Slack runbook say to empty tools/slack-cards/work/ first, because an old
+   sent-log.csv or index.csv would skip people and name new cards with old numbers. */
+const UPLOAD_NAME = /^[0-9a-f]{16}\.(jpg|jpeg|png|webp)$/; // the names writePhoto and copyPhoto give
+app.post('/api/admin/factory-reset', (req, res) => {
+  if ((req.body || {}).confirm !== 'เริ่มใหม่') return fail(res, 400, 'พิมพ์คำว่า "เริ่มใหม่" เพื่อยืนยัน');
+  const bonusN = Object.values(db.bonus).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
+  if (totalBallots() || Object.keys(db.voters).length || bonusN) {
+    return fail(res, 409, 'ยังมีผลโหวต คนที่เข้าโหวต หรือคะแนนพิเศษอยู่ กด "ล้างผลโหวตทั้งหมด" ก่อน แล้วกด "ลบรหัสโหวตทั้งหมด" จึงจะเริ่มใหม่ได้');
+  }
+  if (Object.keys(db.codes).some(isClearable)) {
+    return fail(res, 409, 'ยังมีรหัสบัตรที่พิมพ์หรือบัตรจากจุดลงทะเบียนอยู่ กด "ลบรหัสโหวตทั้งหมด" ก่อน จึงจะเริ่มใหม่ได้');
+  }
+  if (mailActive || mailQueue.length || db.mail.recipients.some((r) => r.status === 'queued' || r.status === 'sending')) {
+    return fail(res, 409, 'กำลังส่งอีเมลอยู่ รอให้ส่งเสร็จก่อนแล้วค่อยเริ่มใหม่');
+  }
+  // photos: every one the old data points at, plus any leftover file named like an upload (only inside UPLOAD_DIR)
+  const photos = new Set();
+  for (const t of db.topics) for (const c of t.contestants || []) if (c.photo) photos.add(c.photo);
+  for (const e of db.entries) { if (e.photo) photos.add(e.photo); if (e.change?.photo) photos.add(e.change.photo); }
+  const files = new Set([...photos].filter((u) => typeof u === 'string' && u.startsWith('/uploads/')).map((u) => path.basename(u)));
+  try { for (const d of fs.readdirSync(UPLOAD_DIR, { withFileTypes: true })) if (d.isFile() && UPLOAD_NAME.test(d.name)) files.add(d.name); }
+  catch { /* folder unreadable: the referenced photos are still removed below */ }
+
+  const keep = { secret: db.secret, adminSessions: db.adminSessions, adminPwFp: db.adminPwFp, cardNo: 0, seq: db.seq };
+  const hourly = db.mail.hourly || {};
+  db = Object.assign(emptyDb(), keep);
+  db.mail.hourly = hourly;
+  for (const name of files) {
+    try { fs.rmSync(path.join(UPLOAD_DIR, path.basename(name)), { force: true }); } catch { /* already gone */ }
+  }
+  // in-memory leftovers of the old data
+  sessionIdx = null; rosterIdx = null;
+  mailQueue.splice(0);
+  cheerRecent.splice(0); cheerOut.splice(0); cheerTexts.splice(0); cheerHidden.clear();
+  cheerSeq++; // the screen's snapshot key moves too
+  for (const k of Object.keys(snapCache)) delete snapCache[k];
+  lastVoterJson = '';
+  armDeadline(Infinity);
+  mailChanged(); // bumps mailRev (the admin page reloads its email list) and saves
+  flushSave();
   res.json(adminState());
 });
 

@@ -1407,6 +1407,7 @@ async function main() {
   await qa6GuestChecks();
   adminQa6Checks();
   qa6DocsChecks();
+  await factoryResetChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -3386,4 +3387,89 @@ function qa6DocsChecks() {
   readmeVars.delete('ENV_FILE'); // names the settings file itself
   for (const v of readmeVars) assert.ok(new RegExp(`^#? ?${v}=`, 'm').test(env), `.env.example lists ${v}`);
   console.log('QA6 landing/docs: distinct contestants, gold Live Score when closed, booth copy failure, docs');
+}
+
+/* ================= "เริ่มใหม่ทั้งหมด": back to a fresh db.json without a restart ================= */
+async function factoryResetChecks() {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const readDb = async () => { await new Promise((r) => setTimeout(r, 400)); return JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')); };
+  const reset = (confirm = 'เริ่มใหม่', h = {}) => req('POST', '/api/admin/factory-reset', { confirm }, h);
+  const sigOf = (c) => new URL(c.link).searchParams.get('s');
+  await mailIdle();
+  ok(await req('PUT', '/api/admin/event', { accessMode: 'code', name: 'งานซ้อมก่อนล้าง', departments: ['IT', 'HR'] }));
+  ok(await req('PUT', '/api/admin/bonus-types', { types: [{ name: 'มาลัยซ้อม', points: 5 }] }));
+  const T = ok(await req('POST', '/api/admin/topics', { title: 'ซ้อมเริ่มใหม่', maxVotes: 1 }));
+  const C = ok(await req('POST', `/api/admin/topics/${T.id}/contestants`, { number: '1', name: 'ผู้ซ้อม', photo: png }));
+  assert.ok(C.photo && C.photo.startsWith('/uploads/'), 'rehearsal contestant has a photo');
+  assert.equal((await fetch(BASE + C.photo)).status, 200, 'photo served before the reset');
+  ok(await req('PUT', `/api/admin/topics/${T.id}`, { status: 'open' }));
+  ok(await req('POST', '/api/admin/mail/recipients', { text: 'factory-reset@example.com' }));
+  const mailCode = ok(await req('GET', '/api/admin/mail')).recipients.find((x) => x.email === 'factory-reset@example.com').code;
+  ok(await req('POST', '/api/admin/codes', { count: 2 }));
+  const list = ok(await req('GET', '/api/admin/codes'));
+  const old = list.codes[list.codes.length - 1];
+  const H = { 'X-Voter-Token': ok(await req('POST', '/api/join', { code: old.code, sig: sigOf(old) })).token };
+  ok(await req('POST', '/api/vote', { topicId: T.id, picks: [C.id] }, H));
+
+  // guards: admin only, same-site only, the typed word, then refused while votes or printed cards exist
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await reset()).status, 401, 'factory reset: admin only');
+  cookie = adminCookie;
+  assert.equal((await reset('เริ่มใหม่', { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'factory reset: other sites refused');
+  for (const bad of [null, '', 'ล้างผล', 'เริ่มใหม่ ']) {
+    const r = await reset(bad);
+    assert.equal(r.status, 400, `wrong confirm ${bad}`); assert.match(r.data.error, /พิมพ์คำว่า "เริ่มใหม่"/);
+  }
+  let r = await reset();
+  assert.equal(r.status, 409, 'refused while votes exist'); assert.match(r.data.error, /ล้างผลโหวตทั้งหมด/);
+  ok(await req('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }));
+  r = await reset();
+  assert.equal(r.status, 409, 'refused while printed cards exist'); assert.match(r.data.error, /ลบรหัสโหวตทั้งหมด/);
+  assert.ok(ok(await req('GET', '/api/admin/state')).topics.some((t) => t.id === T.id), 'a refused reset changed nothing');
+  ok(await req('DELETE', '/api/admin/codes'));
+  const before = await readDb();
+  assert.ok(before.mail.recipients.length && before.bonusTypes.length, 'rehearsal email list and special point types exist');
+
+  // the reset itself: emailed codes do not block it
+  const st = ok(await reset());
+  assert.deepEqual(st.topics, [], 'topics gone');
+  assert.deepEqual(st.bonusTypes, [], 'special point types gone');
+  assert.deepEqual(st.entries, [], 'guest entries gone');
+  assert.equal(st.roster.count, 0, 'name-mode roster gone');
+  assert.equal(st.mail.total, 0, 'email list gone');
+  assert.equal(st.codes.total, 0); assert.equal(st.desk.handed, 0); assert.equal(st.voterCount, 0); assert.equal(st.ballotCount, 0);
+  assert.deepEqual(st.event, { name: 'งานเลี้ยงปีใหม่', accessMode: 'code', publicUrl: '', departments: [] }, 'event settings back to default');
+  assert.deepEqual(st.screen, { topicId: null, mode: 'hidden', revealStep: 0, introIndex: 0 }, 'big screen back to default');
+  ok(await req('GET', '/api/admin/state')); // the same admin cookie still works
+  assert.equal((await fetch(BASE + C.photo)).status, 404, 'old contestant photo deleted');
+  assert.deepEqual(ok(await req('GET', '/api/state')).topics, [], 'voters see no old topic');
+  assert.ok(!JSON.stringify(ok(await req('GET', '/api/screen/state'))).includes('ซ้อมเริ่มใหม่'), 'big screen shows no old topic');
+  assert.equal((await req('GET', '/api/me', undefined, H)).status, 401, 'old session ended');
+  assert.notEqual((await req('POST', '/api/join', { code: old.code, sig: sigOf(old) })).status, 200, 'old card link no longer joins');
+  assert.notEqual((await req('POST', '/api/join', { code: mailCode })).status, 200, 'old emailed code no longer joins');
+  const after = await readDb();
+  assert.equal(after.secret, before.secret, 'QR signing secret kept');
+  assert.equal(after.adminPwFp, before.adminPwFp, 'password fingerprint kept');
+  assert.ok(before.cardNo > 0, 'cards were numbered before'); assert.equal(after.cardNo, 0, 'card numbering starts again');
+  assert.ok(after.seq >= before.seq, 'id sequence kept');
+  assert.deepEqual(after.mail.hourly, before.mail.hourly, 'emails sent per hour kept (daily limit)');
+  assert.deepEqual(Object.keys(after.adminSessions).sort(), Object.keys(before.adminSessions).sort(), 'admin sessions kept');
+  assert.deepEqual([after.topics, after.entries, after.roster, after.bonusTypes, after.mail.recipients], [[], [], [], [], []], 'db.json is fresh');
+  assert.deepEqual([after.codes, after.voters, after.sessions, after.ballots, after.bonus, after.revoked], [{}, {}, {}, {}, {}, {}]);
+  // new cards start again at card-001, and their links work
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  const fresh = ok(await req('GET', '/api/admin/codes'));
+  assert.deepEqual(fresh.codes.map((c) => c.no), [1], 'first new card is number 1 again');
+  ok(await req('POST', '/api/join', { code: fresh.codes[0].code, sig: sigOf(fresh.codes[0]) }));
+  ok(await req('POST', '/api/admin/reset-votes', { confirm: 'ล้างผล' }));
+  ok(await req('DELETE', '/api/admin/codes'));
+  ok(await req('POST', '/api/admin/codes', { count: 1 }));
+  assert.deepEqual(ok(await req('GET', '/api/admin/codes')).codes.map((c) => c.no), [2], '"ลบรหัสโหวตทั้งหมด" still continues the numbers');
+  ok(await req('DELETE', '/api/admin/codes'));
+  // the admin page: the button, its hint and the dialog's lists
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  assert.ok(js.includes('data-act="factory-reset"') && js.includes("api('POST', '/api/admin/factory-reset', { confirm: 'เริ่มใหม่' })"), 'admin: button and request');
+  for (const s of ['หัวข้อ', 'ประเภทคะแนนพิเศษ', 'รูปส่งประกวดจากแขก', 'รายชื่ออีเมล', 'รายชื่อโหมดชื่อ', 'ตั้งค่างานกลับเป็นค่าเริ่มต้น', 'แอดมินยังล็อกอินอยู่', 'เลขบัตรเริ่มใหม่ที่ 001', 'tools/slack-cards/work/', 'รูปใน Google Drive ไม่ถูกลบ', 'ย้อนกลับไม่ได้'])
+    assert.ok(js.includes(s), `admin: factory reset dialog says ${s}`);
+  console.log('factory reset: guarded, keeps secret/admin sessions, restarts card numbers, removes topics, photos, lists and settings');
 }

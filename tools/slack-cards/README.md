@@ -181,7 +181,9 @@ Import again after every send (each import replaces the last one).
    before sending; never edit it by hand.
 8. Keep the log until after the event. It is the only record of who holds which card.
 9. After the event, empty `tools/slack-cards/work/` (cards, ZIP, `people.csv`, log, plan, `slack.env`); keep only
-   `README.md` and `zip/.gitkeep`.
+   `README.md` and `zip/.gitkeep`. Empty it too (cards, ZIP, `index.csv`, `sent-log.csv`, plan) after "เริ่มใหม่ทั้งหมด"
+   on the admin page, before making new cards: that button starts card numbers again at 001, so an old `sent-log.csv`
+   would skip people and clash with the new numbers.
 10. If a card went to the wrong person, or is lost or stolen, cancel that one card in the admin page
     ("ยกเลิกบัตรใบเดียว…": its code and QR stop working at once, anyone who joined with it is signed out and its votes
     are removed), then follow step l. Do not delete all codes for this, and never send the cancelled picture again.

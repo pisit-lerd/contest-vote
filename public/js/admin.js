@@ -958,12 +958,25 @@ function intakeNames(ts) {
   const shown = ts.slice(0, 3).map((t) => `“${esc(t.title)}”`).join(', ');
   return ts.length > 3 ? `${shown} และอีก ${nf(ts.length - 3)} หัวข้อ` : shown;
 }
+/** why "เริ่มใหม่ทั้งหมด" cannot run yet (same checks as POST /api/admin/factory-reset), or '' when it can */
+function freshWhy(st) {
+  const bonusN = st.topics.reduce((k, x) => k + (x.bonus || []).length, 0);
+  const votes = st.ballotCount || st.voterCount || bonusN;
+  const cards = st.codes.total || st.desk?.codes;
+  if (votes && cards) return 'กด "ล้างผลโหวตทั้งหมด" แล้วกด "ลบรหัสโหวตทั้งหมด" ก่อน จึงจะเริ่มใหม่ได้';
+  if (votes) return 'กด "ล้างผลโหวตทั้งหมด" ก่อน จึงจะเริ่มใหม่ได้';
+  if (cards) return 'กด "ลบรหัสโหวตทั้งหมด" ก่อน จึงจะเริ่มใหม่ได้';
+  if (st.mail?.sending) return 'กำลังส่งอีเมลอยู่ รอให้ส่งเสร็จก่อน';
+  return '';
+}
 /** the red zone: big actions that cannot be undone, each behind a confirm that lists what goes */
 function dangerZone(st) {
   const es = st.entries || [];
-  const hasCodes = st.event.accessMode === 'code' && (st.codes.total || st.desk?.codes || st.desk?.handed);
+  // printed or desk cards left over from code mode still show here, so they can be deleted before "เริ่มใหม่ทั้งหมด"
+  const hasCodes = st.codes.total || st.desk?.codes || (st.event.accessMode === 'code' && st.desk?.handed);
   const lockedCodes = hasCodes && codesLocked(st);
   const intake = st.topics.filter((t) => t.entries?.open); // the server refuses to clear guest photos while any is open
+  const fresh = !freshWhy(st); // "เริ่มใหม่ทั้งหมด" is refused by the server until votes are cleared and cards deleted
   const row = (title, sub, btn) => `<div class="dz-row"><span class="dz-t"><b>${title}</b><span class="small muted">${sub}</span></span>${btn}</div>`;
   return `<section class="danger-zone" id="reset-box" tabindex="-1" aria-labelledby="dz-h">
     <h2 id="dz-h">${icon('alert')}โซนอันตราย <span>ย้อนกลับไม่ได้</span></h2>
@@ -978,6 +991,10 @@ function dangerZone(st) {
       ? `<span id="dz-entries-why" class="text-danger">ยังรับรูปอยู่ใน ${intakeNames(intake)} · ปิดรับรูปทุกหัวข้อก่อน จึงล้างได้</span>`
       : `${nf(es.length)} รูป · ผู้เข้าประกวดที่อนุมัติแล้วยังอยู่ · ใช้หลังจบงาน`,
     `<button class="btn btn-danger" data-act="entries-clear" ${intake.length ? 'disabled aria-describedby="dz-entries-why"' : ''}>ล้างรายการ…</button>`) : ''}
+    ${row('เริ่มใหม่ทั้งหมด', fresh
+      ? 'ลบทุกหัวข้อ ผู้เข้าประกวด รูป รายชื่อ และตั้งค่างาน กลับเป็นเหมือนติดตั้งใหม่ · ใช้ล้างข้อมูลซ้อมก่อนทำบัตรจริง'
+      : `<span id="dz-fresh-why" class="text-danger">${esc(freshWhy(st))}</span>`,
+    `<button class="btn btn-danger" data-act="factory-reset" ${fresh ? '' : 'disabled aria-describedby="dz-fresh-why"'}>เริ่มใหม่…</button>`)}
   </section>`;
 }
 
@@ -1699,6 +1716,31 @@ async function onAct(e) {
         word: 'ล้างรูป', confirmLabel: 'ล้างรายการ',
       });
       if (ok) act(b, 'danger', () => api('DELETE', '/api/admin/entries'), 'ล้างรายการแล้ว');
+      break;
+    }
+    case 'factory-reset': {
+      const st = A.st;
+      const contestants = st.topics.reduce((k, x) => k + (x.contestants || []).length, 0);
+      const ok = await bigConfirm({
+        title: 'เริ่มใหม่ทั้งหมด?',
+        lose: [
+          `หัวข้อ <b>${nf(st.topics.length)}</b> หัวข้อ และผู้เข้าประกวด <b>${nf(contestants)}</b> คน พร้อมรูป`,
+          `ประเภทคะแนนพิเศษ <b>${nf((st.bonusTypes || []).length)}</b> ประเภท`,
+          `รูปส่งประกวดจากแขก <b>${nf((st.entries || []).length)}</b> รูป`,
+          `รายชื่ออีเมล <b>${nf(st.mail?.total || 0)}</b> คน (รหัสที่ส่งไปแล้วใช้ไม่ได้)`,
+          `รายชื่อโหมดชื่อ <b>${nf(st.roster?.count || 0)}</b> คน`,
+          'ตั้งค่างานกลับเป็นค่าเริ่มต้น (ชื่องาน วิธีเข้าโหวต "ลิงก์ที่ QR พาไป" แผนก การตั้งค่าเชียร์ จอใหญ่)',
+        ],
+        keep: 'ทำแล้วย้อนกลับไม่ได้ · ยังอยู่: แอดมินยังล็อกอินอยู่ · รูปใน Google Drive ไม่ถูกลบ<br>เลขบัตรเริ่มใหม่ที่ 001 บัตรเก่าใช้ไม่ได้เพราะรหัสถูกลบ · ถ้าส่งบัตรทาง Slack ให้ล้างโฟลเดอร์ <code>tools/slack-cards/work/</code> (รูปบัตร ZIP index.csv sent-log.csv และแผนการส่ง) ก่อนทำบัตรใหม่',
+        word: 'เริ่มใหม่', confirmLabel: 'เริ่มใหม่ทั้งหมด',
+      });
+      if (ok) act(b, 'danger', async () => {
+        const r = await api('POST', '/api/admin/factory-reset', { confirm: 'เริ่มใหม่' });
+        // drop what this page kept from the old data
+        A.openTopics.clear(); saveOpen();
+        A.rosterText = undefined; A.rosterDraft = undefined; A.mailDraft = undefined; A.mail = undefined;
+        return r;
+      }, 'เริ่มใหม่ทั้งหมดแล้ว');
       break;
     }
     case 'reset': {
