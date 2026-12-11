@@ -490,7 +490,8 @@ function renderContestForm() {
  * so there the page opens the phone's own camera app once per shot instead. */
 const CAM = { stream: null, idle: null, facing: 'user', count: 0 };
 try { if (localStorage.getItem('cv_cam') === 'environment') CAM.facing = 'environment'; } catch {}
-const liveCamera = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const liveCamera = () => !PREVIEW && !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+// (the admin's preview, PREVIEW in common.js, never asks for the camera: the photo picker still works)
 const camLive = () => !!CAM.stream && CAM.stream.getVideoTracks().some((t) => t.readyState === 'live');
 async function getCamera() {
   clearTimeout(CAM.idle);
@@ -1041,7 +1042,8 @@ async function boot() {
     noteServerTime(data.now); noteTopics(data.topics);
     P.pub = data; F.setTitle(data.event.name);
     // "no entry details" mode: join quietly, like the voting page does
-    if (!P.token && data.event.accessMode === 'open' && !P.joining) {
+    // (not in the admin's preview: opening it must not add a voter)
+    if (!P.token && data.event.accessMode === 'open' && !P.joining && !PREVIEW) {
       P.joining = true;
       try { P.token = (await api('POST', '/api/join', {})).token; localStorage.setItem(TOKEN_KEY, P.token); await loadMe(); } catch {}
       P.joining = false;

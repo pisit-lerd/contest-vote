@@ -76,6 +76,15 @@ Each line below fixes a real problem found by a security check. Keep it working,
   Special points reach the big screen only in live mode and on the revealed podium, like votes.
 - **Admin routes need the admin session.** Everything under `/api/admin` goes through `requireAdmin`, and state-changing
   requests the browser marks as cross-site are refused.
+- **Only three guest pages may be framed, and only by this site.** `/`, `/vote` and `/screen` (and their `.html`
+  names, GET/HEAD only) send `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` for the admin's "ดูตัวอย่างหน้า"
+  drawer; every other response, above all `/admin`, `/print`, `/checkin`, `/claim` and all of `/api/*`, keeps
+  `frame-ancestors 'none'` and `DENY`. The drawer never offers `/checkin` (it would replace the desk's one-time QR) or
+  `/print`, loads one page at a time only while open (the frame is removed on close or switch, so its stream closes),
+  and frames it with `sandbox="allow-scripts allow-same-origin allow-forms"` (no popups, no top navigation) and camera,
+  microphone, full screen and autoplay set to `'none'`. A page in that frame (`?preview=1` or frame name `cv-preview`,
+  `PREVIEW` in `common.js`, ignored outside a frame) plays no sound, asks for no camera, never goes full screen and
+  never joins by itself.
 - **Everyone at the venue shares one IP.** Do not add per-IP lockouts that can stop real guests. Code mode lets a
   card's signed QR bypass the typed-code limiter; name mode uses a proof-of-work puzzle that gets harder instead of a
   lockout. `TRUST_PROXY` stays off unless a proxy is really in front.

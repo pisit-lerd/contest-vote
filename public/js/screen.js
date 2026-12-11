@@ -8,9 +8,11 @@ let lastVoters = null;
 let lastStep = null; // null until first draw, so a reload at step 3 doesn't replay confetti
 
 const fsBtn = $('#fs');
-const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+// the admin's preview drawer (PREVIEW, common.js): no full screen, no F key, no corner buttons, no sound
+const toggleFs = () => (PREVIEW ? Promise.resolve() : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+if (PREVIEW) fsBtn.hidden = $('#home').hidden = $('#snd').hidden = true;
 fsBtn.addEventListener('click', toggleFs);
-document.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') toggleFs(); });
+document.addEventListener('keydown', (e) => { if (!PREVIEW && (e.key === 'f' || e.key === 'F')) toggleFs(); });
 // both corner buttons step aside in full screen, so the projector shows only the stage
 document.addEventListener('fullscreenchange', () => { fsBtn.hidden = $('#home').hidden = !!document.fullscreenElement; });
 
@@ -730,6 +732,7 @@ function hype(on) {
   clearInterval(shuffleT); shuffleT = null;
   if (on) {
     if (!reducedMotion()) shuffleT = setInterval(shuffleCards, SHUFFLE_MS);
+    if (PREVIEW) return; // the cards still shuffle; the music is the projector's alone
     if (!hypeEl) { hypeEl = new Audio(HYPE_SRC); hypeEl.loop = true; hypeEl.volume = 0.7; hypeEl.preload = 'auto'; }
     hypePlay();
   } else { hypeEl?.pause(); hypeState('off'); }
@@ -748,7 +751,7 @@ function hypeState(st) {
 }
 // browsers play only after a tap or key on the page ("เต็มจอ" or F): try again then
 function hypePlay() {
-  if (!hypeOn || !hypeEl || !hypeEl.paused || Date.now() < duckUntil || document.hidden) return;
+  if (PREVIEW || !hypeOn || !hypeEl || !hypeEl.paused || Date.now() < duckUntil || document.hidden) return;
   if (screenMuted) { hypeState('muted'); return; }
   hypeEl.play().then(() => hypeState('playing'), (e) => hypeState(e && e.name === 'NotAllowedError' ? 'blocked' : 'error'));
 }

@@ -3,6 +3,17 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
+// The admin's "ดูตัวอย่างหน้า" drawer shows a guest page in a frame named cv-preview, opened with ?preview=1 (the
+// name keeps the mode when a link inside the frame moves to another page). Such a page plays no sound at all, asks
+// for no camera, never joins by itself and never goes full screen. Outside a frame the flag does nothing, so a copied
+// link cannot silence the projector.
+const PREVIEW = (() => {
+  try {
+    if (window.self === window.top) return false;
+    return new URLSearchParams(location.search).get('preview') === '1' || window.name === 'cv-preview';
+  } catch { return false; }
+})();
+
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -369,6 +380,7 @@ function loadClips() {
 }
 const clipEls = {}; // fallback when Web Audio is not available
 function playClip(k) {
+  if (PREVIEW) return;
   if (audioCtx && audioCtx.state === 'running' && clipBufs[k]) {
     const src = audioCtx.createBufferSource(), g = audioCtx.createGain();
     src.buffer = clipBufs[k]; g.gain.value = 0.9;
@@ -385,6 +397,7 @@ function playClip(k) {
 // takes it, so it cannot swallow the sound for a tab that could play it.
 const TAB_ID = Math.random().toString(36).slice(2);
 function oncePerDevice(key, play) {
+  if (PREVIEW) return; // a preview never takes (or plays) a warning sound
   if (!audioCtx || audioCtx.state !== 'running') return play(); // fallback path: try to play here
   const k = 'cv_snd_' + key;
   try {
@@ -414,7 +427,7 @@ function unlockAudio() {
 }
 // control pages (admin, registration desk, card printing) play no sounds: no audio context there at all (browsers
 // warn about one made before a tap). Elsewhere it is made at once where sound is already allowed, or at the first tap.
-const SOUND_PAGE = !/^\/(admin|checkin|print)(\.html)?\/?$/.test(location.pathname);
+const SOUND_PAGE = !PREVIEW && !/^\/(admin|checkin|print)(\.html)?\/?$/.test(location.pathname);
 if (SOUND_PAGE) for (const ev of ['touchend', 'click', 'keydown', 'pointerdown', 'touchstart']) document.addEventListener(ev, unlockAudio, { passive: true });
 /** sound is ready for the warnings (the browser has let the audio context start) */
 const soundReady = () => !!audioCtx && audioCtx.state === 'running';
@@ -449,7 +462,7 @@ function timeUp(deadline) {
   const again = Date.now() - lastTimeUpAt < 12000; // another topic ending with this one: just shake its countdown
   if (!again && Bgm.silent()) { // guest page with the speaker off: no buzzer, just the stamp and a buzz
     lastTimeUpAt = Date.now();
-    try { if (navigator.vibrate) navigator.vibrate([180, 90, 420]); } catch { /* not on this device */ }
+    try { if (!PREVIEW && navigator.vibrate) navigator.vibrate([180, 90, 420]); } catch { /* not on this device */ }
   } else if (!again) {
     lastTimeUpAt = Date.now();
     Bgm.duck(13000); // buzzer, then the time's-up clip
@@ -519,6 +532,7 @@ const Bgm = (() => {
   if (chan) chan.onmessage = (m) => { if (m.data && m.data.playing && m.data.playing !== TAB_ID && el && !el.paused) { save(); el.pause(); } };
   return {
     enable(button) {
+      if (PREVIEW) { if (button) button.hidden = true; return; } // a preview is silent: no music, no speaker button
       if (enabled) return;
       enabled = true; btn = button || null;
       el = new Audio(SRC); el.loop = true; el.volume = VOL; el.preload = 'auto';
@@ -539,7 +553,7 @@ const Bgm = (() => {
       sync(); // plays at once where the browser allows it; otherwise at the first tap
     },
     /** a guest page whose speaker is off: the countdown sounds stay quiet too */
-    silent: () => (enabled && off) || mutedElsewhere(),
+    silent: () => PREVIEW || (enabled && off) || mutedElsewhere(),
     /** pages without the music (the big screen) hand over their own speaker switch for the countdown sounds */
     muteWhen(fn) { mutedElsewhere = fn; },
     /** the browser is holding the music back until a tap */

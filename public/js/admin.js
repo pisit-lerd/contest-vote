@@ -106,6 +106,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (A.pending && 
 /* ---------- login ---------- */
 
 function renderLogin(err = '') {
+  closePreview(false);
   document.body.classList.remove('has-tabbar');
   $('#root').innerHTML = `
     <form class="card login" id="login" novalidate>
@@ -161,12 +162,15 @@ function renderShell() {
   $('#root').innerHTML = `
     <header class="a-top"><div class="wrap">
       <div class="a-top-in"><h1 id="ev-title"></h1><span id="conn" class="conn-dot">${connHtml()}</span>
+        <button class="btn btn-ghost btn-sm gp-btn" id="gp-btn" type="button" aria-expanded="false" aria-controls="gp" title="ดูตัวอย่างหน้า">${icon('eye')}<span class="gp-btn-t">ดูตัวอย่างหน้า</span></button>
         <button class="btn btn-ghost btn-sm icon-btn" id="logout" aria-label="ออกจากระบบ" title="ออกจากระบบ">${icon('logout')}</button></div>
       <div id="now-strip"></div>
       <nav class="tabs" aria-label="เมนูหลัก">${tabBtns(false)}</nav>
     </div></header>
     <main class="wrap" id="main" tabindex="-1"></main>
-    <nav class="tabbar" aria-label="เมนูหลัก">${tabBtns(true)}</nav>`;
+    <nav class="tabbar" aria-label="เมนูหลัก">${tabBtns(true)}</nav>
+    ${previewHtml()}`;
+  bindPreview();
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { goTab(b.dataset.tab); window.scrollTo(0, 0); }));
   $('#logout').addEventListener('click', async () => { await api('POST', '/api/admin/logout').catch(() => {}); A.stopStream && A.stopStream(); renderLogin(); });
   // sticky columns in the wide layout start right under the top bar, whose height changes with the tab and the text size
@@ -174,6 +178,129 @@ function renderShell() {
   if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', top.offsetHeight + 'px')).observe(top);
   renderMain();
 }
+
+/* ---------- "ดูตัวอย่างหน้า": a guest page live in a drawer (right side at >= 1440px, a full sheet below) ----------
+ * One page at a time, and only while the drawer is open: the frame is removed on close and on every switch, so its
+ * live stream closes (plain-http browsers allow 6 connections per host). The page gets ?preview=1 and the frame name
+ * cv-preview (PREVIEW in common.js): no sound, no camera, no full screen, no joining by itself. /checkin is not offered
+ * (opening it would replace the desk's one-time QR) and neither is /print. The server lets only /, /vote and /screen
+ * be framed, and only by this site. */
+const GP_PAGES = [
+  ['home', 'หน้าแรก', '/'],
+  ['vote', 'หน้าโหวต', '/vote'],
+  ['screen', 'จอใหญ่', '/screen'],
+];
+// the size each page is drawn at before it is scaled down to fit the drawer
+const GP_SIZES = { phone: [390, 844], desktop: [1280, 800], screen: [1920, 1080] };
+const GP = {
+  open: false,
+  page: GP_PAGES.some((p) => p[0] === sessionStorage.getItem('gpPage')) ? sessionStorage.getItem('gpPage') : 'home',
+  size: sessionStorage.getItem('gpSize') === 'desktop' ? 'desktop' : 'phone',
+  ro: null,
+};
+const gpPage = () => GP_PAGES.find((p) => p[0] === GP.page);
+const gpDims = () => GP_SIZES[GP.page === 'screen' ? 'screen' : GP.size];
+
+function previewHtml() {
+  return `<aside class="gp" id="gp" aria-label="ดูตัวอย่างหน้า" hidden>
+    <div class="gp-head"><h2 class="gp-title">${icon('eye')}ดูตัวอย่างหน้า</h2>
+      <a class="btn btn-sm gp-newtab" id="gp-newtab" target="_blank" rel="noopener" href="/">เปิดในแท็บใหม่ ↗</a>
+      <button class="btn btn-ghost btn-sm icon-btn" id="gp-close" type="button" aria-label="ปิดตัวอย่าง" title="ปิด (Esc)">${icon('x')}</button></div>
+    <div class="gp-bar">
+      <div class="gp-seg" role="group" aria-label="หน้าที่จะดู">${GP_PAGES.map(([k, label]) => `<button type="button" data-gp-page="${k}">${label}</button>`).join('')}</div>
+      <div class="gp-seg gp-size" role="group" aria-label="ขนาดจอ">
+        <button type="button" data-gp-size="phone">มือถือ</button><button type="button" data-gp-size="desktop">คอมพิวเตอร์</button></div>
+    </div>
+    <div class="gp-stage" id="gp-stage"></div>
+    <p class="gp-foot">${icon('users')}แสดงในฐานะแขก · ไม่มีเสียง ไม่เปิดกล้อง</p>
+  </aside>`;
+}
+
+function bindPreview() {
+  $('#gp-btn').addEventListener('click', () => (GP.open ? closePreview() : openPreview()));
+  $('#gp-close').addEventListener('click', () => closePreview());
+  $('#gp').addEventListener('click', (e) => {
+    const pg = e.target.closest('[data-gp-page]'), sz = e.target.closest('[data-gp-size]');
+    if (pg && pg.dataset.gpPage !== GP.page) { GP.page = pg.dataset.gpPage; sessionStorage.setItem('gpPage', GP.page); loadPreview(); }
+    if (sz && sz.dataset.gpSize !== GP.size) { GP.size = sz.dataset.gpSize; sessionStorage.setItem('gpSize', GP.size); loadPreview(); }
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !GP.open || e.defaultPrevented || document.querySelector('dialog[open], .cmenu')) return;
+  e.preventDefault(); closePreview();
+});
+
+function openPreview() {
+  const gp = $('#gp');
+  if (!gp) return;
+  GP.open = true;
+  gp.hidden = false;
+  document.body.classList.add('gp-open');
+  $('#gp-btn').setAttribute('aria-expanded', 'true');
+  loadPreview();
+  if (!GP.ro && window.ResizeObserver) { GP.ro = new ResizeObserver(fitPreview); GP.ro.observe($('#gp-stage')); }
+  $('#gp-close').focus();
+}
+
+/** take the frame out (src to about:blank first, so its live stream closes at once) */
+function dropPreviewFrame() {
+  const f = $('#gp-frame');
+  if (!f) return;
+  try { f.src = 'about:blank'; } catch { /* already gone */ }
+  f.closest('.gp-device').remove();
+}
+
+function closePreview(focusBtn = true) {
+  dropPreviewFrame();
+  if (GP.ro) { GP.ro.disconnect(); GP.ro = null; }
+  const was = GP.open;
+  GP.open = false;
+  document.body.classList.remove('gp-open');
+  const gp = $('#gp'); if (gp) gp.hidden = true;
+  const b = $('#gp-btn');
+  if (b) { b.setAttribute('aria-expanded', 'false'); if (was && focusBtn) b.focus(); }
+}
+
+function loadPreview() {
+  dropPreviewFrame();
+  const [k, label, path] = gpPage();
+  const [w, h] = gpDims();
+  document.querySelectorAll('[data-gp-page]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gpPage === k)));
+  document.querySelectorAll('[data-gp-size]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gpSize === GP.size)));
+  $('.gp-size').hidden = k === 'screen';
+  $('#gp-newtab').href = path; // the real page, without the preview flag
+  const dev = document.createElement('div');
+  dev.className = 'gp-device ' + (k === 'screen' ? 'is-screen' : 'is-' + GP.size);
+  const f = document.createElement('iframe');
+  f.id = 'gp-frame'; f.name = 'cv-preview';
+  f.title = 'ตัวอย่าง' + label;
+  // scripts and same-site requests run as on a guest's phone; no popups, no navigating the admin page, no dialogs,
+  // no downloads. The permissions turn off camera, microphone, full screen and autoplay inside the frame.
+  f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+  f.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; display-capture 'none'");
+  f.setAttribute('referrerpolicy', 'same-origin');
+  f.style.width = w + 'px'; f.style.height = h + 'px';
+  f.src = path + '?preview=1';
+  dev.append(f);
+  $('#gp-stage').append(dev);
+  fitPreview();
+}
+
+/** scale the frame (drawn at its full size) down to fit the stage */
+function fitPreview() {
+  const stage = $('#gp-stage'), dev = $('#gp-stage .gp-device'), f = $('#gp-frame');
+  if (!stage || !dev || !f) return;
+  const [w, h] = gpDims();
+  const pad = parseFloat(getComputedStyle(dev).paddingLeft) || 0; // the device bezel
+  const cs = getComputedStyle(stage);
+  const availW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2 * pad;
+  const availH = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 2 * pad;
+  const k = Math.max(0.1, Math.min(1, availW / w, availH / h));
+  f.style.transform = `scale(${k})`;
+  dev.style.width = Math.floor(w * k) + 2 * pad + 'px';
+  dev.style.height = Math.floor(h * k) + 2 * pad + 'px';
+}
+
 // the topics tab is laid out differently on wide screens: build it again when the window crosses the breakpoint
 WIDE.addEventListener('change', () => { if (A.st && $('#main')) scheduleRender(); });
 
