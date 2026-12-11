@@ -1266,7 +1266,7 @@ async function main() {
     const r = await fetch(BASE + u, { signal: AbortSignal.timeout(2000) }).catch(() => null);
     if (!r) continue;
     assert.match(r.headers.get('content-security-policy') || '', /script-src 'self'/, u);
-    assert.equal(r.headers.get('x-frame-options'), 'DENY', u);
+    assert.equal(r.headers.get('x-frame-options'), u === '/' ? 'SAMEORIGIN' : 'DENY', u); // see adminPreviewChecks
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff', u);
     r.body?.cancel().catch(() => {});
   }
@@ -1408,6 +1408,7 @@ async function main() {
   adminQa6Checks();
   qa6DocsChecks();
   await factoryResetChecks();
+  await adminPreviewChecks();
   await entryOwnerChecks(); // last: it uses some of the room-wide photo limit the checks above share
   console.log('ALL PASSED');
 }
@@ -3472,4 +3473,62 @@ async function factoryResetChecks() {
   for (const s of ['หัวข้อ', 'ประเภทคะแนนพิเศษ', 'รูปส่งประกวดจากแขก', 'รายชื่ออีเมล', 'รายชื่อโหมดชื่อ', 'ตั้งค่างานกลับเป็นค่าเริ่มต้น', 'แอดมินยังล็อกอินอยู่', 'เลขบัตรเริ่มใหม่ที่ 001', 'tools/slack-cards/work/', 'รูปใน Google Drive ไม่ถูกลบ', 'ย้อนกลับไม่ได้'])
     assert.ok(js.includes(s), `admin: factory reset dialog says ${s}`);
   console.log('factory reset: guarded, keeps secret/admin sessions, restarts card numbers, removes topics, photos, lists and settings');
+}
+
+/* the admin's "ดูตัวอย่างหน้า" drawer: only /, /vote and /screen may be framed, and only by this site; admin pages,
+   the desk, the claim page and every API stay unframeable. The drawer offers only those three pages (never /checkin,
+   whose one-time QR a preview would replace) and each page honours the preview flag: no sound, camera, full screen
+   or joining by itself */
+async function adminPreviewChecks() {
+  const head = async (u) => {
+    const r = await fetch(BASE + u, { signal: AbortSignal.timeout(3000) });
+    r.body?.cancel().catch(() => {});
+    return { csp: r.headers.get('content-security-policy') || '', xfo: r.headers.get('x-frame-options') };
+  };
+  for (const u of ['/', '/index.html', '/vote', '/vote.html', '/screen', '/screen.html', '/vote?preview=1', '/screen?preview=1']) {
+    const h = await head(u);
+    assert.match(h.csp, /frame-ancestors 'self'(;|$)/, `${u}: framed by this site only`);
+    assert.equal(h.xfo, 'SAMEORIGIN', u);
+    assert.match(h.csp, /script-src 'self'/, `${u}: rest of the CSP unchanged`);
+  }
+  for (const u of ['/admin', '/admin.html', '/print', '/checkin', '/claim', '/api/state', '/api/admin/state', '/js/vote.js', '/votex', '/vote/x']) {
+    const h = await head(u);
+    assert.match(h.csp, /frame-ancestors 'none'/, `${u}: never framed`);
+    assert.equal(h.xfo, 'DENY', u);
+  }
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8');
+  const admin = read('admin.js');
+  assert.ok(admin.includes('ดูตัวอย่างหน้า') && admin.includes('เปิดในแท็บใหม่ ↗') && admin.includes('แสดงในฐานะแขก'), 'admin: drawer button and texts');
+  const at = admin.indexOf('const GP_PAGES'), pages = admin.slice(at, admin.indexOf('];', at));
+  for (const [label, url] of [['หน้าแรก', "'/'"], ['หน้าโหวต', "'/vote'"], ['จอใหญ่', "'/screen'"]]) assert.ok(pages.includes(`'${label}', ${url}`), `admin preview offers ${label}`);
+  assert.ok(!/checkin|print|claim|admin/.test(pages), 'admin preview never offers /checkin, /print, /claim or /admin');
+  assert.ok(admin.includes("f.src = path + '?preview=1'") && admin.includes("f.name = 'cv-preview'"), 'admin: the frame carries the preview flag');
+  assert.ok(admin.includes("setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')"), 'admin: sandboxed frame without popups or top navigation');
+  assert.ok(admin.includes("camera 'none'"), 'admin: no camera in the frame');
+  assert.ok(admin.includes("f.src = 'about:blank'") && /function closePreview[^]*?dropPreviewFrame\(\)/.test(admin), 'admin: closing removes the frame (its stream closes)');
+  const common = read('common.js');
+  assert.ok(common.includes('if (window.self === window.top) return false;'), 'common: the flag only works inside a frame');
+  assert.ok(common.includes('const SOUND_PAGE = !PREVIEW && '), 'common: no audio context in a preview');
+  assert.ok(common.includes('function playClip(k) {\n  if (PREVIEW) return;'), 'common: no clips in a preview');
+  assert.ok(common.includes('enable(button) {\n      if (PREVIEW)'), 'common: no music in a preview');
+  const screen = read('screen.js');
+  assert.ok(screen.includes('const toggleFs = () => (PREVIEW ? Promise.resolve()'), 'screen: no full screen in a preview');
+  assert.ok(screen.includes("if (!PREVIEW && (e.key === 'f'"), 'screen: no F key in a preview');
+  assert.ok(screen.includes("if (PREVIEW) fsBtn.hidden = $('#home').hidden = $('#snd').hidden = true;"), 'screen: corner buttons hidden in a preview');
+  assert.ok(screen.includes('function hypePlay() {\n  if (PREVIEW ||'), 'screen: no shuffle music in a preview');
+  const party = read('party.js');
+  assert.ok(party.includes('const liveCamera = () => !PREVIEW && '), 'landing page: no camera in a preview');
+  assert.ok(party.includes("accessMode === 'open' && !P.joining && !PREVIEW)"), 'landing page: a preview never joins by itself');
+  assert.ok(read('vote.js').includes("if (mode === 'open' && PREVIEW) {"), 'vote page: a preview never joins by itself');
+  // the flag itself, with and without a frame
+  const from = common.indexOf('const PREVIEW = '), flag = common.slice(from, common.indexOf('})();', from) + 5);
+  const run = (framed, search, name = '') => {
+    const w = { name }; w.self = w; w.top = framed ? {} : w;
+    return vm.runInNewContext(flag + '; PREVIEW', { window: w, location: { search }, URLSearchParams });
+  };
+  assert.equal(run(true, '?preview=1'), true, 'framed with the flag: preview');
+  assert.equal(run(true, '', 'cv-preview'), true, 'framed, moved to another page inside the drawer: still a preview');
+  assert.equal(run(false, '?preview=1'), false, 'a copied link opened on its own is the real page');
+  assert.equal(run(true, ''), false, 'a frame without the flag is not a preview');
+  console.log('admin preview: only /, /vote, /screen framed by this site; the drawer offers only those; preview pages stay silent');
 }

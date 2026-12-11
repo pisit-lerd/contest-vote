@@ -432,6 +432,14 @@ The Thai guides in [Guides](#guides) are the step-by-step version. This part is 
   right (opening another replaces it), the big-screen controls beside the cheer card, the results topic picker left
   of the ranking, and the two settings groups side by side. Narrower laptops and phones keep one column, where several
   topics can be open at once.
+- **"ดูตัวอย่างหน้า"** (eye button in the top bar, on every tab) shows a guest page live without typing its address:
+  "หน้าแรก" (`/`), "หน้าโหวต" (`/vote`) or "จอใหญ่" (`/screen`), one at a time, in a phone frame ("มือถือ" /
+  "คอมพิวเตอร์") or a 16:9 frame for the big screen. At 1440 px and up it is a column on the right and the admin page
+  stays usable beside it; narrower screens get a full-window sheet. "เปิดในแท็บใหม่ ↗" opens the real page; ✕ or Esc
+  closes it. The preview is shown as a guest sees it and is silent: no sound, no camera, no full screen, and in "no
+  entry details" mode it does not join by itself. It holds one extra live connection only while it is open (closing it
+  or switching pages drops the frame). The registration desk and card printing are not offered (opening the desk
+  would replace its one-time QR). Only `/`, `/vote` and `/screen` may be shown in a frame, and only by this site.
 - Lists update live; while you type in a field or a dialog is open, the update waits.
 
 ## Getting guests in

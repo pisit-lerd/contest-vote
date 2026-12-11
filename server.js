@@ -1148,7 +1148,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', TRUST_PROXY);
 
-const CSP = [
+const cspWith = (frameAncestors) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'", // style="" attributes in rendered markup
@@ -1158,12 +1158,18 @@ const CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
-  "frame-ancestors 'none'",
+  `frame-ancestors ${frameAncestors}`,
 ].join('; ');
+const CSP = cspWith("'none'");
+// The admin's "ดูตัวอย่างหน้า" drawer shows the landing page, /vote and /screen in a frame. Only these three pages
+// may be framed, and only by this site; every other page (admin, print, checkin, claim) and every API stays unframeable.
+const CSP_FRAMEABLE = cspWith("'self'");
+const FRAMEABLE_PAGE = /^\/(?:(?:index|vote|screen)(?:\.html)?)?$/;
 app.use((req, res, next) => {
+  const frameable = (req.method === 'GET' || req.method === 'HEAD') && FRAMEABLE_PAGE.test(req.path);
   res.set({
-    'Content-Security-Policy': CSP,
-    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': frameable ? CSP_FRAMEABLE : CSP,
+    'X-Frame-Options': frameable ? 'SAMEORIGIN' : 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()', // camera: the photo page

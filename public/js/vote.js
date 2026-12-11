@@ -142,6 +142,11 @@ async function ensureSession() {
     if (urlNext && !S.me.needsProfile && !S.otherCard) return backToPhotoPage();
     S.view = { name: 'list' }; return render();
   }
+  if (mode === 'open' && PREVIEW) {
+    // the admin's preview: show the list as a guest sees it, without joining (opening it must not add a voter)
+    S.me = { label: null, fixedName: null, picks: {}, entries: [], profile: null, needsProfile: false };
+    S.view = { name: 'list' }; return render();
+  }
   if (mode === 'open') { await join({}); S.view = { name: 'list' }; return render(); }
   if (card) {
     urlCardUsed = true;
@@ -701,6 +706,7 @@ setInterval(tickBarDeadline, 1000);
 
 async function sendVote(t, picks) {
   if (S.sending) return;
+  if (PREVIEW && !S.token) { toast('หน้าตัวอย่างโหวตจริงไม่ได้ เปิดหน้าโหวตในแท็บใหม่ถ้าต้องการลอง'); return; }
   S.sending = true; S.sendErr = ''; S.topicWarn = '';
   render();
   try {
