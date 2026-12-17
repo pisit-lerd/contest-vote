@@ -689,7 +689,7 @@ function topicCard(t, i, n) {
       ${nC ? `<ul class="c-list">${shown.map((c) => {
         const bonus = t.results.find((r) => r.id === c.id)?.bonus || 0;
         return `<li class="c-row">
-        ${c.photo ? photoHtml(c, 44) : `<span class="c-ph" aria-hidden="true">${icon('users')}</span>`}<span class="nm"><span class="no">${esc(c.number)}</span>${esc(c.name)}${bonus ? ` <span class="bonus-chip" title="คะแนนพิเศษ">+${nf(bonus)}</span>` : ''}</span>
+        ${c.photo ? `<button type="button" class="c-zoom" data-act="zoom-c" data-id="${t.id}" data-cid="${c.id}" aria-label="ดูรูปใหญ่ หมายเลข ${esc(c.number)} ${esc(c.name)}">${photoHtml(c, 44)}<span class="zi" aria-hidden="true">${icon('expand')}</span></button>` : `<span class="c-ph" aria-hidden="true">${icon('users')}</span>`}<span class="nm"><span class="no">${esc(c.number)}</span>${esc(c.name)}${bonus ? ` <span class="bonus-chip" title="คะแนนพิเศษ">+${nf(bonus)}</span>` : ''}</span>
         <button class="btn btn-sm bonus-btn" data-act="bonus-c" data-id="${t.id}" data-cid="${c.id}" aria-label="คะแนนพิเศษ ${esc(c.name)}">${icon('gift')}<span class="hide-sm" aria-hidden="true">คะแนนพิเศษ</span></button>
         <button class="btn btn-ghost icon-btn" data-act="c-menu" data-id="${t.id}" data-cid="${c.id}" aria-haspopup="menu" aria-expanded="false" aria-label="ตัวเลือกเพิ่มเติม ${esc(c.name)}">${icon('dots')}</button>
       </li>`;
@@ -1688,6 +1688,7 @@ async function onAct(e) {
     case 'add-c': contestantDialog(t, null); break;
     case 'bonus-c': bonusDialog(t.id, cid); break;
     case 'copy-c': copyContestantsDialog(t); break;
+    case 'zoom-c': { const c = t && t.contestants.find((x) => x.id === cid); if (c && c.photo) showPhoto(c, b); break; }
     case 'edit-c': contestantDialog(t, t.contestants.find((c) => c.id === cid)); break;
     case 'del-t': {
       const ok = await confirmDialog({
@@ -2188,6 +2189,26 @@ function cardListDialog() {
 function nextNumber(t) {
   const nums = t.contestants.map((c) => parseInt(c.number, 10)).filter((n) => !isNaN(n));
   return String(nums.length ? Math.max(...nums) + 1 : 1);
+}
+
+// Full-size contestant photo: the list shows a small square crop, but a costume is judged as a whole.
+// Esc, the close button or a click outside the picture closes it; focus goes back to the photo that opened it.
+function showPhoto(c, from) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'viewer';
+  dlg.setAttribute('aria-label', `รูปหมายเลข ${c.number} ${c.name}`);
+  dlg.innerHTML = `<div class="viewer-in"><img src="${esc(c.photo)}" alt="หมายเลข ${esc(c.number)} ${esc(c.name)}" decoding="async">
+    <p><b>หมายเลข ${esc(c.number)}</b> ${esc(c.name)}</p><button type="button" class="btn" data-close>${icon('x')}ปิดรูป</button></div>`;
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => {
+    dlg.remove();
+    // a live update may have redrawn the list meanwhile: find the photo's new copy
+    const back = from?.isConnected ? from : document.querySelector(`[data-act="zoom-c"][data-cid="${c.id}"]`);
+    back?.focus({ preventScroll: true });
+  });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  dlg.showModal();
+  dlg.querySelector('[data-close]').focus();
 }
 
 /* bring contestants over from another topic, e.g. round-one finalists into the final (a copy: round one keeps its votes) */

@@ -576,7 +576,7 @@ In code mode: settings → "จุดลงทะเบียนหน้าง�
 
 ## Topics, rounds and special points
 
-- Create topics, set how many contestants each guest may pick, add contestants with photos. A topic is "ยังไม่เปิด"
+- Create topics, set how many contestants each guest may pick, add contestants with photos (click a photo in the list to see it full size). A topic is "ยังไม่เปิด"
   (draft), open, or closed; reopening allows voting again. Optional "หมายเหตุ" (up to 1,000 characters) is for
   organisers only, never sent to guests or the big screen.
 - **Deadline:** on an open topic press "ปิดใน 5 / 10 / 15 / 30 นาที" or pick a time and "ตั้งเวลา" (a past time
