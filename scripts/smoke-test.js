@@ -1764,6 +1764,11 @@ function landingLayoutChecks() {
   assert.match(html, /<div class="res-save" id="resSave">\s*<button class="pbtn pri block save-btn" id="saveBtn"/, 'save button sits in the sticky row');
   assert.match(css, /\.res-save\{position:sticky;bottom:0/, 'save row sticks to the bottom on phones');
   assert.match(js, /shootNum\('✓', true\)[^\n]*\n\s*if \(!SH\.cancelled\) clearNum\(\)/, 'live camera: the check mark clears after each shot');
+  // booth: a taken shot can be shot again before the sheet is done (tap its thumbnail, or "ถ่ายรูป N ใหม่"), on both camera paths
+  assert.match(js, /for \(let k = nextSlot\(\); k >= 0; k = nextSlot\(\)\)/, 'live camera: shoots the next empty or chosen slot');
+  assert.match(js, /else if \(nextSlot\(\) !== at\) done\('again'\)/, 'live camera: choosing another slot restarts the wait for it');
+  assert.match(js, /SH\.k = nextSlot\(\);\n\s*if \(SH\.k < 0\)/, 'camera app: the next empty or chosen slot');
+  assert.ok(html.includes('id="shootRedo"'), 'index.html: "ถ่ายรูป N ใหม่" button');
   assert.match(js, /setTimeout\(clearNum, \d+\)/, 'camera app: the check mark clears too');
   assert.ok(!/say\('ดาวน์โหลดรูปแล้ว/.test(js), 'download note goes in the banner, not a toast over the buttons');
 }

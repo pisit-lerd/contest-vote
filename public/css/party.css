@@ -1585,6 +1585,15 @@ body.host-open .booth-hero .gear-btn{background:var(--cream);color:var(--cyan);b
 .shoot-bot{position:relative;z-index:3;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;min-height:88px}
 .shoot-thumbs{display:flex;gap:6px;justify-self:start;min-width:0;overflow:hidden}
 .shoot-thumbs canvas{flex:none;width:40px;height:51px;border-radius:6px;border:2px solid #fff;box-shadow:0 4px 10px rgba(0,0,0,.4)}
+.sh-th{position:relative;flex:0 1 40px;min-width:22px;padding:0;margin:0;border:0;background:none;border-radius:8px;cursor:pointer;display:block;line-height:0}
+.sh-th:disabled{cursor:default}
+.shoot-thumbs .sh-th canvas{display:block;width:100%;height:auto;aspect-ratio:40/51}
+.sh-th.on canvas{border:3px solid var(--cyan-2)}
+.sh-th:focus-visible{outline:3px solid var(--cyan-2);outline-offset:2px}
+.sh-no{position:absolute;right:3px;top:3px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#fff;color:#123;font-family:system-ui,sans-serif;font-weight:700;font-size:.7rem;line-height:18px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.shoot-side{justify-self:end;min-width:0}
+.shoot-redo{white-space:nowrap;padding:0 12px}
+@media (max-width:400px){.shoot-redo{padding:0 10px;font-size:.88rem}.shoot-redo svg{display:none}}
 .shoot-mid{display:grid;place-items:center}
 .shoot-go{width:82px;height:82px;padding:0;display:grid;place-items:center;border-radius:50%;border:5px solid #fff;background:transparent;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);
   -webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:opacity .2s}
@@ -1677,6 +1686,7 @@ html.editing{scroll-padding-top:calc(var(--top-h) + var(--eb-h,62px) + 20px)}
   .shoot-bot{grid-column:2;grid-row:2/4;grid-template-columns:auto;grid-template-rows:minmax(0,1fr) auto minmax(0,1fr);justify-items:center;align-items:center;min-height:0;gap:8px}
   .shoot-thumbs{flex-direction:column;justify-self:center;align-self:start;min-height:0}
   .shoot-thumbs canvas{width:34px;height:43px}
+  .sh-th{flex:none;width:34px}
   .shoot-go{width:72px;height:72px}.shoot-go::after{width:52px;height:52px}
   .shoot-tap{white-space:normal;max-width:180px;padding:8px 16px;text-align:center}
 }
