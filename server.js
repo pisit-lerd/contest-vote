@@ -124,6 +124,7 @@ for (const t of db.topics) if (!t.entries || typeof t.entries !== 'object') t.en
 for (const t of db.topics) if (t.status === 'closed') t.entries.open = false; // a closed topic takes no photos
 for (const t of db.topics) if (typeof t.guestVoting !== 'boolean') t.guestVoting = true; // db.json from before "ให้แขกโหวต"
 for (const t of db.topics) if (typeof t.guestNote !== 'string') t.guestNote = '';
+for (const t of db.topics) { if (typeof t.voteNote !== 'string') t.voteNote = ''; if (typeof t.voteNoteOn !== 'boolean') t.voteNoteOn = false; }
 // printed cards keep a fixed number, so card-007 in the ZIP stays 7 after another card is cancelled.
 // db.json from before numbers: number them in creation order (the order the ZIP used until now)
 {
@@ -930,8 +931,9 @@ function voterView() {
     topics: db.topics
       .filter((t) => t.status !== 'draft')
       // guestVoting false: a special-points-only round (no pick buttons); its guestNote (e.g. where to buy) is public only
-      // then, and not after the round closes (buying is over)
-      .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, guestVoting: t.guestVoting !== false, ...(t.guestVoting === false && t.status !== 'closed' && t.guestNote ? { guestNote: t.guestNote } : {}), contestants: t.contestants.map(pub) })),
+      // then, and not after the round closes (buying is over). voteNote (the organisers' line under the title) is public
+      // only while guests can vote in it (open, guest voting on) and the admin switched the automatic line off
+      .map((t) => ({ id: t.id, title: t.title, maxVotes: t.maxVotes, status: t.status, closesAt: t.status === 'open' ? t.closesAt || null : null, guestVoting: t.guestVoting !== false, ...(t.guestVoting === false && t.status !== 'closed' && t.guestNote ? { guestNote: t.guestNote } : {}), ...(t.guestVoting !== false && t.status === 'open' && t.voteNoteOn && t.voteNote ? { voteNote: t.voteNote } : {}), contestants: t.contestants.map(pub) })),
   };
 }
 // now: pages correct their countdowns for a phone clock that is off. It changes on every snapshot, so pages leave
@@ -1816,7 +1818,13 @@ function cleanTopicInput(b, topic) {
   // guestNote: shown to guests on the voting page only while guest voting is off ("ให้แขกโหวต"), e.g. where to buy
   // garlands in a special-points-only round. Unlike the remark it is public then, so it is its own field.
   const guestNote = [...String(b.guestNote ?? topic?.guestNote ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028-\u202e\u2066-\u2069]/g, ' ')].slice(0, 300).join('').trim();
-  return { title, maxVotes, remark, guestNote };
+  // voteNote: the organisers' own line under the topic title on the voting page, used instead of the automatic one
+  // ("เลือกได้สูงสุด 3 คน · แตะแถวเพื่อเลือก") when voteNoteOn is true (the admin switched "ใช้ข้อความอัตโนมัติ" off)
+  const voteNote = [...String(b.voteNote ?? topic?.voteNote ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028-\u202e\u2066-\u2069]/g, ' ')].slice(0, 300).join('').trim();
+  if (b.voteNoteOn !== undefined && typeof b.voteNoteOn !== 'boolean') return { error: 'ค่าข้อความใต้ชื่อหัวข้อไม่ถูกต้อง' };
+  const voteNoteOn = b.voteNoteOn ?? topic?.voteNoteOn ?? false;
+  if (voteNoteOn && !voteNote) return { error: 'กรอกข้อความใต้ชื่อหัวข้อ หรือเปิด “ใช้ข้อความอัตโนมัติ”' };
+  return { title, maxVotes, remark, guestNote, voteNote, voteNoteOn };
 }
 
 app.post('/api/admin/topics', (req, res) => {

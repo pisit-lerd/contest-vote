@@ -1394,6 +1394,7 @@ async function main() {
   landingQa3Checks();
   await manualBonusChecks();
   await guestVotingChecks();
+  await voteNoteChecks();
   await cardZipChecks();
   await slackCardsChecks();
   screenQa3Checks();
@@ -2431,6 +2432,53 @@ async function guestVotingChecks() {
   ok(await req('DELETE', `/api/admin/topics/${t.id}`));
   ok(await req('PUT', '/api/admin/event', { accessMode: before.event.accessMode }));
 }
+/* the organisers' own line under a topic title on the voting page ("ใช้ข้อความอัตโนมัติ" unticked): admin only, checked
+   on the server, public only while guests can vote in the topic; the big screen page does not show it */
+async function voteNoteChecks() {
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'หัวข้อข้อความเอง', maxVotes: 2, remark: 'ลับหมายเหตุ' }));
+  assert.equal(t.voteNoteOn, false, 'new topics use the automatic line');
+  assert.equal(t.voteNote, '');
+  ok(await req('POST', `/api/admin/topics/${t.id}/contestants`, { number: '1', name: 'หนึ่งโน้ต' }));
+  const set = (b, h) => req('PUT', `/api/admin/topics/${t.id}`, b, h);
+  const pubT = async () => ok(await req('GET', '/api/state')).topics.find((x) => x.id === t.id);
+  // switched on with no text, or not a boolean: refused, nothing changes
+  assert.equal((await set({ voteNoteOn: true })).status, 400, 'own line needs text');
+  for (const v of ['yes', 1, null]) assert.equal((await set({ voteNoteOn: v, voteNote: 'x' })).status, 400, `voteNoteOn ${JSON.stringify(v)} refused`);
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await set({ voteNoteOn: true, voteNote: 'x' })).status, 401, 'admin only');
+  cookie = adminCookie;
+  assert.equal((await set({ voteNoteOn: true, voteNote: 'x' }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'other sites refused');
+  // saved: control characters become spaces, line breaks stay, capped at 300
+  const NOTE = 'เลือกชุดที่ชอบที่สุด\nส่งได้ถึง 3 ทุ่ม';
+  let tt = ok(await set({ voteNoteOn: true, voteNote: NOTE + '\u0007' }));
+  assert.equal(tt.voteNote, NOTE, 'note cleaned');
+  assert.equal(ok(await set({ voteNote: 'ก'.repeat(400) })).voteNote.length, 300, 'note capped');
+  ok(await set({ voteNote: NOTE }));
+  assert.equal(ok(await set({ title: 'หัวข้อข้อความเอง' })).voteNote, NOTE, 'other edits keep the note');
+  // draft: not public at all; open: public; the admin's remark never
+  assert.equal(await pubT(), undefined, 'a draft is not public');
+  ok(await set({ status: 'open' }));
+  assert.equal((await pubT()).voteNote, NOTE, 'guests see the own line while open');
+  const pubTxt = await (await fetch(BASE + '/api/state')).text();
+  assert.ok(!pubTxt.includes('ลับหมายเหตุ'), 'remark stays admin-only');
+  // automatic again: the text is kept for later but not sent
+  ok(await set({ voteNoteOn: false }));
+  assert.equal((await pubT()).voteNote, undefined, 'automatic line: no note sent');
+  assert.equal(topicOfAdmin(ok(await req('GET', '/api/admin/state')), t.id).voteNote, NOTE, 'text kept for the admin');
+  // a special-points round or a closed topic: not sent
+  ok(await set({ voteNoteOn: true }));
+  ok(await set({ guestVoting: false }));
+  assert.equal((await pubT()).voteNote, undefined, 'not in a special-points round');
+  ok(await set({ guestVoting: true, status: 'closed' }));
+  assert.equal((await pubT()).voteNote, undefined, 'not after voting closes');
+  // the pages (read from the page code)
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  assert.ok(read('js/admin.js').includes('ใช้ข้อความอัตโนมัติใต้ชื่อหัวข้อในหน้าโหวต'), 'admin: the tick');
+  assert.match(read('js/vote.js'), /t\.voteNote \? esc\(t\.voteNote\)/, 'vote: the own line, escaped');
+  assert.ok(!read('js/screen.js').includes('voteNote'), 'screen: the line is not shown on the big screen');
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+}
+const topicOfAdmin = (st, id) => st.topics.find((x) => x.id === id);
 /* admin "ดาวน์โหลดรูปบัตร (ZIP)": one PNG per printed card plus index.csv, made in the admin's browser. The ZIP
    writer, numbering and CSV (public/js/cardzip.js) run here as they are; the pictures need a browser canvas, so the
    page wiring and the card's wording are checked by reading the code, and the codes list by asking the server */

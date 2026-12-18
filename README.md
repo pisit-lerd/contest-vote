@@ -600,6 +600,11 @@ In code mode: settings → "จุดลงทะเบียนหน้าง�
   characters) is shown to guests only while guest voting is off and the round is not closed. The landing page counts
   only votable topics (its pill says "รอบนี้แข่งด้วยคะแนนพิเศษ" when only such rounds are open), and the big screen
   says "แข่งด้วยคะแนนพิเศษ" instead of the voter count, with "สแกนดูผู้เข้าประกวด" by its QR.
+- **"ใช้ข้อความอัตโนมัติใต้ชื่อหัวข้อในหน้าโหวต"** (ticked by default, in the new-topic form and "แก้ไข") keeps the
+  automatic line under the topic title on `/vote` ("เลือกได้สูงสุด 3 คน · แตะแถวเพื่อเลือก"). Untick it to write your
+  own "ข้อความใต้ชื่อหัวข้อ (หน้าโหวต)" (up to 300 characters, line breaks kept); the server refuses an empty one.
+  Guests see it instead of the automatic line only while the topic is open and guests vote in it; the bottom bar
+  still says how many may be picked. The big screen does not show it. Ticking it again keeps the text for later.
 - Deleting a topic deletes its guest costume entries too.
 
 ## The big screen

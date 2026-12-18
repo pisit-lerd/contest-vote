@@ -595,13 +595,15 @@ function renderTopic(t) {
   }
   const msgHtml = msg ? `<div class="banner banner-${msg.kind}" role="status">${icon(msg.kind === 'success' ? 'check' : msg.kind === 'info' ? 'lock' : 'alert')}<span>${esc(msg.text)}</span></div>` : '';
   const zoomNote = t.contestants.some((c) => c.photo) ? 'แตะรูปเพื่อดูรูปใหญ่' : '';
-  const headNote = !open ? zoomNote
+  // the organisers' own line (topic.voteNote, sent only while the topic is open) replaces the automatic one;
+  // the bar at the bottom still says how many may be picked
+  const headNote = !open ? zoomNote : t.voteNote ? esc(t.voteNote)
     : changing ? 'กำลังเปลี่ยนใจ · ที่โหวตไว้มีป้าย “ที่โหวตไว้”' : `${rule} · แตะแถวเพื่อเลือก${zoomNote ? ' · ' + zoomNote : ''}`;
   const was = (c) => (changing && saved.includes(c.id) ? ' <span class="was-t">ที่โหวตไว้</span>' : '');
   const cls = (c) => `choice${changing && saved.includes(c.id) ? ' was' : ''}${full && !draft.includes(c.id) ? ' dim' : ''}`;
   $('#app').innerHTML = `<div class="stack">
     <div class="topic-head"><p class="kicker"><span class="tno">${topicNo(t)}</span>${pill(t)}${deadlineHtml(t)}</p><h2>${esc(t.title)}</h2>
-      ${headNote ? `<p class="muted small">${headNote}</p>` : ''}</div>
+      ${headNote ? `<p class="muted small${open && t.voteNote ? ' v-note' : ''}">${headNote}</p>` : ''}</div>
     ${msgHtml}
     <ul class="choices${open ? '' : ' closed'}" role="group" aria-label="${esc(t.title)}">
       ${t.contestants.map((c) => `<li><button class="${cls(c)}" data-id="${c.id}" aria-pressed="${draft.includes(c.id)}" ${open ? '' : 'disabled'}>
