@@ -660,7 +660,8 @@ tab, from a phone if you like.
 ## Photo booth and costume entries
 
 **Photo booth ("ถ่ายรูปสนุกๆ"):** 8 frames, a tall strip or a wide sheet, 1–4 pictures. Nothing is taken until
-"กดถ่าย" (or Space/Enter), then 3-2-1. **"บันทึกรูป"** saves the sheet to the phone and, when Google Drive is set up,
+"กดถ่าย" (or Space/Enter), then 3-2-1. Before the sheet is finished, a taken picture can be shot again: tap its
+thumbnail at the bottom, or "ถ่ายรูป N ใหม่" for the last one (the others stay). **"บันทึกรูป"** saves the sheet to the phone and, when Google Drive is set up,
 sends it once to the server, which checks it is a real JPEG under 3 MB, refuses other websites, and keeps the room
 under 30 sheets a minute (joined guests also have their own limit). The button looks the same with or without Drive.
 Anyone who can open the page can send sheets, up to the room limit.

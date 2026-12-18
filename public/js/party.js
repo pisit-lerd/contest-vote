@@ -557,7 +557,8 @@ function grabFrame(v, mirror, max = 1400) {
 function drawShoot(liveImg) {
   const dims = F.frameDims(SH.shape, SH.n);
   const ctx = F.sizeCanvas($('#shootCanvas'), dims, Math.min(0.6, 1300 / Math.max(dims[0], dims[1])));
-  const imgs = Array.from({ length: SH.n }, (_, i) => SH.shots[i] || (i === SH.k ? liveImg : null) || null);
+  // the camera shows in the slot being shot: an empty one, or a taken one the guest chose to shoot again (SH.redo)
+  const imgs = Array.from({ length: SH.n }, (_, i) => (i === SH.k && liveImg && (!SH.shots[i] || SH.redo === i) ? liveImg : SH.shots[i] || null));
   F.drawFrame(ctx, SH.frame, imgs, SH.cap, SH.n, SH.shape);
   // dashed guide: the part of the picture that lands in the frame for the next shot
   const s = SH.k < SH.n && F.slots ? F.slots(SH.frame, SH.n, SH.shape)[SH.k] : null;
@@ -567,32 +568,56 @@ function drawShoot(liveImg) {
     ctx.strokeRect(s.x + 6, s.y + 6, s.w - 12, s.h - 12); ctx.restore();
   }
 }
-/* "รูป 2 จาก 3" with dots, and small pictures of the shots already taken */
+/* the slot to shoot next: the taken one the guest chose to shoot again, else the first empty one (-1: all done) */
+const nextSlot = () => (SH.redo != null ? SH.redo : Array.from({ length: SH.n }, (_, i) => i).find((i) => !SH.shots[i]) ?? -1);
+/* booth sheets of 2 or more: a taken shot can be shot again before the sheet is finished (not during a countdown) */
+const canRedo = () => SH.mode !== 'contest' && SH.n > 1 && !SH.busy;
+/* choose a taken shot to shoot again (the same one again: back to the next empty slot) */
+function pickRedo(i) {
+  if (!SH.active || !canRedo() || !SH.shots[i]) return;
+  SH.redo = SH.redo === i ? null : i;
+  SH.k = nextSlot(); drawShoot(null); renderShootProgress();
+  if (!SH.live) askPhoto(); // the camera-app path asks for the chosen slot at once; the live one waits for the shutter
+}
+/* "รูป 2 จาก 3" with dots, small pictures of the shots already taken (tap one to shoot it again), and
+   "ถ่ายรูป N ใหม่" for the last shot taken */
 function renderShootProgress() {
   const contest = SH.mode === 'contest', k = Math.min(SH.k, SH.n - 1);
-  setText('#shootLbl', contest ? 'รูปประกวด' : SH.n > 1 ? `รูป ${k + 1} จาก ${SH.n}` : 'ถ่าย 1 รูป');
+  setText('#shootLbl', contest ? 'รูปประกวด' : SH.redo != null ? `ถ่ายรูปที่ ${SH.redo + 1} ใหม่` : SH.n > 1 ? `รูป ${k + 1} จาก ${SH.n}` : 'ถ่าย 1 รูป');
   const dots = $('#shootDots');
-  dots.replaceChildren(...(SH.n > 1 ? Array.from({ length: SH.n }, (_, i) => el('i', i < SH.k ? 'ok' : i === SH.k ? 'on' : '')) : []));
-  const th = $('#shootThumbs'), have = SH.shots.filter(Boolean);
-  if (th.childElementCount !== have.length) {
-    th.replaceChildren(...have.map((src) => {
+  dots.replaceChildren(...(SH.n > 1 ? Array.from({ length: SH.n }, (_, i) => el('i', i === SH.k ? 'on' : SH.shots[i] ? 'ok' : '')) : []));
+  const th = $('#shootThumbs'), redo = canRedo();
+  const sig = [SH.ver, SH.redo, redo].join();
+  if (th.dataset.sig !== sig) {
+    th.dataset.sig = sig;
+    const taken = SH.shots.map((src, i) => [src, i]).filter(([src]) => src);
+    th.replaceChildren(...taken.map(([src, i]) => {
       const c = document.createElement('canvas'); c.width = 88; c.height = 112;
       const x = c.getContext('2d'), w = src.videoWidth || src.naturalWidth || src.width, h = src.videoHeight || src.naturalHeight || src.height;
       const k2 = Math.max(88 / w, 112 / h);
       x.drawImage(src, (88 - w * k2) / 2, (112 - h * k2) / 2, w * k2, h * k2);
-      return c;
+      const b = el('button', 'sh-th' + (SH.redo === i ? ' on' : '')); b.type = 'button'; b.disabled = !redo;
+      b.setAttribute('aria-label', SH.redo === i ? `ไม่ถ่ายรูปที่ ${i + 1} ใหม่` : `ถ่ายรูปที่ ${i + 1} ใหม่`);
+      b.setAttribute('aria-pressed', String(SH.redo === i));
+      b.append(c, el('span', 'sh-no', String(i + 1)));
+      b.addEventListener('click', () => pickRedo(i));
+      return b;
     }));
-    th.setAttribute('aria-label', have.length ? `ถ่ายแล้ว ${have.length} รูป` : '');
+    th.setAttribute('aria-label', taken.length ? `ถ่ายแล้ว ${taken.length} รูป แตะรูปเพื่อถ่ายใหม่` : '');
   }
+  // the button beside the shutter: shoot the last one again, or (while shooting one again) go back
+  const rb = $('#shootRedo'), last = SH.last;
+  rb.hidden = !redo || (SH.redo == null && (last == null || !SH.shots[last]));
+  if (!rb.hidden) setText('#shootRedoT', SH.redo != null ? 'ไม่ถ่ายใหม่' : `ถ่ายรูป ${last + 1} ใหม่`);
 }
 function startShoot() {
   if (SH.active) return;
   if (P.mode === 'contest' && !P.editId && !newTopic()) return goScreen('contest');
-  Object.assign(SH, { active: true, cancelled: false, mode: P.mode, n: curN(), frame: curFrame(), shape: curShape(), cap: curCap(), shots: [], k: 0, stream: null, loop: null, live: liveCamera(), retried: false });
+  Object.assign(SH, { active: true, cancelled: false, mode: P.mode, n: curN(), frame: curFrame(), shape: curShape(), cap: curCap(), shots: [], k: 0, redo: null, last: null, ver: 0, busy: false, stream: null, loop: null, live: liveCamera(), retried: false });
   $('#shoot').hidden = false; $('#shoot').classList.toggle('no-hint', !SH.live); document.body.classList.add('noscroll');
   $('#shootErr').hidden = true; $('#shootNum').textContent = ''; $('#shootHint').hidden = true;
   $('#shootFlip').hidden = true; setText('#shootCancelT', 'ยกเลิก');
-  $('#shootThumbs').replaceChildren();
+  $('#shootThumbs').replaceChildren(); delete $('#shootThumbs').dataset.sig;
   drawShoot(null); renderShootProgress();
   if (SH.live) { tapButton(null); openCameraForShoot(); }
   else askPhoto();
@@ -640,10 +665,15 @@ async function runLive() {
   if (!v.videoWidth) { releaseCamera(); return showCamError({ name: 'NotReadableError' }); }
   $('#shootFlip').hidden = CAM.count < 2;
   SH.loop = setInterval(() => { if (v.videoWidth && SH.live) drawShoot(grabFrame(v, camMirror(), 640)); }, 70);
-  for (let k = 0; k < SH.n; k++) {
+  // one slot at a time: the first empty one, or a taken one the guest tapped to shoot again
+  for (let k = nextSlot(); k >= 0; k = nextSlot()) {
     SH.k = k; renderShootProgress();
-    // the guest decides when: the countdown starts only once they press the shutter (no automatic countdown)
-    if (!(await waitShutter())) return;
+    // the guest decides when: the countdown starts only once they press the shutter (no automatic countdown);
+    // 'again': they chose another slot meanwhile
+    const go = await waitShutter();
+    if (go === 'again') continue;
+    if (!go) return;
+    SH.busy = true; renderShootProgress();
     for (const d of (SH.mode === 'contest' ? ['5', '4', '3', '2', '1'] : ['3', '2', '1'])) {
       while (SH.switching && !SH.cancelled) await sleep(100);
       if (SH.cancelled || !SH.live) return;
@@ -651,7 +681,8 @@ async function runLive() {
     }
     while (SH.switching && !SH.cancelled) await sleep(100);
     if (SH.cancelled || !SH.live) return;
-    SH.shots[k] = grabFrame(v, camMirror()); flash(); shootNum('✓', true); renderShootProgress(); await sleep(700);
+    SH.shots[k] = grabFrame(v, camMirror()); Object.assign(SH, { last: k, redo: null, busy: false }); SH.ver++;
+    flash(); shootNum('✓', true); renderShootProgress(); await sleep(700);
     if (!SH.cancelled) clearNum();
   }
   SH.k = SH.n; clearInterval(SH.loop); SH.loop = null; drawShoot(null);
@@ -668,12 +699,14 @@ function waitShutter() {
     const done = (ok) => {
       b.removeEventListener('click', go); document.removeEventListener('keydown', key); clearInterval(watch);
       $('#shootHint').hidden = true;
-      if (ok) { b.disabled = true; b.classList.add('counting'); } else b.hidden = true;
+      if (ok === true) { b.disabled = true; b.classList.add('counting'); } else if (!ok) b.hidden = true;
       resolve(ok);
     };
-    const go = () => { if (!SH.switching) done(true); };
+    const go = () => { if (!SH.switching) done(nextSlot() === at ? true : 'again'); };
     const key = (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && !(e.target instanceof Element && e.target.closest('button:not(#shootGo), input, textarea'))) { e.preventDefault(); go(); } };
-    const watch = setInterval(() => { if (SH.cancelled || !SH.active || !SH.live) done(false); }, 150);
+    // the slot this press is for; another one chosen meanwhile (pickRedo) restarts the wait for that slot
+    const at = SH.k;
+    const watch = setInterval(() => { if (SH.cancelled || !SH.active || !SH.live) done(false); else if (nextSlot() !== at) done('again'); }, 150);
     b.addEventListener('click', go); document.addEventListener('keydown', key);
   });
 }
@@ -691,7 +724,7 @@ function tapButton(label) {
 function askPhoto() {
   $('#shootGo').hidden = true; $('#shootHint').hidden = true;
   renderShootProgress();
-  tapButton(SH.n > 1 ? `แตะเพื่อถ่ายรูปที่ ${SH.k + 1}` : 'แตะเพื่อเปิดกล้อง');
+  tapButton(SH.n > 1 ? `แตะเพื่อถ่ายรูปที่ ${SH.k + 1}${SH.redo != null ? ' ใหม่' : ''}` : 'แตะเพื่อเปิดกล้อง');
 }
 $('#camFile').addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
@@ -699,10 +732,11 @@ $('#camFile').addEventListener('change', async (e) => {
   try {
     const { img } = await F.fileToPhoto(file);
     if (SH.cancelled) return;
-    SH.shots[SH.k] = img; flash(); shootNum('✓', true);
+    SH.shots[SH.k] = img; Object.assign(SH, { last: SH.k, redo: null }); SH.ver++; flash(); shootNum('✓', true);
     clearTimeout(SH.numT); SH.numT = setTimeout(clearNum, 900);
-    SH.k++; drawShoot(null); renderShootProgress();
-    if (SH.k >= SH.n) { tapButton(null); return finishShoot(); }
+    SH.k = nextSlot();
+    if (SH.k < 0) { SH.k = SH.n; drawShoot(null); renderShootProgress(); tapButton(null); return finishShoot(); }
+    drawShoot(null); renderShootProgress();
     askPhoto();
   } catch { say('เปิดรูปนี้ไม่ได้ ลองถ่ายใหม่'); }
 });
@@ -1009,6 +1043,8 @@ function bind() {
   $('#startBooth').addEventListener('click', startShoot);
   $('#startContest').addEventListener('click', startShoot);
   $('#shootCancel').addEventListener('click', cancelShoot);
+  // shoot the last one again, or while shooting one again, go back to the next empty slot
+  $('#shootRedo').addEventListener('click', () => pickRedo(SH.redo != null ? SH.redo : SH.last));
   $('#shootRetry').addEventListener('click', openCameraForShoot);
   $('#shootFallback').addEventListener('click', useCameraApp);
   $('#shootFlip').addEventListener('click', flipCamera);
