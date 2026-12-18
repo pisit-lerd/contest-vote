@@ -483,7 +483,18 @@ function voteNoteField(p, t) {
         <textarea id="${p}-vn" name="voteNote" class="input" rows="2" maxlength="300" placeholder="เช่น เลือกชุดที่ชอบที่สุด ส่งได้ถึง 3 ทุ่ม">${esc(t?.voteNote || '')}</textarea>
         <p class="hint">แขกเห็นข้อความนี้แทนข้อความอัตโนมัติตอนหัวข้อเปิดโหวต · แถบล่างจอยังบอกว่าเลือกได้กี่คน</p></div></div>`;
 }
-const voteNoteBody = (v) => ({ voteNoteOn: !v.voteNoteAuto, voteNote: v.voteNote || '' });
+const voteNoteBody = (v) => ({ voteNoteOn: !v.voteNoteAuto, voteNote: v.voteNote || '', entryNoteOn: !v.entryNoteAuto, entryNote: v.entryNote || '' });
+/* the line on the landing page's "ยังไม่ได้ส่ง" card of a topic taking guest photos: automatic ("รูปเข้าประกวดทันที และ
+   ขึ้น Live Score เมื่อเปิดโหวต") unless the admin unticks it and writes their own (topic.entryNote, one line) */
+function entryNoteField(p, t) {
+  const own = !!t?.entryNoteOn;
+  return `<div class="field vn-field">
+      <label class="vn-auto"><input type="checkbox" id="${p}-en-auto" name="entryNoteAuto" ${own ? '' : 'checked'}>ใช้ข้อความอัตโนมัติในการ์ดส่งรูป (หน้าแรก)</label>
+      <p class="hint vn-auto-hint">การ์ด “ยังไม่ได้ส่ง” บอกเองว่ารูปจะขึ้นเมื่อไร เช่น “รูปเข้าประกวดทันที และขึ้น Live Score เมื่อเปิดโหวต” · เอาติ๊กออกเพื่อเขียนข้อความเอง</p>
+      <div class="vn-own"><label for="${p}-en">ข้อความในการ์ดส่งรูป (หน้าแรก)</label>
+        <input id="${p}-en" name="entryNote" class="input" maxlength="200" autocomplete="off" placeholder="เช่น ส่งรูปได้ถึง 2 ทุ่ม รูปขึ้นจอตอนเปิดโหวต" value="${esc(t?.entryNote || '')}">
+        <p class="hint">แขกเห็นข้อความนี้ใต้ชื่อหัวข้อในการ์ด “ยังไม่ได้ส่ง” ตอนหัวข้อเปิดรับรูป</p></div></div>`;
+}
 
 function newTopicForm(folded) {
   const form = `<form class="panel" data-form="new-topic" novalidate>
@@ -497,6 +508,7 @@ function newTopicForm(folded) {
         <textarea id="nt-remark" name="remark" class="input" rows="2" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้"></textarea>
         <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>
       ${voteNoteField('nt')}
+      ${entryNoteField('nt')}
       <div class="row end"><button class="btn btn-primary">${icon('plus')}สร้างหัวข้อ</button></div>
     </form>`;
   if (!folded) return `<section class="card" id="new-topic-box">${form}</section>`;
@@ -688,7 +700,8 @@ function topicCard(t, i, n) {
         <span class="meta">${badges}</span>
         <span class="small muted" id="t-meta-${t.id}">${meta}</span>
         ${t.remark ? `<p class="t-remark" title="หมายเหตุ เห็นเฉพาะแอดมิน">${esc(t.remark)}</p>` : ''}
-        ${t.voteNoteOn && t.guestVoting !== false ? `<p class="t-remark t-vnote" title="ข้อความใต้ชื่อหัวข้อ แขกเห็นในหน้าโหวต">${icon('pencil')}หน้าโหวต: ${esc(t.voteNote)}</p>` : ''}</div>
+        ${t.voteNoteOn && t.guestVoting !== false ? `<p class="t-remark t-vnote" title="ข้อความใต้ชื่อหัวข้อ แขกเห็นในหน้าโหวต">${icon('pencil')}หน้าโหวต: ${esc(t.voteNote)}</p>` : ''}
+        ${t.entryNoteOn ? `<p class="t-remark t-vnote" title="ข้อความในการ์ดส่งรูป แขกเห็นในหน้าแรก">${icon('pencil')}การ์ดส่งรูป: ${esc(t.entryNote)}</p>` : ''}</div>
       <div class="t-main">${act1}
         <button class="btn btn-ghost icon-btn" data-act="toggle" data-id="${t.id}" aria-expanded="${open}" aria-controls="t-body-${t.id}" aria-label="${open ? 'ย่อ' : 'ดูรายละเอียด'} ${esc(t.title)}">${icon(open ? 'chevronUp' : 'chevronDown')}</button></div>
     </div>
@@ -2017,7 +2030,8 @@ function topicDialog(t) {
     <div class="field"><label for="et-remark">หมายเหตุ (ไม่บังคับ)</label>
       <textarea id="et-remark" name="remark" class="input" rows="4" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้">${esc(t.remark || '')}</textarea>
       <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>
-    ${voteNoteField('et', t)}`,
+    ${voteNoteField('et', t)}
+    ${entryNoteField('et', t)}`,
   'บันทึกหัวข้อ', async (f) => {
     const v = Object.fromEntries(new FormData(f));
     await api('PUT', `/api/admin/topics/${t.id}`, { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark, ...voteNoteBody(v) });

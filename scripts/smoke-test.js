@@ -1395,6 +1395,7 @@ async function main() {
   await manualBonusChecks();
   await guestVotingChecks();
   await voteNoteChecks();
+  await entryNoteChecks();
   await cardZipChecks();
   await slackCardsChecks();
   screenQa3Checks();
@@ -2476,6 +2477,39 @@ async function voteNoteChecks() {
   assert.ok(read('js/admin.js').includes('ใช้ข้อความอัตโนมัติใต้ชื่อหัวข้อในหน้าโหวต'), 'admin: the tick');
   assert.match(read('js/vote.js'), /t\.voteNote \? esc\(t\.voteNote\)/, 'vote: the own line, escaped');
   assert.ok(!read('js/screen.js').includes('voteNote'), 'screen: the line is not shown on the big screen');
+  ok(await req('DELETE', `/api/admin/topics/${t.id}`));
+}
+/* the organisers' own line on the landing page's "ยังไม่ได้ส่ง" card ("ใช้ข้อความอัตโนมัติในการ์ดส่งรูป" unticked) */
+async function entryNoteChecks() {
+  const t = ok(await req('POST', '/api/admin/topics', { title: 'หัวข้อการ์ดรูป', maxVotes: 1, remark: 'ลับการ์ด' }));
+  assert.equal(t.entryNoteOn, false, 'new topics use the automatic card line');
+  const set = (b, h) => req('PUT', `/api/admin/topics/${t.id}`, b, h);
+  const entT = async () => ok(await req('GET', '/api/state')).entries.topics.find((x) => x.id === t.id);
+  assert.equal((await set({ entryNoteOn: true })).status, 400, 'own card line needs text');
+  for (const v of ['yes', 1, null]) assert.equal((await set({ entryNoteOn: v, entryNote: 'x' })).status, 400, `entryNoteOn ${JSON.stringify(v)} refused`);
+  const adminCookie = cookie; cookie = '';
+  assert.equal((await set({ entryNoteOn: true, entryNote: 'x' })).status, 401, 'admin only');
+  cookie = adminCookie;
+  assert.equal((await set({ entryNoteOn: true, entryNote: 'x' }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'other sites refused');
+  // one line, capped at 200
+  const NOTE = 'ส่งรูปได้ถึง 2 ทุ่ม รูปขึ้นจอตอนเปิดโหวต';
+  assert.equal(ok(await set({ entryNoteOn: true, entryNote: 'ส่งรูปได้ถึง 2 ทุ่ม\nรูปขึ้นจอตอนเปิดโหวต' })).entryNote, 'ส่งรูปได้ถึง 2 ทุ่ม รูปขึ้นจอตอนเปิดโหวต', 'one line');
+  assert.equal(ok(await set({ entryNote: 'ก'.repeat(300) })).entryNote.length, 200, 'card line capped');
+  ok(await set({ entryNote: NOTE }));
+  // public only with the topic taking photos (a draft too), and nothing else of it
+  assert.equal(await entT(), undefined, 'not listed while it takes no photos');
+  ok(await set({ entries: { open: true, mode: 'auto' } }));
+  const e = await entT();
+  assert.equal(e.note, NOTE, 'the card line is public while it takes photos');
+  assert.deepEqual(Object.keys(e).sort(), ['auto', 'guestVoting', 'id', 'live', 'note', 'title'], 'nothing else of the topic');
+  assert.ok(!(await (await fetch(BASE + '/api/state')).text()).includes('ลับการ์ด'), 'remark stays admin-only');
+  // automatic again: not sent, text kept
+  assert.equal(ok(await set({ entryNoteOn: false })).entryNote, NOTE, 'text kept for later');
+  assert.equal((await entT()).note, undefined, 'automatic line: no note sent');
+  // the pages (read from the page code)
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  assert.ok(read('js/admin.js').includes('ใช้ข้อความอัตโนมัติในการ์ดส่งรูป (หน้าแรก)'), 'admin: the tick');
+  assert.match(read('js/party.js'), /el\('span', '', t\.note \|\| /, 'landing: the card uses the own line (as text)');
   ok(await req('DELETE', `/api/admin/topics/${t.id}`));
 }
 const topicOfAdmin = (st, id) => st.topics.find((x) => x.id === id);

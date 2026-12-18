@@ -133,7 +133,8 @@ Each line below fixes a real problem found by a security check. Keep it working,
   when the admin unticks "ใช้ข้อความอัตโนมัติใต้ชื่อหัวข้อในหน้าโหวต", `voteNoteOn`) goes into the public state only
   while the topic is open and guests vote in it; the big screen page does not show it. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title, whether photos go
   live at once, whether it is live and whether guests vote in it (`entries.topics` in the public state: `id`, `title`,
-  `auto`, `live`, `guestVoting`), never its contestants.
+  `auto`, `live`, `guestVoting`, and `note`, the admin's own line for its "ยังไม่ได้ส่ง" card when
+  "ใช้ข้อความอัตโนมัติในการ์ดส่งรูป" is unticked), never its contestants.
 - **Cheers are only accepted during the intro, from joined guests, and are never written to disk.** Fixed emoji set,
   short single-line text, no links, blocked words, per-guest and room-wide limits, no sender identity sent anywhere.
 - **Names given by the admin are fixed.** A name from the roster or an emailed recipient's name is never replaced from a
