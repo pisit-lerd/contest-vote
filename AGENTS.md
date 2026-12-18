@@ -129,7 +129,9 @@ Each line below fixes a real problem found by a security check. Keep it working,
 - **Topics not yet open stay private except during the intro**, and then only the contestants already introduced
   are sent. Live mode is refused for a draft and the screen state carries no ids, counts or voter count for one.
   A topic's "หมายเหตุ" (`remark`) is admin-only. Its "ข้อความถึงแขก" (`guestNote`) goes into the public state only
-  while guest voting is off and the topic is not closed. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title, whether photos go
+  while guest voting is off and the topic is not closed. Its own line under the title on `/vote` (`voteNote`, used
+  when the admin unticks "ใช้ข้อความอัตโนมัติใต้ชื่อหัวข้อในหน้าโหวต", `voteNoteOn`) goes into the public state only
+  while the topic is open and guests vote in it; the big screen page does not show it. A topic taking guest photos (`topic.entries.open`) shows guests only its id, title, whether photos go
   live at once, whether it is live and whether guests vote in it (`entries.topics` in the public state: `id`, `title`,
   `auto`, `live`, `guestVoting`), never its contestants.
 - **Cheers are only accepted during the intro, from joined guests, and are never written to disk.** Fixed emoji set,

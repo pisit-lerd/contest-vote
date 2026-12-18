@@ -471,6 +471,20 @@ async function act(btn, area, fn, okMsg) {
 
 /* ---------- tab: topics ---------- */
 
+/* the line under the topic title on the voting page: automatic ("เลือกได้สูงสุด 3 คน · แตะแถวเพื่อเลือก") unless
+   the admin unticks "ใช้ข้อความอัตโนมัติ" and writes their own (topic.voteNote, public only while the topic is open).
+   The text box shows only while the tick is off (CSS :has, no script). p: id prefix, t: the topic (none when new). */
+function voteNoteField(p, t) {
+  const own = !!t?.voteNoteOn;
+  return `<div class="field vn-field">
+      <label class="vn-auto"><input type="checkbox" id="${p}-vn-auto" name="voteNoteAuto" ${own ? '' : 'checked'}>ใช้ข้อความอัตโนมัติใต้ชื่อหัวข้อในหน้าโหวต</label>
+      <p class="hint vn-auto-hint">แขกเห็น “เลือกได้สูงสุด … คน · แตะแถวเพื่อเลือก” · เอาติ๊กออกเพื่อเขียนข้อความเอง</p>
+      <div class="vn-own"><label for="${p}-vn">ข้อความใต้ชื่อหัวข้อ (หน้าโหวต)</label>
+        <textarea id="${p}-vn" name="voteNote" class="input" rows="2" maxlength="300" placeholder="เช่น เลือกชุดที่ชอบที่สุด ส่งได้ถึง 3 ทุ่ม">${esc(t?.voteNote || '')}</textarea>
+        <p class="hint">แขกเห็นข้อความนี้แทนข้อความอัตโนมัติตอนหัวข้อเปิดโหวต · แถบล่างจอยังบอกว่าเลือกได้กี่คน</p></div></div>`;
+}
+const voteNoteBody = (v) => ({ voteNoteOn: !v.voteNoteAuto, voteNote: v.voteNote || '' });
+
 function newTopicForm(folded) {
   const form = `<form class="panel" data-form="new-topic" novalidate>
       ${folded ? '' : '<h2>สร้างหัวข้อประกวด</h2>'}
@@ -482,6 +496,7 @@ function newTopicForm(folded) {
       <div class="field"><label for="nt-remark">หมายเหตุ (ไม่บังคับ)</label>
         <textarea id="nt-remark" name="remark" class="input" rows="2" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้"></textarea>
         <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>
+      ${voteNoteField('nt')}
       <div class="row end"><button class="btn btn-primary">${icon('plus')}สร้างหัวข้อ</button></div>
     </form>`;
   if (!folded) return `<section class="card" id="new-topic-box">${form}</section>`;
@@ -672,7 +687,8 @@ function topicCard(t, i, n) {
       <div class="t-title"><h2 id="t-h-${t.id}">${esc(t.title)}</h2>
         <span class="meta">${badges}</span>
         <span class="small muted" id="t-meta-${t.id}">${meta}</span>
-        ${t.remark ? `<p class="t-remark" title="หมายเหตุ เห็นเฉพาะแอดมิน">${esc(t.remark)}</p>` : ''}</div>
+        ${t.remark ? `<p class="t-remark" title="หมายเหตุ เห็นเฉพาะแอดมิน">${esc(t.remark)}</p>` : ''}
+        ${t.voteNoteOn && t.guestVoting !== false ? `<p class="t-remark t-vnote" title="ข้อความใต้ชื่อหัวข้อ แขกเห็นในหน้าโหวต">${icon('pencil')}หน้าโหวต: ${esc(t.voteNote)}</p>` : ''}</div>
       <div class="t-main">${act1}
         <button class="btn btn-ghost icon-btn" data-act="toggle" data-id="${t.id}" aria-expanded="${open}" aria-controls="t-body-${t.id}" aria-label="${open ? 'ย่อ' : 'ดูรายละเอียด'} ${esc(t.title)}">${icon(open ? 'chevronUp' : 'chevronDown')}</button></div>
     </div>
@@ -1574,7 +1590,7 @@ function onSubmit(e) {
   const kind = f.dataset.form;
   if (kind === 'new-topic') {
     act(btn, 'new-topic', async () => {
-      const t = await api('POST', '/api/admin/topics', { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark });
+      const t = await api('POST', '/api/admin/topics', { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark, ...voteNoteBody(v) });
       if (WIDE.matches) A.openTopics.clear(); // wide: one opened topic at a time, the new one
       A.openTopics.add(t.id); saveOpen();
     }, 'สร้างหัวข้อแล้ว');
@@ -2000,10 +2016,11 @@ function topicDialog(t) {
       <p class="hint">1 = คนละ 1 โหวต · มากกว่า 1 = เลือกได้หลายคนไม่เกินจำนวนนี้</p></div>
     <div class="field"><label for="et-remark">หมายเหตุ (ไม่บังคับ)</label>
       <textarea id="et-remark" name="remark" class="input" rows="4" maxlength="1000" placeholder="เช่น เกณฑ์การตัดสิน ใครเป็นคนดูแลหัวข้อนี้">${esc(t.remark || '')}</textarea>
-      <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>`,
+      <p class="hint">เห็นเฉพาะในหน้าแอดมิน ไม่ขึ้นหน้าโหวตหรือจอใหญ่</p></div>
+    ${voteNoteField('et', t)}`,
   'บันทึกหัวข้อ', async (f) => {
     const v = Object.fromEntries(new FormData(f));
-    await api('PUT', `/api/admin/topics/${t.id}`, { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark });
+    await api('PUT', `/api/admin/topics/${t.id}`, { title: v.title, maxVotes: Number(v.maxVotes), remark: v.remark, ...voteNoteBody(v) });
     toast('บันทึกหัวข้อแล้ว');
   });
 }
