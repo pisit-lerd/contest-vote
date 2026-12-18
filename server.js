@@ -125,6 +125,7 @@ for (const t of db.topics) if (t.status === 'closed') t.entries.open = false; //
 for (const t of db.topics) if (typeof t.guestVoting !== 'boolean') t.guestVoting = true; // db.json from before "ให้แขกโหวต"
 for (const t of db.topics) if (typeof t.guestNote !== 'string') t.guestNote = '';
 for (const t of db.topics) { if (typeof t.voteNote !== 'string') t.voteNote = ''; if (typeof t.voteNoteOn !== 'boolean') t.voteNoteOn = false; }
+for (const t of db.topics) { if (typeof t.entryNote !== 'string') t.entryNote = ''; if (typeof t.entryNoteOn !== 'boolean') t.entryNoteOn = false; }
 // printed cards keep a fixed number, so card-007 in the ZIP stays 7 after another card is cancelled.
 // db.json from before numbers: number them in creation order (the order the ZIP used until now)
 {
@@ -927,7 +928,8 @@ function voterView() {
     // live: the auto topic is open, so a new entry shows at once (otherwise it waits for voting to open)
     // topics taking guest photos: only id and title (and how a new photo shows) — never a draft's contestants;
     // guestVoting false: a special-points-only round, so the landing page does not promise votes
-    entries: { topics: entryTopics().map((t) => ({ id: t.id, title: t.title, auto: t.entries.mode !== 'review', live: t.status === 'open', guestVoting: t.guestVoting !== false })), departments: db.event.departments },
+    // note: the organisers' own line for the "ยังไม่ได้ส่ง" card (entryNote, only when its automatic line is switched off)
+    entries: { topics: entryTopics().map((t) => ({ id: t.id, title: t.title, auto: t.entries.mode !== 'review', live: t.status === 'open', guestVoting: t.guestVoting !== false, ...(t.entryNoteOn && t.entryNote ? { note: t.entryNote } : {}) })), departments: db.event.departments },
     topics: db.topics
       .filter((t) => t.status !== 'draft')
       // guestVoting false: a special-points-only round (no pick buttons); its guestNote (e.g. where to buy) is public only
@@ -1824,7 +1826,13 @@ function cleanTopicInput(b, topic) {
   if (b.voteNoteOn !== undefined && typeof b.voteNoteOn !== 'boolean') return { error: 'ค่าข้อความใต้ชื่อหัวข้อไม่ถูกต้อง' };
   const voteNoteOn = b.voteNoteOn ?? topic?.voteNoteOn ?? false;
   if (voteNoteOn && !voteNote) return { error: 'กรอกข้อความใต้ชื่อหัวข้อ หรือเปิด “ใช้ข้อความอัตโนมัติ”' };
-  return { title, maxVotes, remark, guestNote, voteNote, voteNoteOn };
+  // entryNote: the organisers' own line on the landing page's "ยังไม่ได้ส่ง" card of a topic taking photos, used instead of
+  // the automatic one ("รูปเข้าประกวดทันที และขึ้น Live Score เมื่อเปิดโหวต") when entryNoteOn is true
+  const entryNote = [...String(b.entryNote ?? topic?.entryNote ?? '').replace(/[\u0000-\u001f\u007f\u2028-\u202e\u2066-\u2069]/g, ' ')].slice(0, 200).join('').trim();
+  if (b.entryNoteOn !== undefined && typeof b.entryNoteOn !== 'boolean') return { error: 'ค่าข้อความในการ์ดส่งรูปไม่ถูกต้อง' };
+  const entryNoteOn = b.entryNoteOn ?? topic?.entryNoteOn ?? false;
+  if (entryNoteOn && !entryNote) return { error: 'กรอกข้อความในการ์ดส่งรูป หรือเปิด “ใช้ข้อความอัตโนมัติ”' };
+  return { title, maxVotes, remark, guestNote, voteNote, voteNoteOn, entryNote, entryNoteOn };
 }
 
 app.post('/api/admin/topics', (req, res) => {

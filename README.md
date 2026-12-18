@@ -604,7 +604,11 @@ In code mode: settings → "จุดลงทะเบียนหน้าง�
   automatic line under the topic title on `/vote` ("เลือกได้สูงสุด 3 คน · แตะแถวเพื่อเลือก"). Untick it to write your
   own "ข้อความใต้ชื่อหัวข้อ (หน้าโหวต)" (up to 300 characters, line breaks kept); the server refuses an empty one.
   Guests see it instead of the automatic line only while the topic is open and guests vote in it; the bottom bar
-  still says how many may be picked. The big screen does not show it. Ticking it again keeps the text for later.
+  still says how many may be picked. The big screen does not show it.
+- **"ใช้ข้อความอัตโนมัติในการ์ดส่งรูป (หน้าแรก)"** (ticked by default, same forms) keeps the automatic line on the landing
+  page's "ยังไม่ได้ส่ง" card of a topic taking photos (for example "รูปเข้าประกวดทันที และขึ้น Live Score เมื่อเปิดโหวต").
+  Untick it to write your own "ข้อความในการ์ดส่งรูป (หน้าแรก)" (one line, up to 200 characters; empty is refused). Only
+  that card line changes; the photo form, the "ส่งประกวดแล้ว!" message and the status of a sent photo stay automatic. Ticking it again keeps the text for later.
 - Deleting a topic deletes its guest costume entries too.
 
 ## The big screen

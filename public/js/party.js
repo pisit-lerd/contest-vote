@@ -324,11 +324,12 @@ function cardHead(kicker, title, pill) {
   if (pill) hd.append(pill);
   return hd;
 }
-/** a topic the guest has not entered yet: one button straight to the camera / library */
+/** a topic the guest has not entered yet: one button straight to the camera / library; its line is the organisers'
+    own (t.note, "ใช้ข้อความอัตโนมัติในการ์ดส่งรูป" unticked) or says when the photo shows */
 function freeCard(t) {
   const c = el('section', 'tcard');
   c.append(cardHead('ยังไม่ได้ส่ง', t.title));
-  const rule = el('p', 'tc-rule'); rule.append(ic(t.auto ? 'info' : 'clock'), el('span', '', t.auto && t.live ? 'รูปขึ้น Live Score ทันทีที่ส่ง' : nextLine(t)));
+  const rule = el('p', 'tc-rule'); rule.append(ic(t.auto ? 'info' : 'clock'), el('span', '', t.note || (t.auto && t.live ? 'รูปขึ้น Live Score ทันทีที่ส่ง' : nextLine(t))));
   c.append(rule, btn('pbtn pri block', 'ส่งรูปเข้าหัวข้อนี้', 'cam', () => openTopicForm(t)));
   return c;
 }
